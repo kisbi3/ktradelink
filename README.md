@@ -60,27 +60,27 @@ flowchart TB
 
     subgraph PY["Python orchestration layer (src/ktradelink)"]
         direction TB
-        Pub["Public client (_public_client.py ? errors.py)"]
-        Plan["Offline planners (_request_plan ? _order_book_plan ? _candle_plan)"]
-        Auth["In-memory credentials & token cache (_credential_runtime ? _token_codec)"]
-        Http["HTTPS transport (_https_transport.py: TLS required ? zero retries)"]
+        Pub["Public client (_public_client.py, errors.py)"]
+        Plan["Offline planners (_request_plan, _order_book_plan, _candle_plan)"]
+        Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
+        Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
         Native["Native loader (_native.py: CONTRACT_VERSION = 3)"]
-        Models["Public immutable models (Ticker ? OrderBook ? Candle)"]
+        Models["Public immutable models (Ticker, OrderBook, Candle)"]
     end
 
-    Broker["Broker REST gateways (KIS ? Kiwoom ? LS ? DB ? Toss)"]
+    Broker["Broker REST gateways (KIS, Kiwoom, LS, DB, Toss)"]
 
     subgraph PYO3["PyO3 bridge (bindings/python)"]
         Bridge["_ktradelink_native extension"]
     end
 
     subgraph RSDEC["Rust decoders (crates/ktradelink-decoders)"]
-        Dec["Strict JSON decoders (lib.rs ticker ? order_book.rs ? candle.rs)"]
+        Dec["Strict JSON decoders (lib.rs ticker, order_book.rs, candle.rs)"]
     end
 
     subgraph RSCORE["Pure Rust core (crates/ktradelink-core)"]
-        Core["Domain invariants (Price ? Venue ? CoreTicker ? CoreOrderBook ? CoreCandle)"]
+        Core["Domain invariants (Price, Venue, CoreTicker, CoreOrderBook, CoreCandle)"]
     end
 
     User --> Pub
@@ -97,7 +97,9 @@ flowchart TB
     Core -->|"6. Validated values"| Bridge
     Bridge -->|"7. Final Python model"| Models
     Models --> User
-Development installation
+```
+
+## Development installation
 
 Python 3.11 or newer is required.
 
