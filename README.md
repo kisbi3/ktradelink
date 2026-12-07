@@ -48,7 +48,56 @@ streams, additional brokers, and other asset classes.
 **Not in scope for the core library:** strategy hosting, portfolio management
 UI, backtesting engine, centralized brokerage credentials, or custody.
 
-## Development installation
+## Architecture
+
+KTradeLink separates Python request/auth/transport orchestration from strict
+Rust decoding and a pure-Rust domain core (`#![forbid(unsafe_code)]`). The Rust
+and PyO3 layers have no network, credential, or token access.
+
+```mermaid
+flowchart TB
+    User["Caller: ktradelink.connect(...).fetch_ticker('005930')"]
+
+    subgraph PY["Python orchestration layer (src/ktradelink)"]
+        direction TB
+        Pub["Public client (_public_client.py ? errors.py)"]
+        Plan["Offline planners (_request_plan ? _order_book_plan ? _candle_plan)"]
+        Auth["In-memory credentials & token cache (_credential_runtime ? _token_codec)"]
+        Http["HTTPS transport (_https_transport.py: TLS required ? zero retries)"]
+        Err["Body error classifier (_error_codes.py: ADR 0017)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 3)"]
+        Models["Public immutable models (Ticker ? OrderBook ? Candle)"]
+    end
+
+    Broker["Broker REST gateways (KIS ? Kiwoom ? LS ? DB ? Toss)"]
+
+    subgraph PYO3["PyO3 bridge (bindings/python)"]
+        Bridge["_ktradelink_native extension"]
+    end
+
+    subgraph RSDEC["Rust decoders (crates/ktradelink-decoders)"]
+        Dec["Strict JSON decoders (lib.rs ticker ? order_book.rs ? candle.rs)"]
+    end
+
+    subgraph RSCORE["Pure Rust core (crates/ktradelink-core)"]
+        Core["Domain invariants (Price ? Venue ? CoreTicker ? CoreOrderBook ? CoreCandle)"]
+    end
+
+    User --> Pub
+    Pub -->|"1. Validate args & build plan"| Plan
+    Pub -->|"2. Check or save token"| Auth
+    Plan --> Http
+    Auth --> Http
+    Http <-->|"3. Single HTTPS send (opt-in only)"| Broker
+    Http -->|"4. Root status & body error check"| Err
+    Err -->|"5. Valid JSON payload"| Native
+    Native --> Bridge
+    Bridge --> Dec
+    Dec --> Core
+    Core -->|"6. Validated values"| Bridge
+    Bridge -->|"7. Final Python model"| Models
+    Models --> User
+Development installation
 
 Python 3.11 or newer is required.
 
