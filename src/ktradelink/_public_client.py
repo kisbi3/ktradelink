@@ -47,6 +47,7 @@ from ktradelink._request_plan import (
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink.errors import (
     AuthenticationError,
+    BrokerRejected,
     BrokerUnavailable,
     ClientClosed,
     DeliveryState,
@@ -77,9 +78,11 @@ _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
 
 @dataclass(frozen=True, slots=True)
 class _FetchTickerProfile:
-    status_field: str  # root quote status field that MUST be present
-    status_ok: str | int  # its only accepted value (and exact JSON type)
+    status_field: str | None  # root quote status field (None for Toss result/error)
+    status_ok: str | int | None  # exact accepted value and JSON type
     preflight: str  # synthetic payload decoded before anything is sent
+    preflight_volume: int | None = 0  # expected volume from preflight decode
+    negative_preflight: str | None = None  # payload the native build MUST reject
 
 
 # Brokers whose public fetch_ticker is enabled. Adding one is a reviewed
@@ -96,6 +99,17 @@ _FETCH_TICKER = {
     "ls": _FetchTickerProfile(
         "rsp_cd", "00000",
         '{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","price":72000,"volume":0}}'),
+    "db": _FetchTickerProfile(
+        "rsp_cd", "00000",
+        '{"rsp_cd":"00000","Out":{"Prpr":"72000"}}',
+        preflight_volume=None,
+        negative_preflight='{"Out":{"Prpr":"72000"}}',
+    ),
+    "toss": _FetchTickerProfile(
+        None, None,
+        '{"result":[{"symbol":"005930","lastPrice":"72000","currency":"KRW"}]}',
+        preflight_volume=None,
+    ),
 }
 
 _DELIVERY = {
@@ -245,6 +259,10 @@ def _from_token(error: TokenError) -> KTradeLinkError:
         return ClientClosed("client_closed", delivery=received, stage="token")
     if error.kind is TokenFailure.EVIDENCE_MISSING:
         return InvalidParameter(error.kind.value, delivery=received, stage="token")
+    if error.kind is TokenFailure.UNACKNOWLEDGED:
+        return UnsupportedCapability(error.kind.value, delivery=received, stage="token")
+    if error.kind is TokenFailure.SUPERSEDED:
+        return TransportError(error.kind.value, delivery=received, stage="token")
     return ResponseSchemaError(error.kind.value, delivery=received, stage="token")
 
 
@@ -277,6 +295,22 @@ def _status_failure(
     if malformed or type(root) is not dict:
         return (ResponseSchemaError("quote_response_not_a_json_object",
                                     delivery=received, stage="quote"), False)
+    if profile.status_field is None:
+        # Toss OpenAPI 1.2.28 uses ``{"result": [...]}`` with no status code
+        # field and states ``result`` and ``error`` never co-occur (ADR 0018).
+        if "error" in root:
+            if "result" in root:
+                return (ResponseSchemaError("quote_ambiguous_result_and_error",
+                                            delivery=received, stage="quote"), False)
+            return (BrokerRejected("quote_status_not_success",
+                                   delivery=received, stage="quote"), False)
+        if "result" not in root:
+            return (ResponseSchemaError("quote_status_missing",
+                                        delivery=received, stage="quote"), False)
+        if type(root["result"]) is not list:
+            return (ResponseSchemaError("quote_status_invalid",
+                                        delivery=received, stage="quote"), False)
+        return None
     if profile.status_field not in root:
         return (ResponseSchemaError("quote_status_missing", delivery=received, stage="quote"),
                 False)
@@ -296,17 +330,31 @@ def _decoder_preflight(broker: str) -> bool:
 
     A version check alone can pass an old or partial build (ADR 0012).
     """
+    profile = _FETCH_TICKER[broker]
     try:
         from ktradelink._native import decode_ticker_candidate
 
-        ticker = decode_ticker_candidate(broker, "005930", "KRX", _FETCH_TICKER[broker].preflight)
+        ticker = decode_ticker_candidate(broker, "005930", "KRX", profile.preflight)
         # Provenance too: a build that mislabels symbol or venue must fail
         # here, before any token is requested (ChatGPT review of PR #28, M2).
-        return (type(ticker) is Ticker and ticker.broker == broker
+        if not (type(ticker) is Ticker and ticker.broker == broker
                 and ticker.symbol == "005930" and ticker.venue == "KRX"
-                and ticker.last == Decimal("72000") and ticker.volume == 0)
+                and ticker.last == Decimal("72000")
+                and ticker.volume == profile.preflight_volume):
+            return False
     except Exception:
         return False
+    if profile.negative_preflight is not None:
+        # Reject older native builds that still accept a missing required status
+        # (PR #35 L1, ADR 0018).
+        try:
+            decode_ticker_candidate(broker, "005930", "KRX", profile.negative_preflight)
+        except ValueError:
+            return True
+        except Exception:
+            return False
+        return False
+    return True
 
 
 _CONSTRUCT = object()
@@ -321,12 +369,14 @@ class BrokerClient:
     """
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
-                 "_transport", "_network", "_kis_tz", "_token_lock", "_state_lock",
-                 "_closed", "_decoder_ready")
+                 "_transport", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
+                 "_token_lock", "_state_lock", "_closed", "_decoder_ready")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
-                 kis_expiry_timezone: timezone | None):
+                 kis_expiry_timezone: timezone | None,
+                 db_production_key_acknowledged: bool = False,
+                 db_no_prior_token_acknowledged: bool = False):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -338,6 +388,8 @@ class BrokerClient:
         self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms)
         self._network = allow_network
         self._kis_tz = kis_expiry_timezone
+        self._db_prod_ack = db_production_key_acknowledged
+        self._db_no_prior_ack = db_no_prior_token_acknowledged
         self._token_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._closed = False
@@ -457,10 +509,16 @@ class BrokerClient:
         # The token response has arrived: a clock failure here must not claim
         # the token request was never sent (ChatGPT review of PR #28, M1).
         now = _now_ms("token", DeliveryState.RESPONSE_RECEIVED)
+        token_kwargs: dict[str, object] = {}
+        if self._broker == "kis":
+            token_kwargs["kis_expiry_timezone"] = self._kis_tz
+        elif self._broker == "db":
+            token_kwargs["db_production_key_acknowledged"] = self._db_prod_ack
+            token_kwargs["db_no_prior_token_acknowledged"] = self._db_no_prior_ack
         try:
             save_example_token_response(
                 response, self._identity, self._provider, self._cache, now_ms=now,
-                kis_expiry_timezone=self._kis_tz)
+                **token_kwargs)
         except TokenError as error:
             failure = _from_token(error)
         if failure is not None:
@@ -543,6 +601,8 @@ def connect(
     broker: str, *, environment: str, credentials: Credentials,
     allow_network: bool = False, accept_unverified: bool = False,
     kis_expiry_timezone: timezone | None = None, timeout_ms: int = 5_000,
+    db_production_key_acknowledged: bool = False,
+    db_no_prior_token_acknowledged: bool = False,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -565,10 +625,17 @@ def connect(
         raise UnsupportedCapability("broker_or_environment_not_enabled")
     if type(credentials) is not Credentials:
         raise InvalidParameter("credentials_required")
-    if type(allow_network) is not bool or type(accept_unverified) is not bool:
+    if (type(allow_network) is not bool or type(accept_unverified) is not bool
+            or type(db_production_key_acknowledged) is not bool
+            or type(db_no_prior_token_acknowledged) is not bool):
         raise InvalidParameter("flags_must_be_bool")
+    if broker != "db" and (db_production_key_acknowledged or db_no_prior_token_acknowledged):
+        raise InvalidParameter("db_acknowledgements_only_for_db")
     if allow_network and not accept_unverified:
         raise UnsupportedCapability("unverified_capability_not_acknowledged")
+    if broker == "db" and allow_network and not (
+            db_production_key_acknowledged and db_no_prior_token_acknowledged):
+        raise UnsupportedCapability("db_acknowledgements_required")
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise InvalidParameter("invalid_timeout_ms")
     if broker == "kis":
@@ -581,4 +648,6 @@ def connect(
     return BrokerClient(
         _CONSTRUCT, broker, environment, credentials._pair, allow_network=allow_network,
         timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone,
+        db_production_key_acknowledged=db_production_key_acknowledged,
+        db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
     )

@@ -2,7 +2,7 @@
 
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
 > an experimental `ktradelink.connect(...).fetch_ticker(symbol)` interface for
-> KIS, Kiwoom and LS (KRX only), built from publisher documentation and tested
+> KIS, Kiwoom, LS, DB and Toss (KRX only), built from publisher documentation and tested
 > against mocked HTTPS only. Nothing is live- or paper-verified yet. Network
 > access is disabled by default; no account, order or WebSocket operations are
 > exposed.
@@ -17,8 +17,8 @@ usage guide in `docs/usage/`.
 | **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII `[0-9A-Z]` |
 | **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII digits (`[0-9]`) |
 | **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | Decoder only (no KRX selector) | 6 ASCII digits (`[0-9]`) |
-| **DB** | `unsupported` (private wire only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` (planner) |
-| **Toss** | `unsupported` (private wire only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` (planner) |
+| **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
+| **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
 | **Meritz** | `unsupported` (blocked) | Blocked | — | 6 ASCII `[0-9A-Z]` (planner) |
 
 Check programmatic capability status at runtime:
@@ -135,7 +135,7 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 ## 5. Architecture, evidence & collaboration docs
 
 - **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
-  (ADR 0001–0017)
+  (ADR 0001–0018)
 - **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
 - **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
 - **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
