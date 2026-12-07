@@ -19,11 +19,13 @@ from dataclasses import dataclass
 
 from ktradelink._request_plan import (
     AuthRequirements,
+    OfflineResponseRejected,
     QuotePlanUnavailable,
     _checked_symbol,
     _origin,
     authentication_requirements,
 )
+from ktradelink.models import Candle
 
 #: Uncompressed maximum row count documented by LS OpenAPI t8451.
 LS_DAILY_CANDLE_MAX_LIMIT = 500
@@ -227,4 +229,38 @@ def plan_daily_candle_request(
         json_body=json_body,
         auth=auth,
         evidence_level=evidence_level,
+    )
+
+
+def decode_offline_daily_candle_response(
+    plan: DailyCandleRequestPlan, *, http_status: int, json_text: str,
+) -> tuple[Candle, ...]:
+    """Test-only status gate -> native daily candle decoder -> tuple[Candle, ...].
+
+    Nothing is sent. Never log the body; it may hold sensitive data.
+    """
+    if type(plan) is not DailyCandleRequestPlan:
+        raise QuotePlanUnavailable("Invalid offline daily candle plan")
+    expected = plan_daily_candle_request(
+        plan.broker,
+        plan.symbol,
+        venue=plan.venue,
+        environment=plan.environment,
+        timeframe=plan.timeframe,
+        session=plan.session,
+        adjustment=plan.adjustment,
+        until=plan.until,
+        since=plan.since,
+        limit=plan.limit,
+    )
+    if plan != expected:
+        raise QuotePlanUnavailable("Unrecognized or modified offline daily candle plan")
+    if type(http_status) is not int or http_status != 200:
+        raise OfflineResponseRejected("Offline HTTP response is not successful")
+    if type(json_text) is not str:
+        raise OfflineResponseRejected("Offline response body must be JSON text")
+    from ktradelink._native import decode_daily_candles_candidate
+
+    return decode_daily_candles_candidate(
+        plan.broker, plan.symbol, plan.venue, plan.adjustment, json_text
     )

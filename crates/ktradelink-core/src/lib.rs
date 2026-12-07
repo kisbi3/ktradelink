@@ -4,12 +4,16 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+mod candle;
 mod order_book;
+pub use candle::{
+    is_valid_iso_date, sort_and_validate_daily_candles, Adjustment, CandleInput, CoreCandle,
+};
 pub use order_book::{BookLevel, CoreOrderBook, OrderBookInput};
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Native Python-extension contract; 2 added `_decode_order_book_candidate`.
-pub const CONTRACT_VERSION: u32 = 2;
+/// Native Python-extension contract; 3 added `_decode_daily_candles_candidate`.
+pub const CONTRACT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -21,6 +25,10 @@ pub enum ErrorKind {
     InvalidLevel,
     /// Same-side book levels not strictly ordered best-to-worst.
     UnorderedLevels,
+    InvalidDate,
+    InvalidAdjustment,
+    InvalidOhlc,
+    DuplicateDate,
 }
 
 /// Contains field names and error kinds only, never input values or secrets.

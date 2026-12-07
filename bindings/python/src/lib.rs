@@ -1,9 +1,11 @@
 //! Thin Python boundary. Existing Python Ticker remains the final public model.
 use ktradelink_core::{
-    BookLevel, CoreError, CoreOrderBook, CoreTicker, Price, Prices, TickerInput, Venue,
+    Adjustment, BookLevel, CoreCandle, CoreError, CoreOrderBook, CoreTicker, Price, Prices,
+    TickerInput, Venue,
 };
 use ktradelink_decoders::{
-    decode_order_book_candidate, decode_ticker_candidate, Broker, DecodeError,
+    decode_daily_candles_candidate, decode_order_book_candidate, decode_ticker_candidate, Broker,
+    DecodeError,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -153,6 +155,54 @@ fn _decode_order_book_candidate(
     into_python_order_book(py, &book)
 }
 
+
+fn into_python_candles(py: Python<'_>, candles: &[CoreCandle]) -> PyResult<Py<PyAny>> {
+    let models = py.import("ktradelink.models")?;
+    let candle_type = models.getattr("Candle")?;
+    let session_anchor = py.import("ktradelink.models.candle")?.getattr("_session_anchor")?;
+    let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let mut items = Vec::with_capacity(candles.len());
+    for candle in candles {
+        let c = candle.input();
+        let ts = session_anchor.call1((c.session_date.as_str(),))?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("symbol", &c.symbol)?;
+        kwargs.set_item("venue", c.venue.as_str())?;
+        kwargs.set_item("broker", &c.broker)?;
+        kwargs.set_item("timeframe", "1d")?;
+        kwargs.set_item("timestamp", ts)?;
+        kwargs.set_item("session_date", &c.session_date)?;
+        kwargs.set_item("open", decimal.call1((c.open.as_str(),))?)?;
+        kwargs.set_item("high", decimal.call1((c.high.as_str(),))?)?;
+        kwargs.set_item("low", decimal.call1((c.low.as_str(),))?)?;
+        kwargs.set_item("close", decimal.call1((c.close.as_str(),))?)?;
+        kwargs.set_item("volume", c.volume)?;
+        kwargs.set_item("adjustment", c.adjustment.as_str())?;
+        kwargs.set_item("session", "regular")?;
+        kwargs.set_item("info", PyDict::new(py))?;
+        kwargs.set_item("complete", py.None())?;
+        kwargs.set_item("source_timestamp", py.None())?;
+        kwargs.set_item("retrieved_at", py.None())?;
+        kwargs.set_item("scope_description", c.scope_description.as_deref())?;
+        items.push(candle_type.call((), Some(&kwargs))?);
+    }
+    Ok(PyTuple::new(py, items)?.unbind().into_any())
+}
+
+/// PRIVATE offline daily (`1d`) candle decoder candidate for Kiwoom/LS/DB
+/// publisher shapes. Caller-supplied JSON only; NOT a published fetch_ohlcv.
+#[pyfunction]
+fn _decode_daily_candles_candidate(
+    py: Python<'_>, broker: &str, symbol: &str, venue: &str, adjustment: &str, payload: &str,
+) -> PyResult<Py<PyAny>> {
+    let selected = Broker::parse(broker).map_err(decoder_error)?;
+    let venue = Venue::parse(venue).map_err(core_error)?;
+    let adj = Adjustment::parse(adjustment).map_err(core_error)?;
+    let candles = decode_daily_candles_candidate(selected, symbol, venue, adj, payload)
+        .map_err(decoder_error)?;
+    into_python_candles(py, &candles)
+}
+
 #[pymodule]
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
@@ -160,5 +210,6 @@ fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_build_ticker, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_order_book_candidate, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_daily_candles_candidate, module)?)?;
     Ok(())
 }
