@@ -7,7 +7,7 @@ interface to the Open APIs of Korean securities brokers. It takes inspiration
 from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
 > **Status: pre-alpha.** One experimental market-data call exists:
-> `ktradelink.connect(...).fetch_ticker(symbol)` for KIS, Kiwoom and LS
+> `ktradelink.connect(...).fetch_ticker(symbol)` for KIS, Kiwoom, LS, DB and Toss
 > (KRX only). It is built from publisher documentation and tested only
 > against mocked HTTPS; it has **never been verified against a live or paper
 > gateway** (state `documented_candidate`, not `supported`). Network access is

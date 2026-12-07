@@ -195,8 +195,8 @@ def test_capabilities_report_candidates_honestly_and_never_supported():
         "kis": ("documented_candidate", "documented_candidate"),
         "kiwoom": ("documented_candidate", "documented_candidate"),
         "ls": ("documented_candidate", "unsupported"),
-        "db": ("unsupported", "unsupported"),
-        "toss": ("unsupported", "unsupported"),
+        "db": ("documented_candidate", "unsupported"),
+        "toss": ("documented_candidate", "unsupported"),
         "meritz": ("unsupported", "unsupported"),
     }
     for broker, states in expected.items():
@@ -220,7 +220,7 @@ def test_capabilities_of_an_unknown_broker_is_an_error(broker):
 
 # --- connect -----------------------------------------------------------------
 
-@pytest.mark.parametrize("broker", ["db", "toss", "meritz"])
+@pytest.mark.parametrize("broker", ["meritz"])
 def test_brokers_without_a_reviewed_route_are_unsupported(broker, no_network):
     with pytest.raises(ktradelink.UnsupportedCapability) as caught:
         client(broker)
