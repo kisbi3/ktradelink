@@ -135,7 +135,7 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 ## 5. Architecture, evidence & collaboration docs
 
 - **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
-  (ADR 0001–0018)
+  (ADR 0001–0019)
 - **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
 - **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
 - **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
