@@ -3,7 +3,9 @@
 //! No HTTP, auth, orders, venue inference, timestamps or raw info forwarding.
 #![forbid(unsafe_code)]
 
+mod candle;
 mod order_book;
+pub use candle::decode_daily_candles_candidate;
 pub use order_book::{decode_order_book_candidate, ORDER_BOOK_DEPTH};
 
 use ktradelink_core::{CoreError, CoreTicker, Price, Prices, TickerInput, Venue};
