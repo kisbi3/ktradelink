@@ -99,9 +99,13 @@ error chains the internal exception.
 | `BrokerRejected` | HTTP 200 with a non-success broker status |
 | `ResponseSchemaError` | HTTP 200 with a missing status or a malformed body |
 
-The HTTP classes use the generic HTTP meaning of the status. Broker error
-codes are not interpreted. A quote 401 drops the token that was used, so the
-next call requests a new one.
+The HTTP classes use the generic HTTP meaning of the status, and under
+[ADR 0017](../decisions/0017-broker-body-error-mapping.md) pinned KIS and
+Kiwoom HTTP-200 body codes also map to `RateLimitExceeded`,
+`AuthenticationError` and `UnsupportedCapability` (unmapped codes and LS stay
+`BrokerRejected`). A quote 401 or a pinned in-body token rejection (KIS
+`EGW00123`; Kiwoom `8005`, `8031`, `8103`) drops the token that was used so
+the next call requests a new one, without retrying automatically.
 
 **Check `delivery` before you call again.** `NOT_SENT` means nothing reached
 the broker. `RESPONSE_RECEIVED` means the broker answered. `UNKNOWN` means the

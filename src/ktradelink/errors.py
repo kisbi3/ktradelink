@@ -16,8 +16,10 @@ upstream message, and none chains the private exception that caused it
 
 HTTP-status-based classes (``AuthenticationError`` for 401, ``PermissionDenied``
 for 403, ``RateLimitExceeded`` for 429, ``BrokerUnavailable`` for 5xx) follow
-the generic HTTP meaning of the status. They are **not** verified broker error
-semantics, and broker-native error codes are not interpreted (ADR 0013).
+the generic HTTP meaning of the status. Under ADR 0017, pinned KIS and Kiwoom
+HTTP-200 body codes also map to ``RateLimitExceeded``, ``AuthenticationError``
+and ``UnsupportedCapability`` using static library reasons only; unmapped
+codes stay ``BrokerRejected`` and raw upstream messages are never exposed.
 """
 
 from enum import Enum
@@ -117,7 +119,7 @@ class ClientClosed(KTradeLinkError):
 
 
 class AuthenticationError(KTradeLinkError):
-    """HTTP 401 from the broker (generic HTTP meaning, not a verified code)."""
+    """HTTP 401 or a pinned KIS/Kiwoom HTTP-200 auth/environment error code (ADR 0017)."""
 
 
 class PermissionDenied(KTradeLinkError):
@@ -125,7 +127,7 @@ class PermissionDenied(KTradeLinkError):
 
 
 class RateLimitExceeded(KTradeLinkError):
-    """HTTP 429 from the broker. Nothing is retried automatically."""
+    """HTTP 429 or a pinned KIS/Kiwoom HTTP-200 throttle code (ADR 0017). Never retried."""
 
 
 class BrokerUnavailable(KTradeLinkError):
@@ -140,9 +142,9 @@ class TransportError(KTradeLinkError):
 
 
 class BrokerRejected(KTradeLinkError):
-    """HTTP 200 whose body carries a non-success broker status.
+    """HTTP 200 whose body carries an unmapped non-success broker status (ADR 0017).
 
-    The broker's code and message are not interpreted or exposed.
+    Unmapped broker codes and upstream messages are never exposed.
     """
 
 
