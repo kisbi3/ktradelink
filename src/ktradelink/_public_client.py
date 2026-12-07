@@ -30,6 +30,7 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
+from ktradelink._error_codes import classify_quote_body_error
 from ktradelink._https_transport import (
     HttpsTransport,
     TransportFailure,
@@ -46,7 +47,6 @@ from ktradelink._request_plan import (
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink.errors import (
     AuthenticationError,
-    BrokerRejected,
     BrokerUnavailable,
     ClientClosed,
     DeliveryState,
@@ -261,8 +261,10 @@ def _no_constant(_value: str) -> None:
     raise ValueError("non-finite JSON number")
 
 
-def _status_failure(profile: _FetchTickerProfile, text: str) -> KTradeLinkError | None:
-    """Root status presence and value only; the native decoder checks the rest."""
+def _status_failure(
+    broker: str, profile: _FetchTickerProfile, text: str,
+) -> tuple[KTradeLinkError, bool] | None:
+    """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
         root = json.loads(text, object_pairs_hook=_no_duplicate_keys,
                           parse_constant=_no_constant)
@@ -273,15 +275,19 @@ def _status_failure(profile: _FetchTickerProfile, text: str) -> KTradeLinkError 
         malformed = False
     received = DeliveryState.RESPONSE_RECEIVED
     if malformed or type(root) is not dict:
-        return ResponseSchemaError("quote_response_not_a_json_object",
-                                   delivery=received, stage="quote")
+        return (ResponseSchemaError("quote_response_not_a_json_object",
+                                    delivery=received, stage="quote"), False)
     if profile.status_field not in root:
-        return ResponseSchemaError("quote_status_missing", delivery=received, stage="quote")
+        return (ResponseSchemaError("quote_status_missing", delivery=received, stage="quote"),
+                False)
     value = root[profile.status_field]
     if type(value) is not type(profile.status_ok):  # includes an explicit null
-        return ResponseSchemaError("quote_status_invalid", delivery=received, stage="quote")
+        return (ResponseSchemaError("quote_status_invalid", delivery=received, stage="quote"),
+                False)
     if value != profile.status_ok:
-        return BrokerRejected("quote_status_not_success", delivery=received, stage="quote")
+        decision = classify_quote_body_error(broker, root)
+        return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
+                decision.drop_token)
     return None
 
 
@@ -461,7 +467,7 @@ class BrokerClient:
             raise failure
 
     def _drop_token(self, rejected: object) -> None:
-        """After a quote 401, stop reusing exactly that token (no re-send)."""
+        """After a quote 401 or in-body token rejection, stop reusing that token."""
         try:
             current = self._cache.get(self._provider, self._identity,
                                       now_ms=_now_ms("quote", DeliveryState.RESPONSE_RECEIVED))
@@ -508,8 +514,11 @@ class BrokerClient:
         if text is None:
             raise ResponseSchemaError("quote_response_not_utf8", delivery=received,
                                       stage="quote")
-        failure = _status_failure(_FETCH_TICKER[self._broker], text)
-        if failure is not None:
+        status_result = _status_failure(self._broker, _FETCH_TICKER[self._broker], text)
+        if status_result is not None:
+            failure, drop_token = status_result
+            if drop_token:
+                self._drop_token(request.bearer_lease)
             raise failure
         ticker = None
         detail = None

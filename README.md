@@ -12,7 +12,7 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > against mocked HTTPS; it has **never been verified against a live or paper
 > gateway** (state `documented_candidate`, not `supported`). Network access is
 > off unless you opt in explicitly. No account, order or streaming operations
-> exist. See [the usage guide](docs/usage/public-fetch-ticker.md) and
+> exist. See [the usage hub](docs/usage/README.md), [`fetch_ticker` guide](docs/usage/public-fetch-ticker.md) and
 > [ADR 0013](docs/decisions/0013-public-fetch-ticker-surface.md).
 
 ## Mission

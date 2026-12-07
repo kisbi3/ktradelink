@@ -1,0 +1,141 @@
+# KTradeLink Usage Guide
+
+> **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
+> an experimental `ktradelink.connect(...).fetch_ticker(symbol)` interface for
+> KIS, Kiwoom and LS (KRX only), built from publisher documentation and tested
+> against mocked HTTPS only. Nothing is live- or paper-verified yet. Network
+> access is disabled by default; no account, order or WebSocket operations are
+> exposed.
+
+This page is the single entry point for using KTradeLink and finding every
+usage guide in `docs/usage/`.
+
+## 1. Current capability overview
+
+| Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | Offline order-book decoder | Symbol grammar (ADR 0016) |
+| --- | --- | --- | --- | --- |
+| **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII `[0-9A-Z]` |
+| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII digits (`[0-9]`) |
+| **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | Decoder only (no KRX selector) | 6 ASCII digits (`[0-9]`) |
+| **DB** | `unsupported` (private wire only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` (planner) |
+| **Toss** | `unsupported` (private wire only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` (planner) |
+| **Meritz** | `unsupported` (blocked) | Blocked | — | 6 ASCII `[0-9A-Z]` (planner) |
+
+Check programmatic capability status at runtime:
+
+```python
+import ktradelink
+
+for cap in ktradelink.capabilities("kis"):
+    print(cap.environment, cap.venue, cap.state, cap.reason)
+```
+
+## 2. Installation & offline verification
+
+Python 3.11+ is required.
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q
+python -m ruff check .
+```
+
+To run `fetch_ticker` with the native Rust decoders, build the optional local
+PyO3 extension (requires a Rust toolchain and `maturin`):
+
+```bash
+python -m pip install maturin
+maturin develop --manifest-path bindings/python/Cargo.toml
+python tools/check_native_install.py
+```
+
+## 3. Quick start: `fetch_ticker`
+
+### Safe offline default (sends nothing)
+
+```python
+import ktradelink
+
+creds = ktradelink.Credentials("SYNTHETIC_KEY", "SYNTHETIC_SECRET")
+client = ktradelink.connect("ls", environment="live", credentials=creds)
+
+try:
+    client.fetch_ticker("005930")
+except ktradelink.NetworkDisabled as err:
+    print(err.reason, err.delivery)  # network_not_enabled DeliveryState.NOT_SENT
+```
+
+### Opting in to network calls (your own key, your own machine)
+
+```python
+from datetime import timedelta, timezone
+import ktradelink
+
+creds = ktradelink.Credentials("YOUR_APP_KEY", "YOUR_APP_SECRET")
+
+# KIS requires an explicit kis_expiry_timezone (e.g., KST = UTC+9 if confirmed).
+client = ktradelink.connect(
+    "kis",
+    environment="paper",        # "live" or "paper" (never defaulted)
+    credentials=creds,          # explicit only; never read from env/files
+    allow_network=True,         # explicit network opt-in
+    accept_unverified=True,     # acknowledges documented_candidate state
+    kis_expiry_timezone=timezone(timedelta(hours=9)),
+)
+
+with client:
+    ticker = client.fetch_ticker("005930")  # venue="KRX", params=None
+    print(ticker.symbol, ticker.last, ticker.volume)
+```
+
+### Error handling & safety rules
+
+Every exception inherits from `ktradelink.KTradeLinkError` and exposes only
+static library strings (`reason`, `stage`, `delivery`, optional `detail`):
+
+- **Never retry blindly:** check `err.delivery` (`NOT_SENT`, `UNKNOWN`,
+  `RESPONSE_RECEIVED`). `UNKNOWN` means the request may have reached the
+  broker. KTradeLink never retries automatically.
+- **Rate limits & token expiry (ADR 0017):** HTTP 429 and pinned KIS/Kiwoom
+  body throttle codes raise `RateLimitExceeded`. HTTP 401 and pinned KIS/Kiwoom
+  in-body token rejection codes raise `AuthenticationError` and drop that
+  cached token so the *next* call requests a fresh one (still zero retry).
+- **Credentials stay out of logs and Git:** `Credentials` redacts `repr`/`str`
+  and refuses `copy`/`pickle`; closing the client (`with client:` or
+  `client.close()`) drops in-memory references.
+
+## 4. All usage guides in `docs/usage/`
+
+### Public API & live/paper smoke
+- [`public-fetch-ticker.md`](public-fetch-ticker.md) — Full guide to
+  `ktradelink.connect()`, `Credentials`, `fetch_ticker()`, symbol rules,
+  thread safety and error taxonomy.
+- [`live-smoke-ls.md`](live-smoke-ls.md) — Opt-in local smoke check for the LS
+  gateway using `tools/live_smoke_ls.py` (never run in CI).
+
+### Core models & native Rust foundation
+- [`value-models.md`](value-models.md) — Immutable, typed `Ticker`, `Candle`
+  and `OrderBook` value objects (Decimal prices, provenance, validation).
+- [`rust-core-foundation.md`](rust-core-foundation.md) — Building and testing
+  the pure Rust core (`ktradelink-core`) and PyO3 binding (`ktradelink-native`).
+
+### Private offline developer modules
+- [`offline-six-broker-ticker-decoders.md`](offline-six-broker-ticker-decoders.md)
+  — Six-broker current-price Rust decoder candidates (offline fixtures only).
+- [`offline-order-book-decoders.md`](offline-order-book-decoders.md) —
+  KIS/Kiwoom/LS offline 10-level order-book decoder candidates and plans.
+- [`offline-six-broker-request-plans.md`](offline-six-broker-request-plans.md)
+  — Six-broker quote request templates and authentication requirements.
+- [`offline-auth-transport.md`](offline-auth-transport.md) — Offline fake
+  session and auth/transport contract rehearsal.
+- [`private-credential-https-foundation.md`](private-credential-https-foundation.md)
+  — In-memory credential provider, token cache, single-flight token sends and
+  opt-in `HttpsTransport`.
+
+## 5. Architecture, evidence & collaboration docs
+
+- **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
+  (ADR 0001–0017)
+- **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
+- **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
+- **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
