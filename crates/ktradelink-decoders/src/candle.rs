@@ -1,6 +1,6 @@
-//! Accountless, evidence-limited OFFLINE daily (`1d`) candle decoder candidates
-//! for Kiwoom REST (`ka10081`), LS (`t8451`) and DB (`CHARTDAY`) only (ADR 0020).
-//! Evidence: docs/brokers/candle-evidence-2026-11-05.md. No HTTP, auth,
+//! Daily (`1d`) candle decoders. Keep Kiwoom regular-session ka11081 separate
+//! from the offline ka10081, LS t8451 and DB CHARTDAY candidates (ADR 0020).
+//! See docs/brokers for the route-specific evidence. No HTTP, auth,
 //! pagination, venue inference, float conversion or `""` -> 0 coercion.
 
 use ktradelink_core::{
@@ -115,6 +115,40 @@ pub fn decode_daily_candles_candidate(
     adjustment: Adjustment,
     payload: &str,
 ) -> Result<Vec<CoreCandle>, DecodeError> {
+    decode_page(Chart::Offline(broker), symbol, venue, adjustment, payload)
+}
+
+/// Decode only the regular-session ka11081 shape. The caller separately
+/// binds the HTTP api-id, the environment and the requested date interval.
+pub fn decode_kiwoom_regular_daily_candidate(
+    symbol: &str,
+    venue: Venue,
+    adjustment: Adjustment,
+    payload: &str,
+) -> Result<Vec<CoreCandle>, DecodeError> {
+    if symbol.len() != 6 || !symbol.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error("symbol", DecodeKind::CoreValidation));
+    }
+    decode_page(Chart::KiwoomRegular, symbol, venue, adjustment, payload)
+}
+
+#[derive(Clone, Copy)]
+enum Chart {
+    Offline(Broker),
+    KiwoomRegular,
+}
+
+fn decode_page(
+    chart: Chart,
+    symbol: &str,
+    venue: Venue,
+    adjustment: Adjustment,
+    payload: &str,
+) -> Result<Vec<CoreCandle>, DecodeError> {
+    let broker = match chart {
+        Chart::Offline(broker) => broker,
+        Chart::KiwoomRegular => Broker::Kiwoom,
+    };
     match broker {
         Broker::Kiwoom | Broker::Ls | Broker::Db => {}
         Broker::Kis | Broker::Toss | Broker::Meritz => {
@@ -140,7 +174,16 @@ pub fn decode_daily_candles_candidate(
     let rows = match broker {
         Broker::Kiwoom => {
             required_integer_zero(root, "return_code")?;
-            child_array(root, "stk_dt_pole_chart_qry")?
+            match chart {
+                Chart::Offline(_) => child_array(root, "stk_dt_pole_chart_qry")?,
+                Chart::KiwoomRegular => {
+                    required_identifier(root, "stk_cd", symbol)?;
+                    if root.contains_key("stk_dt_pole_chart_qry") {
+                        return Err(error("result_list", DecodeKind::InvalidEnvelope));
+                    }
+                    child_array(root, "result_list")?
+                }
+            }
         }
         Broker::Ls => {
             required_status(root, "rsp_cd", "00000")?;
@@ -188,6 +231,21 @@ pub fn decode_daily_candles_candidate(
             ),
             _ => unreachable!(),
         };
+        if matches!(chart, Chart::KiwoomRegular) {
+            // Nonnegative Seoul midnight labels only. Until zero-price
+            // semantics are documented, reject them without changing volume.
+            if session_date.as_str() < "1970-01-02" {
+                return Err(error("dt", DecodeKind::InvalidField));
+            }
+            for (key, price) in [
+                ("open_pric", &open), ("high_pric", &high),
+                ("low_pric", &low), ("cur_prc", &close),
+            ] {
+                if price.is_zero() {
+                    return Err(error(key, DecodeKind::InvalidPrice));
+                }
+            }
+        }
         let candle = CoreCandle::new(CandleInput {
             symbol: symbol.to_owned(),
             venue,
