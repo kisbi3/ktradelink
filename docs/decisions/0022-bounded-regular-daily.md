@@ -27,15 +27,31 @@ See the [six-broker evidence](../brokers/daily-regular-ohlcv-2026-12-12.md).
   No labels means an empty tuple with no I/O. Use the last label as the
   adjustment base for the entire query. Changing only the output limit cannot
   change that base. Apply the lower bound and output cap locally.
-- The method has a one-page budget. Require a validated candle for every
-  calendar label up to the requested cap or the end, whichever comes first.
-  Daily labels are unique. Once every such slot is occupied, no older in-range
-  label can displace the prefix. Older rows outside the lower bound are
-  validated and discarded. Dates after the requested base invalidate the page.
-  Any missing required date raises `IncompleteMarketData`, including weekends,
-  holidays, suspensions and an empty page. This deliberately limits multi-day
-  use until a verified calendar or equivalent coverage proof is available.
-  There is no inferred history boundary, pagination or retry.
+- Apply the [2020–2026 KRX equity closure list](../brokers/krx-regular-closures-2026-12-12.md)
+  at request and coverage time. The value object remains calendar-independent
+  as in ADR 0003. A window of known closures alone returns an empty tuple
+  before native preflight or token acquisition. For other windows keep the
+  last midnight as the adjustment base even when it falls on a closure.
+  Do not silently move the base to an earlier trading date.
+- The public method has a one-page budget. Require a validated candle for
+  every date except a documented closure, through the earliest requested
+  count or the end of the interval. Outside the snapshot every date still
+  needs a bar. Iterate only as far as the required prefix or first gap.
+  Validate older rows and rows past the cap before slicing. Any bar on a
+  known closure, duplicate date or date after the base invalidates the page.
+  Suspensions and new listings are never inferred from an absent bar.
+- Classify the optional continuation headers without retaining their contents.
+  A valid continuation hint can distinguish an incomplete first page from
+  missing coverage without a hint. Neither case is evidence of the end of
+  history. Raise `IncompleteMarketData` for both. Reject ambiguous headers
+  on a success response. Mapped body errors retain precedence.
+- Rehearse continuation privately with up to eight synthetic in-memory pages
+  of at most 1 MiB each. These are local bounds. Pin each fixture to the
+  same canonical plan object and check the exact cursor chain, API ID, HTTP
+  status and typed body. Reject cycles, empty continuing pages, overlaps
+  and pages after termination. Merge sorted rows without relying on page
+  direction. Prove the same prefix over the entire union. No fixture or
+  cursor enters the HTTPS request path.
 - Use a separate exact plan type and rebuild it before sending. Existing
   offline plans remain ineligible. Require the original request binding,
   HTTP 200, a matching API ID, an integer success code, an exact symbol echo
@@ -56,5 +72,6 @@ See the [six-broker evidence](../brokers/daily-regular-ohlcv-2026-12-12.md).
 Reproduce with `python -m pytest -q tests bindings/python/tests` after
 installing matching wheels, plus the locked core and decoder tests.
 Review the interval policy, current-price interpretation, session scope and
-contract bump independently. A later proposal can address sparse calendars,
-rate scheduling, retention and cursors using authorized evidence.
+contract bump independently. Verify exchange exceptions, historical page
+boundaries, overlap, session provenance, cursor expiry, quota and retention
+with authorized evidence before proposing automatic network continuation.

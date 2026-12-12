@@ -7,8 +7,9 @@ with the matching SDK. Earlier extension versions fail the native check.
 
 ## Try the interface offline
 
-The example keeps networking disabled. The dates are consecutive Seoul
-midnight labels for November 2 and 3, 2026. November 4 is excluded.
+The example keeps networking disabled. November 1, 2026 is a Sunday.
+A Sunday-only query needs no network. Adding Monday requires a broker
+response, so the default network gate stops the second query.
 
 ```python
 from datetime import UTC, datetime, timedelta
@@ -29,9 +30,12 @@ with kt.connect(
 ) as client:
     cap = next(c for c in client.capabilities if c.method == "fetch_ohlcv")
     assert cap.state == "documented_candidate"
+    assert client.fetch_ohlcv(
+        "005930", since=midnight_ms(1), until=midnight_ms(2), adjustment="adjusted",
+    ) == ()
     try:
-        bars = client.fetch_ohlcv(
-            "005930", "1d", since=midnight_ms(2), until=midnight_ms(4),
+        client.fetch_ohlcv(
+            "005930", "1d", since=midnight_ms(1), until=midnight_ms(4),
             adjustment="adjusted", venue="KRX", session="regular", limit=2,
         )
     except kt.NetworkDisabled as exc:
@@ -45,18 +49,23 @@ with kt.connect(
 - Use six ASCII digits. Supply `since` and `until` as integer UTC milliseconds.
   The half-open range includes a bar when its Seoul midnight timestamp is
   at least `since` and strictly below `until`. An interval without a midnight
-  returns `()` without fetching. Missing or reversed bounds raise `InvalidParameter`.
+  or with only known closures returns `()` without fetching. Missing or
+  reversed bounds raise `InvalidParameter`.
 - The result is an immutable `tuple[Candle, ...]`, oldest first. `limit` caps
   the earliest rows. With the example bounds, even `limit=1` requests prices
   adjusted as of November 3 and returns only November 2. A later base date
   can change earlier prices. Raw, intraday and composite requests are blocked.
-- The single page must establish every calendar label needed for the output.
-  A Friday-to-Monday query including both dates normally has weekend gaps.
-  Expect `IncompleteMarketData` in that case. An empty page has the same
-  outcome. There is no automatic follow-up call or partial return.
+- Known KRX closures in 2020–2026 are skipped when counting required dates.
+  Outside that range, even weekend labels still need a bar. A closing date
+  at the end of the window stays the adjustment base. Changing `limit` or
+  skipping closed dates never moves that base.
+- One page must contain every required bar up to the cap. The SDK never
+  assumes a missing weekday is a suspension or an unlisted period. It
+  returns no partial data and never follows a continuation key.
 - Invalid source data anywhere on the page raises `ResponseSchemaError`,
   including a mismatched API ID, a missing symbol echo, a duplicate date
-  or a row after the requested base date. No malformed row is trimmed away.
+  or a row on a known closure or after the requested base date. This also
+  applies to older rows and those past the output cap.
 - `timestamp` is a date label. `close` holds the provider's current bar price.
   `complete`, `source_timestamp` and `retrieved_at` remain `None`. Do not
   assume that the last returned bar is final. No holiday data is synthesized.
@@ -64,6 +73,32 @@ with kt.connect(
   call can issue one token request and one chart request. Nothing retries.
   Requests across calls are not rate scheduled. No gateway, account or order
   authorization is implied by this guide.
+
+## Worked windows
+
+All bounds below are Seoul midnights. In each example `until` is exclusive.
+
+| Since | Until | Limit | Required dates if the page is valid |
+| --- | --- | --- | --- |
+| Fri 2026-10-30 | Wed 2026-11-04 | 2 | Oct 30 and Nov 2. A missing Monday raises an error even if Tuesday appears. |
+| Fri 2025-10-03 | Fri 2025-10-10 | None | None. The entire interval is closed. |
+| Thu 2026-07-16 | Tue 2026-07-21 | None | Jul 16 and Jul 20. Jul 17 is a holiday in 2026. |
+| Fri 2026-10-30 | Mon 2026-11-02 | None | Only Oct 30. The adjustment base remains Nov 1. |
+
+## Reading page errors
+
+| Exception | Reason | Meaning |
+| --- | --- | --- |
+| `IncompleteMarketData` | `daily_more_pages_indicated` | The page lacks a required label and has a valid continuation hint. A later page may or may not contain the missing bar. |
+| `IncompleteMarketData` | `daily_coverage_unproven` | A required label is missing and the response gives no usable indication of more data. |
+| `ResponseSchemaError` | `daily_continuation_invalid` | Continuation headers conflict or the key fails validation. |
+| `ResponseSchemaError` | `daily_bar_on_closure` | A row contradicts a scheduled closure. Check the schedule and source before using it. |
+
+The [closure evidence](../brokers/krx-regular-closures-2026-12-12.md)
+lists the dates and limitations. Developers can exercise synthetic
+multi-page scripts with `python -m pytest -q tests/test_daily_replay.py`
+after installing the native extension. Only the private fixture runner
+combines pages. The public method always sends at most one chart request.
 
 See [ADR 0022](../decisions/0022-bounded-regular-daily.md) and the
 [route evidence](../brokers/daily-regular-ohlcv-2026-12-12.md).

@@ -28,6 +28,22 @@ without a publisher release number. No brokerage session or account was used.
 | Row strings `dt`, `open_pric`, `high_pric`, `low_pric`, `cur_prc`, `trde_qty`. Prices in KRW, volume in shares. Example includes zero quantity. | Require all six fields even though the table uses optional markers. Use `cur_prc` (현재가) for the bar's current closing value. Final close and completion are unverified. Preserve positive decimal prices and zero volume. Reject zero or signed prices until their meaning is established. |
 | Both guide views displayed 3 requests/second for this TR on the check date. | One quote request per call, no automatic retry or continuation. There is no cross-call rate scheduler or guarantee of quota, entitlement or redistribution rights. |
 
+## Calendar and continuation limits
+
+The [KRX closure evidence](krx-regular-closures-2026-12-12.md) describes
+the 2020–2026 date filter. The publisher guide does not establish behavior
+for a closed `base_dt`. The SDK preserves the date and verifies returned
+labels. It does not retry a rejected request against an earlier date.
+
+The ka11081 header tables describe optional `cont-yn` and `next-key` and a
+50-character key field. With a `Y` response the next example request
+carries the response flag and key. The SDK checks for a nonempty visible
+ASCII key of at most 50 characters and excludes commas to avoid ambiguous
+combined headers. It accepts absent, empty or `N` flags only with an absent
+or empty key. These restrictions and the private eight-page replay ceiling
+are SDK policy. Real key alphabet, terminal headers, overlap, page direction
+and page size remain unverified. No cursor is followed by the public client.
+
 The existing [error-code ledger](rate-limit-error-evidence-2026-11-05.md)
 and ADR 0017 govern mapped Kiwoom body errors. The observed API ID, current
 price field and base-date semantics still require independent review and
