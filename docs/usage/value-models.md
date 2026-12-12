@@ -31,6 +31,9 @@ assert book.asks[0].quantity == 0
   that a provider supplied regular-session-only data.
 - The required `timestamp` is the `session_date` Asia/Seoul midnight anchor,
   as a nonnegative integer Unix millisecond value, not an exchange event time.
+  The first representable label is `1970-01-02` (54,000,000 ms). Seoul
+  midnight on January 1 was still in 1969 UTC. Earlier labels fail on
+  `session_date` in both the model and the offline candle path.
   The example's UTC date is the preceding day. No weekday/holiday validation
   or current-time inference is performed.
 - `tzdata` is a runtime dependency so `ZoneInfo("Asia/Seoul")` works even without

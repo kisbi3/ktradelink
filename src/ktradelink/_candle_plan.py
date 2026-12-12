@@ -9,11 +9,10 @@ planned for ``timeframe="1d"``, ``venue="KRX"``, ``session="regular"``:
   candles as KRX+NXT integrated (G-V1).
 - Meritz ``/market/v1/candles/days`` ``J`` includes the after-market (G-V3).
 
-No OAuth exchange, secrets, HTTP client, transport wiring, automatic
-pagination, Rust candle decoder or public ``fetch_ohlcv`` exists here.
+Only caller-supplied JSON reaches the optional Rust decoder (ADR 0020).
+There is no authentication, HTTP, pagination or public ``fetch_ohlcv``.
 """
 
-import datetime as dt
 import json
 from dataclasses import dataclass
 
@@ -26,6 +25,7 @@ from ktradelink._request_plan import (
     authentication_requirements,
 )
 from ktradelink.models import Candle
+from ktradelink.models.candle import _session_day
 
 #: Uncompressed maximum row count documented by LS OpenAPI t8451.
 LS_DAILY_CANDLE_MAX_LIMIT = 500
@@ -61,15 +61,13 @@ class DailyCandleRequestPlan:
 
 def _checked_iso_date(name: str, value: object) -> tuple[str, str]:
     """Validate canonical ``YYYY-MM-DD`` and return ``(YYYY-MM-DD, YYYYMMDD)``."""
-    if type(value) is not str or len(value) != 10 or not value.isascii():
+    if type(value) is not str:
         raise QuotePlanUnavailable(f"{name} must be a canonical YYYY-MM-DD string")
     try:
-        parsed = dt.date.fromisoformat(value)
+        _session_day(value)
     except ValueError as exc:
-        raise QuotePlanUnavailable(f"{name} must be a valid calendar date") from exc
-    if parsed.isoformat() != value:
-        raise QuotePlanUnavailable(f"{name} must be canonical YYYY-MM-DD")
-    return value, parsed.strftime("%Y%m%d")
+        raise QuotePlanUnavailable(f"{name} must be YYYY-MM-DD on or after 1970-01-02") from exc
+    return value, value.replace("-", "")
 
 
 def plan_daily_candle_request(
