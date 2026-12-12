@@ -1,4 +1,4 @@
-"""Experimental public ticker and order-book calls (ADRs 0013 and 0021).
+"""Experimental public market data (ADRs 0013, 0021 and 0022).
 
 This module only composes the existing private pieces:
 
@@ -31,6 +31,7 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
+from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily, select_daily
 from ktradelink._error_codes import classify_quote_body_error
 from ktradelink._https_transport import (
     HttpsTransport,
@@ -45,6 +46,7 @@ from ktradelink._order_book_plan import (
     plan_order_book_request,
 )
 from ktradelink._request_plan import (
+    QuotePlanUnavailable,
     QuoteRequestPlan,
     _is_public_symbol,
     _symbol_evidenced_for,
@@ -70,7 +72,8 @@ from ktradelink.errors import (
     TransportError,
     UnsupportedCapability,
 )
-from ktradelink.models import OrderBook, OrderBookLevel, Ticker
+from ktradelink.models import Candle, OrderBook, OrderBookLevel, Ticker
+from ktradelink.models.candle import _session_anchor
 
 KNOWN_BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
 ENVIRONMENTS = ("live", "paper")
@@ -130,7 +133,12 @@ _FETCH_ORDER_BOOK = {
     "kis": _QuoteStatus("rt_cd", "0"),
     "kiwoom": _QuoteStatus("return_code", 0),
 }
-_METHODS = {"fetch_ticker": _FETCH_TICKER, "fetch_order_book": _FETCH_ORDER_BOOK}
+_FETCH_OHLCV = {"kiwoom": _QuoteStatus("return_code", 0)}
+_METHODS = {
+    "fetch_ticker": _FETCH_TICKER,
+    "fetch_order_book": _FETCH_ORDER_BOOK,
+    "fetch_ohlcv": _FETCH_OHLCV,
+}
 
 _DELIVERY = {
     _transport.DeliveryState.NOT_SENT: DeliveryState.NOT_SENT,
@@ -429,6 +437,35 @@ def _book_decoder_preflight(broker: str) -> bool:
     return False
 
 
+def _daily_decoder_preflight() -> bool:
+    """Check the actual ka11081 seam and its symbol binding before token issuance."""
+    row = {
+        "dt": "20261102", "open_pric": "10", "high_pric": "12", "low_pric": "9",
+        "cur_prc": "11.0100", "trde_qty": "0",
+    }
+    root = {"return_code": 0, "stk_cd": "005930", "result_list": [row]}
+    try:
+        from ktradelink._native import decode_kiwoom_regular_daily_candidate as decode
+
+        result = decode("005930", "KRX", "adjusted", json.dumps(root))
+        expected = Candle(
+            "005930", "KRX", "kiwoom", "1d", _session_anchor("2026-11-02"), "2026-11-02",
+            Decimal(10), Decimal(12), Decimal(9), Decimal("11.0100"), 0, "adjusted", "regular",
+        )
+        if (type(result) is not tuple or result != (expected,) or type(result[0]) is not Candle
+                or result[0].close.as_tuple() != expected.close.as_tuple()):
+            return False
+    except Exception:
+        return False
+    try:
+        decode("000660", "KRX", "adjusted", json.dumps(root))
+    except ValueError as error:
+        return str(error) == "stk_cd: AmbiguousSymbol"
+    except Exception:
+        return False
+    return False
+
+
 _CONSTRUCT = object()
 
 
@@ -442,7 +479,8 @@ class BrokerClient:
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
-                 "_token_lock", "_state_lock", "_closed", "_decoder_ready", "_book_decoder_ready")
+                 "_token_lock", "_state_lock", "_closed", "_decoder_ready",
+                 "_book_decoder_ready", "_daily_decoder_ready")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
@@ -467,6 +505,7 @@ class BrokerClient:
         self._closed = False
         self._decoder_ready = False
         self._book_decoder_ready = False
+        self._daily_decoder_ready = False
 
     @property
     def broker(self) -> str:
@@ -564,6 +603,51 @@ class BrokerClient:
         self._ensure_token()
         return self._fetch_quote(plan)
 
+    def fetch_ohlcv(
+        self, symbol: str, timeframe: str = "1d", since: int | None = None,
+        limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
+        adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
+    ) -> tuple[Candle, ...]:
+        """Experimental Kiwoom adjusted KRX daily candles, oldest first.
+
+        Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
+        A label is Seoul midnight. The last label is the adjustment base date.
+        One page must prove every calendar date through the earliest limit
+        (or the full interval). Even a holiday gap raises IncompleteMarketData.
+        A label-free interval returns () without any network access.
+        """
+        _check_symbol(symbol, self._broker)
+        _check_venue(venue)
+        _check_params(params)
+        if any(type(value) is not str for value in (timeframe, adjustment, session)):
+            raise InvalidParameter("invalid_daily_options")
+        if self._broker not in _FETCH_OHLCV or (timeframe, adjustment, session) != (
+            "1d", "adjusted", "regular"
+        ):
+            raise UnsupportedCapability("daily_route_not_enabled")
+        try:
+            plan = plan_regular_daily(
+                self._broker, symbol, venue=venue, environment=self._environment,
+                since_ms=since, until_ms=until, limit=limit,
+            )
+        except QuotePlanUnavailable:
+            invalid = True
+        else:
+            invalid = False
+        if invalid:
+            raise InvalidParameter("invalid_daily_interval_or_limit")
+        if self._closed:
+            raise ClientClosed("client_closed")
+        if plan is None:
+            return ()
+        self._require_network()
+        if not self._daily_decoder_ready:
+            if not _daily_decoder_preflight():
+                raise UnsupportedCapability("native_decoder_unavailable")
+            self._daily_decoder_ready = True
+        self._ensure_token()
+        return self._fetch_quote(plan)
+
     def _require_network(self) -> None:
         if self._closed:
             raise ClientClosed("client_closed")
@@ -641,7 +725,12 @@ class BrokerClient:
     @overload
     def _fetch_quote(self, plan: OrderBookRequestPlan) -> OrderBook: ...
 
-    def _fetch_quote(self, plan: QuoteRequestPlan | OrderBookRequestPlan) -> Ticker | OrderBook:
+    @overload
+    def _fetch_quote(self, plan: RegularDailyPlan) -> tuple[Candle, ...]: ...
+
+    def _fetch_quote(
+        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan,
+    ) -> Ticker | OrderBook | tuple[Candle, ...]:
         failure: KTradeLinkError | None = None
         now = _now_ms("quote")
         try:
@@ -669,9 +758,9 @@ class BrokerClient:
         return self._decode(plan, request, response)
 
     def _decode(
-        self, plan: QuoteRequestPlan | OrderBookRequestPlan,
+        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan,
         request: _transport.WireRequest, response: _transport.WireResponse,
-    ) -> Ticker | OrderBook:
+    ) -> Ticker | OrderBook | tuple[Candle, ...]:
         received = DeliveryState.RESPONSE_RECEIVED
         if response.request is not request or response.status != 200:
             raise ResponseSchemaError("quote_response_unbound", delivery=received, stage="quote")
@@ -682,8 +771,14 @@ class BrokerClient:
         if text is None:
             raise ResponseSchemaError("quote_response_not_utf8", delivery=received,
                                       stage="quote")
-        profile = (_FETCH_ORDER_BOOK[self._broker] if type(plan) is OrderBookRequestPlan
-                   else _FETCH_TICKER[self._broker])
+        if type(plan) is RegularDailyPlan:
+            if response.regular_daily_api_matched is not True:
+                raise ResponseSchemaError("daily_api_id_mismatch", delivery=received, stage="quote")
+            profile = _FETCH_OHLCV[self._broker]
+        elif type(plan) is OrderBookRequestPlan:
+            profile = _FETCH_ORDER_BOOK[self._broker]
+        else:
+            profile = _FETCH_TICKER[self._broker]
         status_result = _status_failure(self._broker, profile, text)
         if status_result is not None:
             failure, drop_token = status_result
@@ -693,7 +788,13 @@ class BrokerClient:
         result = None
         detail = None
         try:
-            if type(plan) is OrderBookRequestPlan:
+            if type(plan) is RegularDailyPlan:
+                from ktradelink._native import decode_kiwoom_regular_daily_candidate
+
+                result = decode_kiwoom_regular_daily_candidate(
+                    plan.symbol, plan.venue, "adjusted", text
+                )
+            elif type(plan) is OrderBookRequestPlan:
                 result = decode_offline_order_book_response(
                     plan, http_status=response.status, json_text=text
                 )
@@ -707,6 +808,8 @@ class BrokerClient:
         if result is None:
             raise ResponseSchemaError("quote_rejected_by_decoder", delivery=received,
                                       stage="quote", detail=detail)
+        if type(plan) is RegularDailyPlan:
+            return select_daily(plan, result)
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (type(result) is not expected_type or result.symbol != plan.symbol
                 or result.venue != plan.venue or result.broker != self._broker):

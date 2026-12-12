@@ -10,7 +10,8 @@ from pathlib import Path
 MISSING_CHECK = '''
 import ktradelink
 from decimal import Decimal
-from ktradelink._public_client import _book_decoder_preflight
+from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
+assert not _daily_decoder_preflight()
 assert not _book_decoder_preflight("kis")
 assert not _book_decoder_preflight("kiwoom")
 from ktradelink._offline_session import (
@@ -83,7 +84,7 @@ from decimal import Decimal
 from pathlib import Path
 import _ktradelink_native
 import ktradelink
-from ktradelink._public_client import _book_decoder_preflight
+from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
 from ktradelink._native import build_ticker, core_version, decode_ticker_candidate
 from ktradelink._request_plan import decode_offline_quote_response, plan_ticker_request
 from ktradelink._offline_session import (
@@ -150,6 +151,8 @@ for broker, payload in examples.items():
 assert (Path(ktradelink.__file__).parent / "py.typed").is_file()
 for broker in ("kis", "kiwoom"):
     assert _book_decoder_preflight(broker)
+assert _daily_decoder_preflight()
+print("Isolated native wheel -> Kiwoom regular daily preflight passed")
 print("Isolated native wheel -> KIS and Kiwoom order-book preflight: passed")
 print("Isolated native wheel -> six offline decoder candidates -> existing Ticker: passed")
 print("Isolated fake auth/transport -> six Rust decoders -> existing Ticker: passed")
