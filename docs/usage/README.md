@@ -120,6 +120,8 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
   the pure Rust core (`ktradelink-core`) and PyO3 binding (`ktradelink-native`).
 
 ### Private offline developer modules
+- [`offline-daily-candles.md`](offline-daily-candles.md) — Synthetic daily
+  pages for Kiwoom, LS and DB, with request bounds and date checks.
 - [`offline-six-broker-ticker-decoders.md`](offline-six-broker-ticker-decoders.md)
   — Six-broker current-price Rust decoder candidates (offline fixtures only).
 - [`offline-order-book-decoders.md`](offline-order-book-decoders.md) —

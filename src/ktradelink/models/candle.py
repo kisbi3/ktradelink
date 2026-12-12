@@ -15,18 +15,27 @@ from ktradelink.models._validation import (
 )
 
 
-def _session_anchor(session_date: str) -> int:
-    """Return the Asia/Seoul midnight label as integer UTC milliseconds."""
+def _session_day(session_date: str) -> dt.date:
+    """Validate the same daily label for the value object and offline planner."""
     if not isinstance(session_date, str) or len(session_date) != 10:
         raise ValueError("session_date must be canonical YYYY-MM-DD")
     try:
         day = dt.date.fromisoformat(session_date)
-        if day.isoformat() != session_date:
-            raise ValueError("noncanonical date")
-        midnight = dt.datetime.combine(day, dt.time.min, tzinfo=ZoneInfo("Asia/Seoul"))
-        delta = midnight.astimezone(dt.UTC) - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
-    except (ValueError, OverflowError) as exc:
-        raise ValueError("session_date must be a valid representable ISO date") from exc
+    except ValueError:
+        day = None
+    if day is None or day.isoformat() != session_date:
+        raise ValueError("session_date must be a valid canonical YYYY-MM-DD")
+    # 1970-01-01 00:00 KST falls on the previous UTC day.
+    if day < dt.date(1970, 1, 2):
+        raise ValueError("session_date must be 1970-01-02 or later for a nonnegative anchor")
+    return day
+
+
+def _session_anchor(session_date: str) -> int:
+    """Return the Asia/Seoul midnight label as integer UTC milliseconds."""
+    day = _session_day(session_date)
+    midnight = dt.datetime.combine(day, dt.time.min, tzinfo=ZoneInfo("Asia/Seoul"))
+    delta = midnight.astimezone(dt.UTC) - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
     return delta // dt.timedelta(milliseconds=1)
 
 
@@ -67,8 +76,9 @@ class Candle:
             raise ValueError("only explicit regular-session Candle values are implemented")
         if self.adjustment not in ("raw", "adjusted"):
             raise ValueError("adjustment must be raw or adjusted")
+        anchor = _session_anchor(self.session_date)
         validate_integer("timestamp", self.timestamp, nullable=False)
-        if self.timestamp != _session_anchor(self.session_date):
+        if self.timestamp != anchor:
             raise ValueError("timestamp must match session_date's Asia/Seoul midnight anchor")
         for name in ("open", "high", "low", "close"):
             validate_price(name, getattr(self, name), nullable=False)

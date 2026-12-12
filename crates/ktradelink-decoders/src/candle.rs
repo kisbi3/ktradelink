@@ -144,7 +144,10 @@ pub fn decode_daily_candles_candidate(
         }
         Broker::Ls => {
             required_status(root, "rsp_cd", "00000")?;
-            if let Some(Value::Object(summary)) = root.get("t8451OutBlock") {
+            // Absence is allowed for these offline candidates. A present
+            // malformed summary must not bypass the optional symbol check.
+            if let Some(value) = root.get("t8451OutBlock") {
+                let summary = object(value, "t8451OutBlock")?;
                 if summary.contains_key("shcode") {
                     required_identifier(summary, "shcode", symbol)?;
                 }

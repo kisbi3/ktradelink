@@ -144,6 +144,10 @@ def test_blocked_brokers_fail_closed(broker):
     {"adjustment": "unadjusted"},
     {"until": "20261105"},
     {"until": "2026-02-30"},
+    {"since": "2026-W44-3"},
+    {"since": "0002-01-03"},
+    {"since": "1970-01-01"},
+    {"since": "1970-01-01", "until": "1970-01-01"},
     {"since": "2026-11-06", "until": "2026-11-05"},
 ])
 def test_invalid_contract_arguments_fail_closed(kwargs):
@@ -156,3 +160,12 @@ def test_invalid_contract_arguments_fail_closed(kwargs):
     }
     with pytest.raises(QuotePlanUnavailable):
         plan_daily_candle_request("ls", "005930", **params)
+
+
+def test_first_representable_date_can_be_requested_as_a_single_day():
+    plan = plan_daily_candle_request(
+        "db", "005930", environment="live", adjustment="raw",
+        since="1970-01-02", until="1970-01-02",
+    )
+    body = json.loads(plan.json_body)["In"]
+    assert body["InputDate1"] == body["InputDate2"] == "19700102"
