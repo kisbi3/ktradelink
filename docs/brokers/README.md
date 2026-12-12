@@ -1,16 +1,15 @@
 # Broker evidence and verification status
 
-These files record **publisher documentation evidence**, not functional
-KTradeLink broker support. Six-provider offline decoder candidates were
-merged in PR #15. An offline request/auth-plan foundation is proposed next,
-but NO authenticated network fetch_ticker adapter is implemented or
-live-tested.
+These files record publisher documentation and examples. The
+[usage guide](../usage/README.md) lists experimental client methods.
+No live or paper gateway has been verified.
 
 - [KIS market-data evidence](kis-market-data.md)
 - [Kiwoom REST market-data evidence](kiwoom-market-data.md)
 - [Original six-broker comparison](six-broker-common-surface.md)
 - [Six-broker offline ticker evidence ledger](six-broker-ticker-decoders.md)
 - [Six-broker quote request and authentication evidence](six-broker-quote-request-auth.md)
+- [Order-book evidence and 2026-12-12 recheck](order-book-evidence-2026-11-05.md)
 - [Six-broker candle (minute/day/week/month/year) evidence, 2026-11-05](candle-evidence-2026-11-05.md)
 - [Six-broker market-operations (tick size, price limits, sessions, holidays, status) evidence, 2026-11-05](market-operations-evidence-2026-11-05.md)
 - [Six-broker rate-limit and error-code evidence, 2026-11-05](rate-limit-error-evidence-2026-11-05.md)

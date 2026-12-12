@@ -1,4 +1,4 @@
-# Experimental `fetch_ticker` (KIS, Kiwoom, LS)
+# Experimental `fetch_ticker` (KIS, Kiwoom, LS, DB, Toss)
 
 > **Experimental and unverified.** `fetch_ticker` is built from publisher
 > documentation and examples and tested only against mocked HTTPS. It has
@@ -30,7 +30,7 @@ except ktradelink.NetworkDisabled as error:
 
 ```python
 client = ktradelink.connect(
-    "ls",                       # "kis", "kiwoom" or "ls"
+    "ls",                       # example broker
     environment="live",         # required; "paper" only where documented
     credentials=creds,          # explicit; never read from the environment
     allow_network=True,         # explicit network opt-in
@@ -41,9 +41,13 @@ with client:
     print(ticker.symbol, ticker.last, ticker.volume)
 ```
 
-- **Brokers:** KIS (live and paper), Kiwoom (live and paper) and LS (live).
-  DB, Toss and Meritz raise `UnsupportedCapability`; so does LS paper.
-  `ktradelink.capabilities("kis")` lists the state per environment.
+- KIS and Kiwoom offer live and paper configurations. LS, DB and Toss
+  offer live only. Meritz remains unavailable. Filter capability rows by
+  `method == "fetch_ticker"` and environment.
+- DB network opt-in requires both `db_production_key_acknowledged=True`
+  and `db_no_prior_token_acknowledged=True`. Only set these if the app key
+  is for production and there is no unexpired prior token. See
+  [ADR 0018](../decisions/0018-public-fetch-ticker-db-toss.md).
 - **KIS needs `kis_expiry_timezone`.** KIS returns a token expiry without a
   time zone, and the publisher sample does not say which one. Pass a
   `datetime.timezone` you have confirmed yourself, for example
@@ -52,7 +56,7 @@ with client:
 - **Symbol and venue:** six ASCII characters in `[0-9A-Z]` (ADR 0016),
   `venue="KRX"` only. Lowercase, whitespace and native forms such as
   `A005930` or `005930_NX` raise `InvalidSymbol`; nothing is folded or
-  stripped. A symbol with a letter (e.g. `0000D0`) is accepted for KIS but
+  stripped. A symbol with a letter (e.g. `0000D0`) is accepted for KIS, DB and Toss but
   raises `UnsupportedCapability` for Kiwoom and LS, whose documents do not
   show such codes. Whether KIS's quote route accepts one is not verified.
   `NXT` and `BROKER_COMPOSITE` are unsupported; there is no fallback to KRX.

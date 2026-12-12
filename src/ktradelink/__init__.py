@@ -1,10 +1,10 @@
 """KTradeLink: a future unified Python interface for Korean securities brokers.
 
-EXPERIMENTAL: ``connect(...).fetch_ticker(...)`` exists for KIS, Kiwoom and
-LS only, built from publisher documentation and tested offline. It has never
-been verified against a live or paper gateway (state ``documented_candidate``,
-ADR 0013). Network access is off unless explicitly enabled. There are no
-account, order or streaming operations.
+Experimental KRX candidates include ``fetch_ticker`` for KIS, Kiwoom, LS,
+DB and Toss, and ``fetch_order_book`` for KIS and Kiwoom. Tests use synthetic
+inputs and mocked HTTPS. Live and paper gateways remain unverified.
+Network access is off by default. There are no account, order or streaming
+operations.
 """
 
 from ktradelink._public_client import (
