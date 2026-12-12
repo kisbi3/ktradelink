@@ -81,7 +81,7 @@ def test_limit_is_a_local_cap_from_the_start_and_never_moves_the_adjustment_anch
 @pytest.mark.parametrize(("request_args", "page"), [
     ({}, ()), ({}, PAGE[1:3]), ({}, PAGE[2:]), ({"limit": 1}, PAGE[2:]),
     ({"limit": 2}, PAGE[1:2] + PAGE[3:]), ({"since_ms": 0, "limit": 2}, PAGE),
-    ({"since_ms": _session_anchor("2026-10-30")}, PAGE),  # No weekend inference.
+    ({"since_ms": _session_anchor("2026-10-30")}, (PAGE[0], *PAGE[2:])),
 ])
 def test_fail_closed_when_date_coverage_is_unknown(request_args, page):
     with pytest.raises(IncompleteMarketData) as caught:
@@ -103,3 +103,49 @@ def test_fail_closed_when_date_coverage_is_unknown(request_args, page):
 def test_whole_page_contract_checked_before_trimming(page):
     with pytest.raises(ResponseSchemaError):
         select_daily(plan(limit=1), page)
+
+
+def test_bounds_with_closed_dates_use_first_required_label_and_original_base():
+    start = _session_anchor("2026-10-30")
+    assert select_daily(plan(since_ms=start), PAGE) == PAGE
+    assert select_daily(plan(since_ms=start, limit=2), PAGE) == PAGE[:2]
+    assert select_daily(plan(since_ms=start + 1, limit=2), PAGE) == PAGE[1:3]
+    assert plan(since_ms=start + 1, until_ms=MON) is None
+    assert select_daily(plan(since_ms=start + 1, until_ms=MON + 1), PAGE[:2]) == PAGE[1:2]
+    request = plan(since_ms=start, until_ms=MON)
+    assert json.loads(request.json_body)["base_dt"] == "20261101"
+    assert select_daily(request, PAGE[:1]) == PAGE[:1]
+
+
+@pytest.mark.parametrize(("first", "last"), [
+    ("2020-08-14", "2020-08-18"), ("2021-10-08", "2021-10-12"),
+    ("2022-12-29", "2023-01-02"), ("2023-09-27", "2023-10-04"),
+    ("2023-12-28", "2024-01-02"), ("2024-09-13", "2024-09-19"),
+    ("2025-01-24", "2025-01-31"), ("2025-10-02", "2025-10-10"),
+    ("2026-07-16", "2026-07-20"), ("2026-09-23", "2026-09-28"),
+])
+def test_closed_gap_not_a_missing_session(first, last):
+    start, end = _session_anchor(first), _session_anchor(last)
+    assert plan(since_ms=start + 1, until_ms=end) is None
+    request = plan(since_ms=start, until_ms=end + 1)
+    pair = (bar(first), bar(last))
+    assert select_daily(request, pair) == pair
+    with pytest.raises(IncompleteMarketData):
+        select_daily(request, pair[1:])
+
+
+@pytest.mark.parametrize("missing", ["2019-12-28", "2025-07-17", "2026-09-28", "2027-01-02"])
+def test_no_extrapolation_and_no_assumption_about_suspensions(missing):
+    start = _session_anchor(missing)
+    request = plan(since_ms=start, until_ms=start + 1)
+    assert request is not None
+    with pytest.raises(IncompleteMarketData):
+        select_daily(request, ())
+
+
+def test_unexpected_bar_on_closure_rejected_even_before_since_or_after_cap():
+    with pytest.raises(ResponseSchemaError, match="daily_bar_on_closure"):
+        select_daily(plan(limit=1), (bar("2026-07-17"), *PAGE))
+    with pytest.raises(ResponseSchemaError, match="daily_bar_on_closure"):
+        select_daily(plan(since_ms=PAGE[0].timestamp, limit=1),
+                     (PAGE[0], bar("2026-10-31"), *PAGE[1:]))

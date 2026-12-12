@@ -1,4 +1,4 @@
-"""Kiwoom ka11081. One adjusted regular-session page, no inferred holidays.
+"""Kiwoom ka11081. Adjusted regular-session history using known KRX closures.
 
 The legacy offline candle plans have no wire authority here (ADR 0022).
 """
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from ktradelink._krx_calendar import known_closure, required_dates
 from ktradelink._request_plan import (
     AuthRequirements,
     QuotePlanUnavailable,
@@ -48,7 +49,7 @@ def plan_regular_daily(
     broker: str, symbol: str, *, venue: str, environment: str,
     since_ms: int | None, until_ms: int | None, limit: int | None,
 ) -> RegularDailyPlan | None:
-    """Return None only for a valid half-open interval containing no KST midnight."""
+    """Return None when a valid interval contains no label requiring a bar."""
     if (type(broker) is not str or broker != "kiwoom" or type(venue) is not str
             or venue != "KRX" or type(environment) is not str):
         raise QuotePlanUnavailable("Regular daily route unavailable")
@@ -68,6 +69,11 @@ def plan_regular_daily(
             first += timedelta(days=1)
     except (OverflowError, ValueError, KeyError):
         raise QuotePlanUnavailable("Unrepresentable daily interval") from None
+
+    # Skip a closure-only window before preflight or token acquisition.
+    # An included trailing closure still sets the adjustment base date.
+    if next(required_dates(first, last, 1), None) is None:
+        return None
 
     return RegularDailyPlan(
         broker=broker, symbol=symbol, environment=environment, venue=venue,
@@ -89,8 +95,8 @@ def select_daily(
 ) -> tuple[Candle, ...]:
     """Check the whole decoded page before proving the requested prefix.
 
-    No calendar expansion. At most a page of dates is inspected, even for
-    very wide ranges. A missing date cannot be presumed a holiday.
+    Only documented closures can be skipped. Stop at the first missing
+    required date, even for a request spanning thousands of years.
     """
     received = DeliveryState.RESPONSE_RECEIVED
     previous = -1
@@ -107,17 +113,15 @@ def select_daily(
             raise ResponseSchemaError("daily_provenance_mismatch", delivery=received, stage="quote")
         if not previous < bar.timestamp < plan.until_ms:
             raise ResponseSchemaError("daily_page_dates_invalid", delivery=received, stage="quote")
+        if known_closure(date.fromisoformat(bar.session_date)):
+            raise ResponseSchemaError("daily_bar_on_closure", delivery=received, stage="quote")
         previous = bar.timestamp
         if bar.timestamp < plan.since_ms:
             offset += 1
 
-    required = (plan.last_day - plan.first_day).days + 1
-    if plan.limit is not None:
-        required = min(required, plan.limit)
-    bars = page[offset:offset + required]
-    if len(bars) != required or any(
-        bar.session_date != (plan.first_day + timedelta(days=index)).isoformat()
-        for index, bar in enumerate(bars)
-    ):
-        raise IncompleteMarketData("daily_coverage_unproven", delivery=received, stage="quote")
-    return bars
+    stop = offset
+    for day in required_dates(plan.first_day, plan.last_day, plan.limit):
+        if stop == len(page) or page[stop].session_date != day.isoformat():
+            raise IncompleteMarketData("daily_coverage_unproven", delivery=received, stage="quote")
+        stop += 1
+    return page[offset:stop]

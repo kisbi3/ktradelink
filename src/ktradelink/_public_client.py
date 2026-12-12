@@ -612,9 +612,10 @@ class BrokerClient:
 
         Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
         A label is Seoul midnight. The last label is the adjustment base date.
-        One page must prove every calendar date through the earliest limit
-        (or the full interval). Even a holiday gap raises IncompleteMarketData.
-        A label-free interval returns () without any network access.
+        Skip known KRX closures in 2020–2026. A window containing no
+        required labels returns () without any network access. One page
+        must prove the earliest requested bars or raise IncompleteMarketData.
+        Dates outside the snapshot remain required, including weekends.
         """
         _check_symbol(symbol, self._broker)
         _check_venue(venue)

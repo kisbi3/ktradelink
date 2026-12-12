@@ -243,3 +243,33 @@ def test_cached_token_does_not_skip_daily_preflight(https, native, monkeypatch):
     assert c.fetch_ohlcv(**QUERY) == c.fetch_ohlcv(**QUERY)
     probe.assert_called_once_with()
     assert https.call_count == 4
+
+
+def test_closed_window_needs_neither_extension_nor_token(https, monkeypatch):
+    probe = MagicMock()
+    monkeypatch.setattr(_public_client, "_daily_decoder_preflight", probe)
+    args = QUERY | {"since": _session_anchor("2025-10-03"), "until": _session_anchor("2025-10-10")}
+    assert client().fetch_ohlcv(**args) == ()
+    assert client(enabled=False).fetch_ohlcv(**args) == ()
+    with pytest.raises(kt.InvalidParameter):
+        client().fetch_ohlcv(**args, limit=0)
+    with pytest.raises(kt.UnsupportedCapability):
+        client().fetch_ohlcv(**(args | {"adjustment": "raw"}))
+    probe.assert_not_called()
+    https.assert_not_called()
+
+
+def test_friday_to_monday_and_limit_use_sessions_not_elapsed_days(https, native):
+    quote = connection(page("20261103", "20261102", "20261030"))
+    https.side_effect = [token(), quote]
+    bars = client().fetch_ohlcv(**(QUERY | {"since": _session_anchor("2026-10-30"), "limit": 2}))
+    assert [b.session_date for b in bars] == ["2026-10-30", "2026-11-02"]
+    assert json.loads(quote.request.call_args.kwargs["body"])["base_dt"] == "20261103"
+    assert https.call_count == 2
+
+
+def test_public_rejects_unexpected_weekend_even_if_not_needed(https, native):
+    https.side_effect = [token(), connection(page("20261102", "20261101"))]
+    with pytest.raises(kt.ResponseSchemaError, match="daily_bar_on_closure"):
+        client().fetch_ohlcv(**QUERY, limit=1)
+    assert https.call_count == 2
