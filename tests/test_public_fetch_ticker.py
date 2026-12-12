@@ -200,15 +200,16 @@ def test_capabilities_report_candidates_honestly_and_never_supported():
         "meritz": ("unsupported", "unsupported"),
     }
     for broker, states in expected.items():
-        rows = ktradelink.capabilities(broker)
+        rows = [c for c in ktradelink.capabilities(broker) if c.method == "fetch_ticker"]
         assert tuple(row.environment for row in rows) == ("live", "paper")
         assert tuple(row.state for row in rows) == states
         for row in rows:
             assert type(row) is ktradelink.Capability
             assert (row.broker, row.method, row.venue) == (broker, "fetch_ticker", "KRX")
             assert row.state != "supported"
-    assert client("kis", allow_network=False).capabilities == (
-        ktradelink.capabilities("kis")[0],)
+    assert client("kis", allow_network=False).capabilities == tuple(
+        row for row in ktradelink.capabilities("kis") if row.environment == "live"
+    )
 
 
 @pytest.mark.parametrize("broker", ["KIS", "shinhan", "", None, 1])
