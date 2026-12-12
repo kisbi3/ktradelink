@@ -30,7 +30,12 @@ from ktradelink._credential_runtime import (
     InMemoryTokenCache,
 )
 from ktradelink._daily_history import API_ID as REGULAR_DAILY_API_ID
-from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily
+from ktradelink._daily_history import (
+    DailyContinuation,
+    RegularDailyPlan,
+    continuation_hint,
+    plan_regular_daily,
+)
 from ktradelink._diagnostics import GatewayStatus, gateway_status
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._request_plan import (
@@ -352,6 +357,7 @@ class WireResponse:
     status: int
     body: bytes = field(repr=False)
     regular_daily_api_matched: bool = field(default=False, repr=False)
+    daily_continuation: DailyContinuation = field(default=DailyContinuation.NONE, repr=False)
 
     def __repr__(self) -> str:
         return "WireResponse(<redacted>)"
@@ -593,6 +599,7 @@ class HttpsTransport:
             target += "?" + urlencode(request.query)
 
         regular_daily_api_matched = False
+        daily_continuation = DailyContinuation.NONE
         flight_key = None
         sequence = None
         toss_client = None
@@ -705,6 +712,9 @@ class HttpsTransport:
                         regular_daily_api_matched = (
                             type(api_id) is str and api_id == REGULAR_DAILY_API_ID
                         )
+                        daily_continuation = continuation_hint(
+                            response.getheader("cont-yn"), response.getheader("next-key")
+                        )
                     response_body = response.read(MAX_RESPONSE_BYTES + 1)
                     # read(amt) does not raise IncompleteRead when the peer
                     # closes before the declared Content-Length; http.client
@@ -740,6 +750,7 @@ class HttpsTransport:
         received = WireResponse(
             request, response_status, response_body,
             regular_daily_api_matched=regular_daily_api_matched,
+            daily_continuation=daily_continuation,
         )
         if sequence is not None:
             assert before_write_ms is not None

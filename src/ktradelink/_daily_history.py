@@ -6,6 +6,7 @@ The legacy offline candle plans have no wire authority here (ADR 0022).
 import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from enum import Enum
 from zoneinfo import ZoneInfo
 
 from ktradelink._krx_calendar import known_closure, required_dates
@@ -21,6 +22,29 @@ from ktradelink.models import Candle
 
 API_ID = "ka11081"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class DailyContinuation(Enum):
+    """Only a hint about the page boundary. Never evidence of complete coverage."""
+
+    NONE = "none"
+    MORE = "more"
+    INVALID = "invalid"
+
+
+def continuation_hint(flag: object, key: object) -> DailyContinuation:
+    """Reduce optional ka11081 headers to a state without retaining a key.
+
+    The publisher bounds next-key at 50 characters. The SDK additionally
+    rejects non-visible ASCII and commas (including joined duplicate headers).
+    """
+    if flag is None or (type(flag) is str and flag in ("", "N")):
+        if key is None or (type(key) is str and not key):
+            return DailyContinuation.NONE
+    elif (type(flag) is str and flag == "Y" and type(key) is str and 1 <= len(key) <= 50
+          and all("!" <= char <= "~" and char != "," for char in key)):
+        return DailyContinuation.MORE
+    return DailyContinuation.INVALID
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +115,8 @@ def plan_regular_daily(
 
 
 def select_daily(
-    plan: RegularDailyPlan, page: tuple[Candle, ...],
+    plan: RegularDailyPlan, page: tuple[Candle, ...], *,
+    continuation: DailyContinuation = DailyContinuation.NONE,
 ) -> tuple[Candle, ...]:
     """Check the whole decoded page before proving the requested prefix.
 
@@ -99,6 +124,8 @@ def select_daily(
     required date, even for a request spanning thousands of years.
     """
     received = DeliveryState.RESPONSE_RECEIVED
+    if continuation is not DailyContinuation.NONE and continuation is not DailyContinuation.MORE:
+        raise ResponseSchemaError("daily_continuation_invalid", delivery=received, stage="quote")
     previous = -1
     offset = 0
     if type(page) is not tuple:
@@ -122,6 +149,8 @@ def select_daily(
     stop = offset
     for day in required_dates(plan.first_day, plan.last_day, plan.limit):
         if stop == len(page) or page[stop].session_date != day.isoformat():
-            raise IncompleteMarketData("daily_coverage_unproven", delivery=received, stage="quote")
+            reason = ("daily_more_pages_indicated" if continuation is DailyContinuation.MORE
+                      else "daily_coverage_unproven")
+            raise IncompleteMarketData(reason, delivery=received, stage="quote")
         stop += 1
     return page[offset:stop]

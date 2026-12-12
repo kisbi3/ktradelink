@@ -39,12 +39,12 @@ def page(*days):
     return dict(return_code=0, stk_cd="005930", result_list=list(map(row, days)))
 
 
-def connection(data, status=200, api_id="ka11081"):
+def connection(data, status=200, api_id="ka11081", *, flag="Y", key=MESSAGE):
     conn = MagicMock()
     response = conn.getresponse.return_value
     response.status, response.length = status, None
     response.read.return_value = data if type(data) is bytes else json.dumps(data).encode()
-    headers = {"api-id": api_id, "cont-yn": "Y", "next-key": MESSAGE}
+    headers = {"api-id": api_id, "cont-yn": flag, "next-key": key}
     response.getheader.side_effect = headers.get
     return conn
 
@@ -272,4 +272,44 @@ def test_public_rejects_unexpected_weekend_even_if_not_needed(https, native):
     https.side_effect = [token(), connection(page("20261102", "20261101"))]
     with pytest.raises(kt.ResponseSchemaError, match="daily_bar_on_closure"):
         client().fetch_ohlcv(**QUERY, limit=1)
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize(("flag", "key", "reason"), [
+    ("Y", MESSAGE, "daily_more_pages_indicated"),
+    ("N", "", "daily_coverage_unproven"),
+    (None, None, "daily_coverage_unproven"),
+])
+def test_incomplete_response_distinguishes_a_hint_without_following_it(
+    flag, key, reason, https, native,
+):
+    https.side_effect = [token(), connection(page("20261103"), flag=flag, key=key)]
+    with pytest.raises(kt.IncompleteMarketData) as caught:
+        client().fetch_ohlcv(**QUERY, limit=1)
+    assert caught.value.reason == reason
+    assert MESSAGE not in str(vars(caught.value))
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize(("flag", "key"), [(None, None), ("N", ""), ("Y", MESSAGE)])
+def test_coverage_proof_is_independent_of_continuation(flag, key, https, native):
+    https.side_effect = [token(), connection(page("20261102"), flag=flag, key=key)]
+    assert client().fetch_ohlcv(**QUERY, limit=1)[0].timestamp == MON
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize(("flag", "key"), [("Y", ""), ("N", MESSAGE), ("Y, Y", MESSAGE)])
+def test_invalid_continuation_never_leaks_or_sends_again(flag, key, https, native):
+    https.side_effect = [token(), connection(page("20261102", "20261103"), flag=flag, key=key)]
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        client().fetch_ohlcv(**QUERY)
+    assert caught.value.reason == "daily_continuation_invalid"
+    assert caught.value.__context__ is None and MESSAGE not in repr(caught.value)
+    assert https.call_count == 2
+
+
+def test_mapped_auth_failure_precedes_bad_continuation(https, native):
+    https.side_effect = [token(), connection({"return_code": 8005}, flag="Y", key=None)]
+    with pytest.raises(kt.AuthenticationError):
+        client().fetch_ohlcv(**QUERY)
     assert https.call_count == 2

@@ -810,7 +810,7 @@ class BrokerClient:
             raise ResponseSchemaError("quote_rejected_by_decoder", delivery=received,
                                       stage="quote", detail=detail)
         if type(plan) is RegularDailyPlan:
-            return select_daily(plan, result)
+            return select_daily(plan, result, continuation=response.daily_continuation)
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (type(result) is not expected_type or result.symbol != plan.symbol
                 or result.venue != plan.venue or result.broker != self._broker):
