@@ -6,10 +6,12 @@ KTradeLink is an open-source, Python-native project to provide one consistent
 interface to the Open APIs of Korean securities brokers. It takes inspiration
 from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
-> **Pre-alpha.** Two experimental KRX methods are available through
+> **Pre-alpha.** Three experimental KRX methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB and Toss. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
-> covers KIS and Kiwoom. Both are `documented_candidate` and tested only with
+> covers KIS and Kiwoom. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
+> covers bounded adjusted daily candles for Kiwoom. All three are
+> `documented_candidate` and tested only with
 > mocked HTTPS. Live and paper gateways remain unverified. Network access is
 > off by default. No account, order or streaming operations exist.
 > See [the usage hub](docs/usage/README.md).
@@ -60,11 +62,11 @@ flowchart TB
     subgraph PY["Python orchestration layer (src/ktradelink)"]
         direction TB
         Pub["Public client (_public_client.py, errors.py)"]
-        Plan["Offline planners (_request_plan, _order_book_plan, _candle_plan)"]
+        Plan["Request planners (_request_plan, _order_book_plan, _daily_history)"]
         Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
         Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 3)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 4)"]
         Models["Public immutable models (Ticker, OrderBook, Candle)"]
     end
 
@@ -94,7 +96,7 @@ flowchart TB
     Bridge --> Dec
     Dec --> Core
     Core -->|"6. Validated values"| Bridge
-    Bridge -->|"7. Ticker or OrderBook"| Models
+    Bridge -->|"7. Ticker, OrderBook or Candle tuple"| Models
     Models --> User
 ```
 

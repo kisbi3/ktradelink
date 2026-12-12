@@ -1,7 +1,7 @@
 # KTradeLink Usage Guide
 
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
-> experimental KRX ticker and order-book methods based on publisher
+> experimental KRX ticker, order-book and daily candle methods based on publisher
 > documentation and tested against mocked HTTPS. Both live and paper
 > gateways remain unverified. Network
 > access is disabled by default; no account, order or WebSocket operations are
@@ -12,18 +12,18 @@ usage guide in `docs/usage/`.
 
 ## 1. Current capability overview
 
-| Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | Symbol grammar (ADR 0016) |
-| --- | --- | --- | --- | --- |
-| **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | 6 ASCII `[0-9A-Z]` |
-| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | 6 ASCII digits (`[0-9]`) |
-| **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | 6 ASCII digits (`[0-9]`) |
-| **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
-| **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
-| **Meritz** | `unsupported` (blocked) | Blocked | — | 6 ASCII `[0-9A-Z]` (planner) |
+| Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | KRX `fetch_ohlcv` | Symbol grammar (ADR 0016) |
+| --- | --- | --- | --- | --- | --- |
+| **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | — | 6 ASCII `[0-9A-Z]` |
+| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | `documented_candidate` (adjusted daily, live and paper) | 6 ASCII digits (`[0-9]`) |
+| **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | — | 6 ASCII digits (`[0-9]`) |
+| **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
+| **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
+| **Meritz** | `unsupported` (blocked) | Blocked | — | — | 6 ASCII `[0-9A-Z]` (planner) |
 
-A dash means the method is unavailable. Discovery now returns four rows per
+A dash means the method is unavailable. Discovery now returns six rows per
 broker, two per method. Filter by both `method` and `environment`, including
-when selecting ticker rows. Each client's `capabilities` contains the two
+when selecting ticker rows. Each client's `capabilities` contains the three
 rows for its environment.
 
 ```python
@@ -115,6 +115,8 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
   thread safety and error taxonomy.
 - [`public-fetch-order-book.md`](public-fetch-order-book.md) — KIS and Kiwoom
   KRX order books, per-side limits and response restrictions.
+- [`public-fetch-ohlcv.md`](public-fetch-ohlcv.md) — Kiwoom adjusted daily
+  candles, required date bounds and missing-day errors.
 - [`live-smoke-ls.md`](live-smoke-ls.md) — Opt-in local smoke check for the LS
   gateway using `tools/live_smoke_ls.py` (never run in CI).
 
