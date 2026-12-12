@@ -1,6 +1,7 @@
 """Pure-Python tests for the native daily candle loader seam (ADR 0020)."""
 
 import sys
+from dataclasses import replace
 from decimal import Decimal
 from types import ModuleType
 
@@ -56,3 +57,49 @@ def test_decode_offline_daily_candle_response_validates_plan_and_status(monkeypa
         decode_offline_daily_candle_response(plan, http_status=500, json_text="{}")
     with pytest.raises(QuotePlanUnavailable):
         decode_offline_daily_candle_response("not-a-plan", http_status=200, json_text="{}")
+
+
+def _db_plan():
+    return plan_daily_candle_request(
+        "db", "005930", environment="live", adjustment="adjusted",
+        since="2026-09-01", until="2026-09-02",
+    )
+
+
+@pytest.mark.parametrize("change", [
+    {"broker": "ls"}, {"symbol": "000660"}, {"venue": "NXT"}, {"adjustment": "raw"},
+])
+def test_even_a_later_mislabeled_candle_rejects_the_whole_page(change, monkeypatch):
+    first = _sample_candle()
+    second = replace(first, session_date="2026-09-02", timestamp=_session_anchor("2026-09-02"),
+                     **change)
+    monkeypatch.setattr(_native, "decode_daily_candles_candidate", lambda *a: (first, second))
+    with pytest.raises(OfflineResponseRejected, match="request context") as caught:
+        decode_offline_daily_candle_response(_db_plan(), http_status=200, json_text="{}")
+    assert first.symbol not in str(caught.value) and second.symbol not in str(caught.value)
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_non_increasing_native_result_is_never_repaired(duplicate, monkeypatch):
+    first = _sample_candle()
+    second = replace(first, session_date="2026-09-02", timestamp=_session_anchor("2026-09-02"))
+    result = (first, first) if duplicate else (second, first)
+    monkeypatch.setattr(_native, "decode_daily_candles_candidate", lambda *a: result)
+    with pytest.raises(OfflineResponseRejected, match="strictly increasing"):
+        decode_offline_daily_candle_response(_db_plan(), http_status=200, json_text="{}")
+
+
+def test_rejects_tampered_plan_or_bad_envelope_before_native(monkeypatch):
+    def forbidden(*args):
+        pytest.fail("decoder should not run")
+
+    monkeypatch.setattr(_native, "decode_daily_candles_candidate", forbidden)
+    plan = _db_plan()
+    for change in ({"since": "2026-08-31"}, {"until": "2026-09-03"}, {"adjustment": "raw"},
+                   {"json_body": "{}"}, {"origin": "https://example.invalid"}):
+        with pytest.raises(QuotePlanUnavailable):
+            decode_offline_daily_candle_response(replace(plan, **change), http_status=200,
+                                                 json_text="{}")
+    for status, data in ((True, "{}"), (200.0, "{}"), (204, "{}"), (200, b"{}")):
+        with pytest.raises(OfflineResponseRejected):
+            decode_offline_daily_candle_response(plan, http_status=status, json_text=data)
