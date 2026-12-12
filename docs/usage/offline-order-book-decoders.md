@@ -15,7 +15,7 @@ existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-off
 
 ## Requirements
 
-The decoder lives in the optional native extension (contract version 3):
+The decoder lives in the optional native extension (contract version 4):
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"

@@ -10,7 +10,8 @@ from pathlib import Path
 MISSING_CHECK = '''
 import ktradelink
 from decimal import Decimal
-from ktradelink._public_client import _book_decoder_preflight
+from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
+assert not _daily_decoder_preflight()
 assert not _book_decoder_preflight("kis")
 assert not _book_decoder_preflight("kiwoom")
 from ktradelink._offline_session import (
@@ -78,13 +79,17 @@ for operation in (
 '''
 
 INSTALLED_CHECK = '''
+import json
 import sys
 from decimal import Decimal
 from pathlib import Path
 import _ktradelink_native
 import ktradelink
-from ktradelink._public_client import _book_decoder_preflight
+from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
+from ktradelink._daily_history import plan_regular_daily
+from ktradelink._daily_replay import OfflineDailyPage, replay_daily_pages
 from ktradelink._native import build_ticker, core_version, decode_ticker_candidate
+from ktradelink.models.candle import _session_anchor
 from ktradelink._request_plan import decode_offline_quote_response, plan_ticker_request
 from ktradelink._offline_session import (
     CredentialScope,
@@ -150,6 +155,24 @@ for broker, payload in examples.items():
 assert (Path(ktradelink.__file__).parent / "py.typed").is_file()
 for broker in ("kis", "kiwoom"):
     assert _book_decoder_preflight(broker)
+assert _daily_decoder_preflight()
+daily = plan_regular_daily(
+    "kiwoom", "005930", venue="KRX", environment="paper", limit=None,
+    since_ms=_session_anchor("2026-10-30"), until_ms=_session_anchor("2026-11-03"),
+)
+def daily_body(day):
+    bar = dict(dt=day, open_pric="10", high_pric="11", low_pric="9",
+               cur_prc="10.0100", trde_qty="0")
+    return json.dumps(dict(return_code=0, stk_cd="005930", result_list=[bar])).encode()
+
+bars = replay_daily_pages(daily, (
+    OfflineDailyPage(daily, "N", "", 200, "ka11081", daily_body("20261102"), "Y", "fixture"),
+    OfflineDailyPage(daily, "Y", "fixture", 200, "ka11081", daily_body("20261030")),
+))
+assert [b.session_date for b in bars] == ["2026-10-30", "2026-11-02"]
+assert str(bars[0].close) == "10.0100" and bars[0].volume == 0
+print("Isolated native wheel -> two-page KRX weekend replay passed")
+print("Isolated native wheel -> Kiwoom regular daily preflight passed")
 print("Isolated native wheel -> KIS and Kiwoom order-book preflight: passed")
 print("Isolated native wheel -> six offline decoder candidates -> existing Ticker: passed")
 print("Isolated fake auth/transport -> six Rust decoders -> existing Ticker: passed")

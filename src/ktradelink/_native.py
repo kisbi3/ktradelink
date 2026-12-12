@@ -6,7 +6,7 @@ from types import ModuleType
 from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
-_CONTRACT_VERSION = 3  # 3: adds the offline daily candle decoder seam.
+_CONTRACT_VERSION = 4  # 4 adds the separate Kiwoom regular daily decoder.
 
 
 class NativeCoreUnavailable(ImportError):
@@ -85,6 +85,18 @@ def decode_order_book_candidate(
         broker, symbol, venue, payload, limit=limit
     )
     if not isinstance(result, OrderBook):
+        raise RuntimeError("Native decoder returned an incompatible model type.")
+    return result
+
+
+def decode_kiwoom_regular_daily_candidate(
+    symbol: str, venue: str, adjustment: str, payload: str,
+) -> tuple[Candle, ...]:
+    """Decode only a ka11081 body. Never fall back to the ka10081 decoder."""
+    result = _load_native()._decode_kiwoom_regular_daily_candidate(
+        symbol, venue, adjustment, payload
+    )
+    if type(result) is not tuple or not all(type(item) is Candle for item in result):
         raise RuntimeError("Native decoder returned an incompatible model type.")
     return result
 

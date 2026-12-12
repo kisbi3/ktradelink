@@ -1,8 +1,7 @@
 # Typed market-data values (offline)
 
-This change provides in-memory value objects. It does not implement
-`fetch_ticker`, `fetch_ohlcv`, `fetch_order_book`, authentication, native parsing,
-or any brokerage connection. All values below are synthetic.
+The model constructors only validate in-memory values. For the public client
+methods see [the usage guide](README.md). All values below are synthetic.
 
 ```python
 from decimal import Decimal

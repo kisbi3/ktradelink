@@ -27,7 +27,7 @@ def test_broken_transitive_import_is_not_hidden(monkeypatch) -> None:
     assert caught.value.name == "another_dependency"
 
 
-@pytest.mark.parametrize("contract", [None, True, 0, 1, 2, 4, "3", 3.0])
+@pytest.mark.parametrize("contract", [None, True, 0, 1, 2, 3, 5, "4", 4.0])
 def test_contract_mismatch_rejected(monkeypatch, contract: object) -> None:
     module = ModuleType("fake_native")
     module.CONTRACT_VERSION = contract

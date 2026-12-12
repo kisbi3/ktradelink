@@ -29,6 +29,13 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
+from ktradelink._daily_history import API_ID as REGULAR_DAILY_API_ID
+from ktradelink._daily_history import (
+    DailyContinuation,
+    RegularDailyPlan,
+    continuation_hint,
+    plan_regular_daily,
+)
 from ktradelink._diagnostics import GatewayStatus, gateway_status
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._request_plan import (
@@ -38,6 +45,8 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 
+_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan)
+_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
 
@@ -197,7 +206,7 @@ def _release_toss_quote_write(client: bytes) -> None:
 class WireRequest:
     """Transient private request: body/headers can contain secrets; NEVER log."""
 
-    source: AuthRequirements | QuoteRequestPlan | OrderBookRequestPlan = field(
+    source: AuthRequirements | _QuotePlan = field(
         repr=False, compare=False
     )
     method: str
@@ -216,9 +225,15 @@ class WireRequest:
         return "WireRequest(<redacted>)"
 
     def __post_init__(self) -> None:
-        if type(self.source) in (QuoteRequestPlan, OrderBookRequestPlan):
+        if type(self.source) in _QUOTE_PLANS:
             try:
-                if type(self.source) is OrderBookRequestPlan:
+                if type(self.source) is RegularDailyPlan:
+                    canonical = plan_regular_daily(
+                        self.source.broker, self.source.symbol, venue=self.source.venue,
+                        environment=self.source.environment, since_ms=self.source.since_ms,
+                        until_ms=self.source.until_ms, limit=self.source.limit,
+                    )
+                elif type(self.source) is OrderBookRequestPlan:
                     canonical = plan_order_book_request(
                         self.source.broker, self.source.symbol,
                         venue=self.source.venue, environment=self.source.environment,
@@ -341,6 +356,8 @@ class WireResponse:
     request: WireRequest = field(repr=False, compare=False)
     status: int
     body: bytes = field(repr=False)
+    regular_daily_api_matched: bool = field(default=False, repr=False)
+    daily_continuation: DailyContinuation = field(default=DailyContinuation.NONE, repr=False)
 
     def __repr__(self) -> str:
         return "WireResponse(<redacted>)"
@@ -381,17 +398,17 @@ def build_token_request(
 
 
 def build_quote_request(
-    plan: QuoteRequestPlan | OrderBookRequestPlan, identity: CredentialIdentity,
+    plan: _QuotePlan, identity: CredentialIdentity,
     provider: InMemoryCredentialProvider, tokens: InMemoryTokenCache,
     *, now_ms: int,
 ) -> WireRequest:
-    """Bind a ticker or order-book plan to one current credential and lease.
+    """Bind one enabled market-data plan to one current credential and lease.
 
     A Toss quote needs the lease from the latest Toss token send to that
     client in this process; anything else, including a lease put into the
     cache by hand, fails ``TOKEN_UNAVAILABLE`` (ADR 0015).
     """
-    if (type(plan) not in (QuoteRequestPlan, OrderBookRequestPlan)
+    if (type(plan) not in _QUOTE_PLANS
             or type(identity) is not CredentialIdentity
             or type(provider) is not InMemoryCredentialProvider
             or type(tokens) is not InMemoryTokenCache):
@@ -581,6 +598,8 @@ class HttpsTransport:
         if request.query:
             target += "?" + urlencode(request.query)
 
+        regular_daily_api_matched = False
+        daily_continuation = DailyContinuation.NONE
         flight_key = None
         sequence = None
         toss_client = None
@@ -686,6 +705,16 @@ class HttpsTransport:
 
             if failure is None:
                 try:
+                    if type(request.source) is RegularDailyPlan:
+                        # HTTPResponse joins duplicates with commas. Retain only a
+                        # single exact match, never a raw header or continuation key.
+                        api_id = response.getheader("api-id")
+                        regular_daily_api_matched = (
+                            type(api_id) is str and api_id == REGULAR_DAILY_API_ID
+                        )
+                        daily_continuation = continuation_hint(
+                            response.getheader("cont-yn"), response.getheader("next-key")
+                        )
                     response_body = response.read(MAX_RESPONSE_BYTES + 1)
                     # read(amt) does not raise IncompleteRead when the peer
                     # closes before the declared Content-Length; http.client
@@ -718,7 +747,11 @@ class HttpsTransport:
         if failure is not None:
             raise TransportError(failure, state, diagnostic)
         assert response_status is not None and response_body is not None
-        received = WireResponse(request, response_status, response_body)
+        received = WireResponse(
+            request, response_status, response_body,
+            regular_daily_api_matched=regular_daily_api_matched,
+            daily_continuation=daily_continuation,
+        )
         if sequence is not None:
             assert before_write_ms is not None
             with _TOKEN_STATE_LOCK:
