@@ -26,6 +26,7 @@ from ktradelink._https_transport import (
     build_quote_request,
     build_token_request,
 )
+from ktradelink._order_book_plan import plan_order_book_request
 from ktradelink._request_plan import plan_ticker_request
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 
@@ -46,6 +47,44 @@ def request_for(purpose, identity, provider, cache):
         identity.broker, "005930", venue="KRX", environment=identity.environment
     )
     return build_quote_request(plan, identity, provider, cache, now_ms=1)
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+@pytest.mark.parametrize("environment", ["live", "paper"])
+def test_book_wire_is_bound_to_its_route_identity_and_current_lease(
+    broker, environment, monkeypatch,
+):
+    factory = no_network(monkeypatch)
+    identity, provider, cache = setup(broker, environment)
+    plan = plan_order_book_request(broker, "005930", venue="KRX", environment=environment, limit=2)
+    request = build_quote_request(plan, identity, provider, cache, now_ms=1)
+    assert request.purpose == "quote" and request.source is plan
+    assert request.bearer_lease is cache.get(provider, identity, now_ms=1)
+    assert request.body == (plan.json_body.encode() if plan.json_body else None)
+    assert dict(request.headers)["authorization"] == "Bearer SYNTHETIC_TOKEN"
+    assert "SYNTHETIC" not in repr(request)
+
+    other = "live" if environment == "paper" else "paper"
+    ticker = plan_ticker_request(broker, "005930", venue="KRX", environment=environment)
+    for altered in (
+        replace(plan, path=ticker.path), replace(plan, symbol="000660"),
+        replace(plan, public_headers=ticker.public_headers), replace(plan, limit=True),
+        replace(plan, origin="https://example.invalid"), replace(plan, environment=other),
+        replace(plan, json_body='{"stk_cd":"000660"}'),
+    ):
+        with pytest.raises(TransportError) as caught:
+            build_quote_request(altered, identity, provider, cache, now_ms=1)
+        assert caught.value.kind is TransportFailure.INVALID_REQUEST
+        assert caught.value.delivery is DeliveryState.NOT_SENT
+    with pytest.raises(TransportError):
+        replace(request, source=ticker)
+    with pytest.raises(TransportError):
+        replace(request, headers=request.headers + (("host", "example.invalid"),))
+    cache.revoke(provider, identity)
+    with pytest.raises(TransportError) as stale:
+        send_at(monkeypatch, request, 2)
+    assert stale.value.kind is TransportFailure.TOKEN_UNAVAILABLE
+    factory.assert_not_called()
 
 
 def send_at(monkeypatch, req, now_ms):
