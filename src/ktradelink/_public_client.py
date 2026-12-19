@@ -709,9 +709,8 @@ class BrokerClient:
             invalid = False
         if invalid:
             raise InvalidParameter("invalid_daily_interval_or_limit")
-        if self._closed:
-            raise ClientClosed("client_closed")
         if plan is None:
+            self._require_open()
             return ()
         self._require_network()
         if not self._daily_decoder_ready:
@@ -721,13 +720,16 @@ class BrokerClient:
         self._ensure_token(plan, end)
         return self._fetch_quote(plan, end)
 
-    def _require_network(self) -> None:
-        # Includes load_markets before its cache lookup and state lock.
+    def _require_open(self) -> None:
+        # Also guard local results that bypass authentication and the network.
         if self._token_owner_pid != getpid():
             self.close()
             raise ClientClosed("client_inherited_from_another_process")
         if self._closed:
             raise ClientClosed("client_closed")
+
+    def _require_network(self) -> None:
+        self._require_open()
         if not self._network:
             raise NetworkDisabled("network_not_enabled")
 
