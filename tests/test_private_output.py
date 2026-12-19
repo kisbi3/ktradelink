@@ -36,10 +36,35 @@ def outputs(monkeypatch, caplog, capsys):
     caplog.set_level(logging.DEBUG)
     rendered = []
     yield rendered
-    rendered.extend((caplog.text, repr(capsys.readouterr())))
-    rendered.extend(repr((record.msg, record.args)) for record in caplog.records)
-    for marker in SECRETS:
-        assert marker.casefold() not in "\n".join(rendered).casefold()
+    rendered.append(repr(capsys.readouterr()))
+    assert not has_marker(rendered, caplog), "synthetic marker reached public output"
+
+
+def has_marker(rendered, caplog):
+    # caplog.records during fixture cleanup contains only teardown records.
+    lines = list(rendered)
+    for phase in ("setup", "call", "teardown"):
+        for record in caplog.get_records(phase):
+            lines.extend((logging.Formatter().format(record), repr((record.msg, record.args))))
+    output = "\n".join(lines).casefold()
+    return any(marker.casefold() in output for marker in SECRETS)
+
+
+@pytest.fixture
+def positive_control(caplog):
+    yield
+    assert has_marker([], caplog), "call-phase marker missed during cleanup"
+
+
+@pytest.mark.parametrize("source", ["args", "exception"])
+def test_capture_detects_call_phase_logs_during_cleanup(positive_control, source):
+    if source == "args":
+        logging.warning("synthetic control %s", KEY.lower())
+    else:
+        try:
+            raise ValueError(UPSTREAM)
+        except ValueError:
+            logging.exception("synthetic control")
 
 
 def capture_error(outputs, error):
