@@ -80,3 +80,13 @@ def test_diagnostic_drops_messages_details_and_unrecognised_reasons():
 def test_diagnostic_retains_stage_and_delivery(reason, delivery):
     error = kt.RateLimitExceeded(reason, stage="token", delivery=delivery, detail=MARKER)
     assert diagnose(error) == Diagnostic("throttled", "token", delivery.value, reason)
+
+
+def test_korean_quickstart_examples_run_offline():
+    import re
+
+    guide = TOOL.parents[1] / "docs" / "usage" / "preflight.ko.md"
+    examples = re.findall(r"```python\n(.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
+    assert len(examples) == 2
+    for example in examples:
+        exec(compile(example, str(guide), "exec"), {})

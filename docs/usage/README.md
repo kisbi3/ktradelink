@@ -10,6 +10,11 @@
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
 
+[한국어 설치·점검 가이드](preflight.ko.md) includes runnable examples for
+`ktradelink.catalog.MarketCatalog` and `ktradelink.diagnostics.diagnose`.
+For time limits across authentication and data reads see
+[the deadline option](market-data-controls.md#one-budget-across-token-and-data-requests).
+
 ## 1. Current capability overview
 
 | Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | KRX `fetch_ohlcv` | Symbol grammar (ADR 0016) |
@@ -45,13 +50,14 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-To run either method with the native Rust decoders, build the optional local
+To run the market-data methods with the native Rust decoders, build the optional local
 PyO3 extension (requires a Rust toolchain and `maturin`):
 
 ```bash
 python -m pip install "maturin==1.16.0"
 python -m maturin develop --locked --release --manifest-path bindings/python/Cargo.toml
 python -m pytest -q tests bindings/python/tests
+python tools/check_connection.py
 ```
 
 ## 3. Quick start: `fetch_ticker`

@@ -34,5 +34,6 @@ and failure-mode tests. Do not commit credentials or personal financial data.
 
 ## Current state
 
-The package is pre-alpha and deliberately exposes no functional broker API yet.
+The pre-alpha package has experimental market-data clients. Run the
+[offline preflight](docs/usage/preflight.ko.md) with synthetic inputs only.
 See `docs/specifications/` for draft designs before coding to them.

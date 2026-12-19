@@ -18,6 +18,20 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > off by default. No account, order or streaming operations exist.
 > See [the usage hub](docs/usage/README.md).
 
+## First offline check
+
+[한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [API guide](docs/usage/README.md)
+
+From a checkout with the matching [native module](docs/usage/rust-core-foundation.md)
+installed, run `python tools/check_connection.py`. It exercises seven synthetic
+ticker routes and checks five blocked configurations. No keys are needed.
+Use `--broker kiwoom --environment paper --json` for one offline result.
+The tool cannot contact a gateway.
+
+See [local symbol lookup](docs/usage/preflight.ko.md#종목-검색),
+[diagnostics](docs/usage/preflight.ko.md#api와-오류-확인) and
+[optional read deadlines](docs/usage/market-data-controls.md#one-budget-across-token-and-data-requests).
+
 ## Mission
 
 Users should be able to change broker adapters without rewriting their
@@ -112,8 +126,7 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-The commands above verify the *bootstrap only*; they do not test connectivity to
-any securities broker. Production and live-account use is **not supported**.
+These commands run the Python checks. Native tests require the matching extension. Production and live-account use is **not supported**.
 
 ## Collaboration
 

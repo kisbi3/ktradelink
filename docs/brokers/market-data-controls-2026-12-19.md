@@ -9,7 +9,7 @@ quota, entitlement or gateway acceptance.
 | Broker | Data spacing | Token spacing | Basis and limitations |
 | --- | ---: | ---: | --- |
 | KIS | 56 ms live, 1,000 ms paper | 60 s | K27 notice for reads, README reissue note for tokens. |
-| Kiwoom REST | 334 ms across reads | 1 s | SDK-wide conservative choice from the [ka11081 check](daily-regular-ohlcv-2026-12-12.md), not evidence for other TRs or an overall quota. |
+| Kiwoom REST | 334 ms across reads | 1 s | Shared conservative read interval across the three TRs below. No inferred aggregate quota. |
 | LS | 100 ms | 1 s | t1102 lists 10 TPS. No inferred app quota. |
 | DB | 200 ms for PRICE, 334 ms for HOGA | 60 s | Publisher SDK lists 5 TPS PRICE, 3 TPS HOGA and 1 TPM token issuance. Temporary reductions remain possible. |
 | Toss | 67 ms for MARKET_DATA | 200 ms | Client × group ceilings 15/s and 5/s. Limits can change. |
@@ -23,6 +23,20 @@ Use ceil(1000/18) and ceil(1000/1) ms respectively. The notice request
 returned HTTP 503 on recheck. These intervals use the archived observation
 and cannot confirm current limits. Keep token spacing separate. Account-wide
 traffic, new-customer and temporary restrictions may require more spacing.
+
+**Kiwoom recheck, 2026-12-19 KST.** The TR call limit field on each public
+guide gave the following individual rates. No immutable revision was shown.
+HTML hashes cover those particular responses, including dynamic page content.
+
+| TR | Calls per second | SHA-256 |
+| --- | ---: | --- |
+| [ka10001](https://openapi.kiwoom.com/guide/apiGuideContents/01/ka10001) | 5 | `3abed3b8483bb3140ab771201f1160b643e7cb4269f0113060ddbf0f07896ebd` |
+| [ka10004](https://openapi.kiwoom.com/m/guide/apiguide/02/ka10004) | 3 | `d07d438225afae4cd103b7bd0019a6def774b65ad40b4b81d8aff33d5dffbdfc` |
+| [ka11081](https://openapi.kiwoom.com/m/guide/apiguide/07/ka11081) | 3 | `96369b8e1875e8f3e79c27f301069811d2056ecd087987bc52e5c3e21829a1a3` |
+
+The [earlier daily observation](daily-regular-ohlcv-2026-12-12.md) still
+agrees on ka11081. Keep a single 334 ms interval for a client across all
+three paths. No environment-specific quota or entitlement is inferred.
 
 One-second token intervals for Kiwoom and LS are local backpressure
 choices only. Reusing a token costs no issuance slot. No automatic retry,
