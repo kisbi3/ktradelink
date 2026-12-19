@@ -43,3 +43,28 @@ life. The SDK conservatively accepts only positive JSON integers up to
 86,400 for this cap. Malformed values fail before caching. The older
 absolute-only example remains accepted. No lifetime or zone is inferred.
 The relationship between the two fields on a reused token is unverified.
+
+## Kiwoom price signs
+
+Reviewed Kiwoom REST API commit `9234fda16a6631588e210a608cabf66186dc40ef`.
+
+- The [publisher Postman collection](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/postman/kiwoom-openapi.postman_collection.json),
+  blob `88138bd9be24a6c39b2c8151fa6e465ce12319ce`, includes ka10001 and
+  ka10004. Their field tables describe signed KRW prices. No rule in
+  those entries establishes whether a sign represents movement, a signed
+  value or another marker.
+- [Ticker example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/종목정보/get_domestic_stock_info.py)
+  and [book example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/시세/get_domestic_stock_quote.py)
+  name price columns without resolving the ambiguity. Request inputs
+  follow the examples' JSON body and [client](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/client.py#L26-L58).
+  The Postman URL examples also show query arguments. That discrepancy
+  is unverified and does not justify a second attempt.
+
+After success status and a matching API ID, the public read reports
+`quote_signed_price` or `quote_signed_zero` for explicitly signed decimal
+strings in the four mapped ticker prices and all twenty book prices.
+The check reuses the parsed status envelope. It runs before truncating
+book output, ignores change columns and never copies a value into the
+diagnostic. Missing or mismatched API IDs take precedence over signed
+price classification. Such responses remain rejected. KRX, sign semantics
+and timestamp provenance have not been independently verified.

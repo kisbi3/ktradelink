@@ -319,3 +319,44 @@ def test_book_must_not_accept_wrong_api_header(broker, header, echo, https, nati
     with pytest.raises(kt.ResponseSchemaError, match="quote_api_id_mismatch"):
         client(broker, "paper").fetch_order_book("005930", limit=1)
     assert https.call_count == 2
+
+
+@pytest.mark.parametrize("field", ["sel_fpr_bid", "buy_fpr_bid", "sel_2th_pre_bid",
+                                    "buy_3th_pre_bid", "sel_10th_pre_bid", "buy_10th_pre_bid"])
+@pytest.mark.parametrize("price,reason", [
+    ("-0.00", "quote_signed_zero"), ("+00", "quote_signed_zero"),
+    ("-0.01", "quote_signed_price"), ("+71234", "quote_signed_price"),
+])
+def test_signed_kiwoom_prices_are_diagnosed_beyond_output_limit(
+        field, price, reason, native, https, caplog):
+    from ktradelink.diagnostics import diagnose
+
+    data = payload("kiwoom")
+    data[field] = price
+    read = connection(data)
+    https.side_effect = [token("kiwoom"), read]
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        client("kiwoom", "paper").fetch_order_book("005930", limit=1)
+    error = caught.value
+    assert error.reason == reason and error.detail == f"{field}: InvalidPrice"
+    assert error.delivery is kt.DeliveryState.RESPONSE_RECEIVED and error.stage == "quote"
+    assert error.__context__ is None and diagnose(error).code == reason
+    assert price not in repr(error) + repr(vars(error)) + repr(diagnose(error)) + caplog.text
+    assert read.request.call_count == 1 and https.call_count == 2
+
+
+def test_kiwoom_mismatched_header_cannot_be_diagnosed_as_signed_book(native, https):
+    data = payload("kiwoom")
+    data["sel_fpr_bid"] = "+71234"
+    read = connection(data)
+    read.getresponse.return_value.getheader.side_effect = {"api-id": "ka10001"}.get
+    https.side_effect = [token("kiwoom"), read]
+    with pytest.raises(kt.ResponseSchemaError, match="quote_api_id_mismatch"):
+        client("kiwoom", "paper").fetch_order_book("005930")
+
+
+def test_kiwoom_signed_change_field_is_not_a_price(native, https):
+    data = payload("kiwoom")
+    data["sel_2th_pre_req_pre"] = "-1"
+    https.side_effect = [token("kiwoom"), connection(data)]
+    assert client("kiwoom", "paper").fetch_order_book("005930", limit=1).asks[0].price == 70100

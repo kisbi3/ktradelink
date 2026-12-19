@@ -90,6 +90,14 @@ TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
 _SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE")
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
+_KIWOOM_TICKER_PRICES = ("cur_prc", "open_pric", "high_pric", "low_pric")
+_KIWOOM_BOOK_PRICES = ("sel_fpr_bid", "buy_fpr_bid") + tuple(
+    f"{side}_{rank}th_pre_bid"
+    for rank in range(2, ORDER_BOOK_DEPTH + 1)
+    for side in ("sel", "buy")
+)
+_SIGNED_PRICE = re.compile(r"[+-][0-9]+(?:[.][0-9]+)?")
+_SIGNED_ZERO = re.compile(r"[+-]0+(?:[.]0+)?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,7 +338,8 @@ def _no_constant(_value: str) -> None:
 
 
 def _status_failure(
-    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None = None,
+    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None,
+    quote_api_matched: bool,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -384,16 +393,23 @@ def _status_failure(
         if type(echo) is not str or echo != ticker_symbol:
             return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
                                         stage="quote"), False)
-        if broker == "kiwoom":
-            # Preserve the distinction for offline diagnosis. Do not infer
-            # whether the sign denotes a move, a negative value or a sentinel.
-            for field in ("cur_prc", "open_pric", "high_pric", "low_pric"):
-                price = root.get(field)
-                if type(price) is str and re.fullmatch(r"[+-][0-9]+(?:[.][0-9]+)?", price):
-                    zero = re.fullmatch(r"[+-]0+(?:[.]0+)?", price)
-                    reason = "quote_signed_zero" if zero else "quote_signed_price"
-                    return (ResponseSchemaError(reason, delivery=received, stage="quote",
-                                                detail=f"{field}: InvalidPrice"), False)
+    if broker == "kiwoom" and quote_api_matched is True:
+        # The field tables allow signed text but do not define its meaning.
+        # Check the entire source depth, including levels beyond the output cap.
+        fields: tuple[str, ...]
+        if ticker_symbol is not None:
+            fields = _KIWOOM_TICKER_PRICES
+        elif profile is _FETCH_ORDER_BOOK["kiwoom"]:
+            fields = _KIWOOM_BOOK_PRICES
+        else:
+            return None
+        for field in fields:
+            price = root.get(field)
+            if (type(price) is str and price.startswith(("+", "-"))
+                    and _SIGNED_PRICE.fullmatch(price)):
+                reason = "quote_signed_zero" if _SIGNED_ZERO.fullmatch(price) else "quote_signed_price"
+                return (ResponseSchemaError(reason, delivery=received, stage="quote",
+                                            detail=f"{field}: InvalidPrice"), False)
     return None
 
 
@@ -954,6 +970,7 @@ class BrokerClient:
         status_result = _status_failure(
             self._broker, profile, text,
             ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+            quote_api_matched=response.quote_api_matched,
         )
         if status_result is not None:
             failure, drop_token = status_result
