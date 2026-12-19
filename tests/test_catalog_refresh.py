@@ -7,6 +7,7 @@ import pytest
 from ktradelink._catalog_refresh import CatalogSlot
 from ktradelink.catalog import Listing
 from ktradelink.errors import InvalidParameter
+from ktradelink.models import Market
 
 
 @pytest.fixture(params=["kis", "kiwoom"])
@@ -64,3 +65,16 @@ def test_empty_or_replayed_attempt_cannot_replace_or_resurrect(initial):
     with pytest.raises(InvalidParameter, match="stale"):
         slot.publish(late, (row,), **options)
     assert slot.read(now_ms=11) is None
+
+
+def test_restored_details_are_revalidated_and_detached(initial):
+    slot, row, _ = initial
+    details = Market(row.broker, row.market, row.symbol, "가상", "ETF", False, "KR0000000000")
+    enriched = replace(row, details=details)
+    options = dict(complete=True, expected_rows=1, now_ms=2, expires_ms=12)
+    snapshot = slot.publish(slot.begin(), (enriched,), **options)
+    object.__setattr__(details, "name", "")
+    with pytest.raises(InvalidParameter, match="invalid_listing"):
+        slot.publish(slot.begin(), (enriched,), **options)
+    assert slot.read(now_ms=3) is snapshot
+    assert snapshot.find(row.symbol)[0].details.name == "가상"

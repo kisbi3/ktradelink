@@ -72,9 +72,10 @@ def test_replay_positions_are_local_to_the_continuous_tag():
     s.subscribe(TRADE)
     assert second.observe(tag, 2) == "stale"
     fresh = s.tag_event(new, TRADE)
-    assert ReplayCursor(s, fresh).observe(fresh, 1) == "current"
+    current = ReplayCursor(s, fresh)
+    assert current.observe(fresh, 1) == "current"
     s.close()
-    assert second.observe(tag, 2) == "stale"
+    assert current.observe(fresh, 2) == "stale"
 
 
 @pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss", "meritz"])

@@ -1,7 +1,10 @@
 """Single-owner offline staging for one synthetic KIS or Kiwoom board."""
 
+from dataclasses import replace
+
 from ktradelink.catalog import Board, Environment, Listing, MarketCatalog
 from ktradelink.errors import InvalidParameter
+from ktradelink.models import Market
 
 
 class CatalogSlot:
@@ -12,10 +15,10 @@ class CatalogSlot:
                 or type(environment) is not str or environment not in ("live", "paper")
                 or type(market) is not str or market not in ("KOSPI", "KOSDAQ")):
             raise InvalidParameter("invalid_catalog_source")
-        self._source = broker, environment, market
+        self._source: tuple[str, Environment, Board] = broker, environment, market
         self._pending: object | None = None
         self._current: tuple[int, MarketCatalog] | None = None
-        self._clock = 0
+        self._clock: int = 0
 
     def begin(self) -> object:
         """A new refresh supersedes all previous attempts on this slot."""
@@ -47,12 +50,21 @@ class CatalogSlot:
                 or type(rows) is not tuple or type(expected_rows) is not int
                 or expected_rows <= 0 or len(rows) != expected_rows):
             raise InvalidParameter("incomplete_catalog_refresh")
+        checked = []
         for row in rows:
             if type(row) is not Listing:
                 raise InvalidParameter("invalid_listing")
-            row.__post_init__()
-            if (row.broker, row.environment, row.market) != self._source or row.venue is not None:
+            # Validate restored objects and detach optional details before publication.
+            try:
+                if row.details is not None and type(row.details) is not Market:
+                    raise InvalidParameter("invalid_listing")
+                details = None if row.details is None else replace(row.details)
+                copy = replace(row, details=details)
+            except (AttributeError, ValueError):
+                raise InvalidParameter("invalid_listing") from None
+            if (copy.broker, copy.environment, copy.market) != self._source or copy.venue is not None:
                 raise InvalidParameter("catalog_source_mismatch")
-        candidate = MarketCatalog(rows)
+            checked.append(copy)
+        candidate = MarketCatalog(checked)
         self._current = expires_ms, candidate
         return candidate
