@@ -164,8 +164,10 @@ class AsyncBrokerEngine:
 
         try:
             job = loop.run_in_executor(self._pool, gated, read)
-            self._pending.add(job)
+            # A failed callback registration must never leave an unretirable
+            # entry in the pending set. The worker is still behind the gate.
             job.add_done_callback(self._retire)
+            self._pending.add(job)
             admitted = True
         except BaseException as exc:
             self._stop_admission()

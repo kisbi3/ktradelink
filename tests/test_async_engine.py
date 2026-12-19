@@ -552,6 +552,37 @@ def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkey
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_callback_registration_failure_does_not_leave_an_orphan(monkeypatch, failure):
+    read = Mock(return_value=None)
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        submit = loop.run_in_executor
+        jobs = []
+
+        def incomplete(*args):
+            job = submit(*args)
+            jobs.append(job)
+            job.add_done_callback = Mock(side_effect=failure(MARKER))
+            return job
+
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            monkeypatch.setattr(loop, "run_in_executor", incomplete)
+            expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
+            with pytest.raises(expected):
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            assert engine.closed
+            assert len(jobs) == 1
+            del jobs[0].add_done_callback
+            await asyncio.wait_for(jobs[0], timeout=3)
+        assert not engine._pending
+        read.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
 def test_abort_job_dequeued_before_submit_fails(monkeypatch, failure):
     # ThreadPoolExecutor can queue an item before starting an additional
     # worker. Model an existing worker taking it, then submit raising.
