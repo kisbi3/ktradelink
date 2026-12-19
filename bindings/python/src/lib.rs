@@ -4,8 +4,8 @@ use ktradelink_core::{
     TickerInput, Venue,
 };
 use ktradelink_decoders::{
-    decode_daily_candles_candidate, decode_order_book_candidate, decode_ticker_candidate, Broker,
-    DecodeError,
+    decode_daily_candles_candidate, decode_kiwoom_regular_daily_candidate,
+    decode_order_book_candidate, decode_ticker_candidate, Broker, DecodeError,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -203,6 +203,17 @@ fn _decode_daily_candles_candidate(
     into_python_candles(py, &candles)
 }
 
+#[pyfunction]
+fn _decode_kiwoom_regular_daily_candidate(
+    py: Python<'_>, symbol: &str, venue: &str, adjustment: &str, payload: &str,
+) -> PyResult<Py<PyAny>> {
+    let venue = Venue::parse(venue).map_err(core_error)?;
+    let adj = Adjustment::parse(adjustment).map_err(core_error)?;
+    let candles = decode_kiwoom_regular_daily_candidate(symbol, venue, adj, payload)
+        .map_err(decoder_error)?;
+    into_python_candles(py, &candles)
+}
+
 #[pymodule]
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
@@ -211,5 +222,6 @@ fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_order_book_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_daily_candles_candidate, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_kiwoom_regular_daily_candidate, module)?)?;
     Ok(())
 }

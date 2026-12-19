@@ -30,6 +30,7 @@ __all__ = [
     "BrokerUnavailable",
     "ClientClosed",
     "DeliveryState",
+    "IncompleteMarketData",
     "InvalidParameter",
     "InvalidSymbol",
     "InvalidVenue",
@@ -104,6 +105,10 @@ class InvalidVenue(KTradeLinkError):
 
 class InvalidParameter(KTradeLinkError):
     """An argument is malformed, unknown or not accepted yet (e.g. ``params``)."""
+
+
+class IncompleteMarketData(KTradeLinkError):
+    """The requested history cannot be established within the page budget."""
 
 
 class UnsupportedCapability(KTradeLinkError):

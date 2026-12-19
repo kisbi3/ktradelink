@@ -5,7 +5,7 @@
 
 mod candle;
 mod order_book;
-pub use candle::decode_daily_candles_candidate;
+pub use candle::{decode_daily_candles_candidate, decode_kiwoom_regular_daily_candidate};
 pub use order_book::{decode_order_book_candidate, ORDER_BOOK_DEPTH};
 
 use ktradelink_core::{CoreError, CoreTicker, Price, Prices, TickerInput, Venue};
