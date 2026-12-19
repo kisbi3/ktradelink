@@ -71,6 +71,19 @@ with BrokerEngine(environment="paper") as engine:
 잠금을 얻지 못하면 전송을 거부한다. 프로세스가 잠금 중 비정상 종료되면
 [복구 조건](../decisions/0028-prepaper-controls.md)을 따른다.
 
+### 자식 프로세스에서 인증 상태 다루기
+
+가능하면 `multiprocessing.get_context("spawn")`으로 작업 프로세스를 먼저
+시작하고 각 프로세스 안에서 엔진을 만든다. `fork`로 복사된 부모 클라이언트는
+자식에서 즉시 `closed=True`로 표시된다. 부모가 요청을 처리하는 도중에
+프로세스를 복제하거나, 진행 중인 요청을 자식에서 이어서 실행하지 않는다.
+
+자식은 부모의 토큰 발급 작업이나 대기 중인 전송을 이어받지 않는다.
+DB 중복 발급 검사에는 복제 시점까지 관찰한 이력이 남는다. 이후 부모와
+자식의 발급 이력은 서로 보이지 않는다. `SharedRequestBudget`은 전송 간격만
+조정하므로 같은 인증 정보의 토큰 발급은 한 프로세스가 담당해야 한다.
+[프로세스별 인증 상태 관리](../decisions/0028-prepaper-controls.md#process-ownership-after-fork)
+
 ## 실패 원인별 확인 사항
 
 `ktradelink.diagnostics.recovery_hint(diagnose(error))`와 점검 도구의
