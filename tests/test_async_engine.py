@@ -175,6 +175,7 @@ def test_pool_creation_failure_never_opens_engine(monkeypatch, failure):
             error = caught.value
             assert error.reason == "async_worker_unavailable"
             assert error.delivery is kt.DeliveryState.NOT_SENT
+            assert recovery_hint(diagnose(error)) == "check_worker_pool"
             assert error.__cause__ is error.__context__ is None
             assert MARKER not in repr((error, vars(error)))
         assert engine.closed and not engine.brokers and not engine._pending
@@ -248,6 +249,7 @@ def test_reads_overlap_off_loop_and_do_not_exceed_capacity(monkeypatch):
                 with pytest.raises(kt.RateLimitExceeded) as rejected:
                     await engine.fetch_ticker("kiwoom", SYMBOL)
                 assert rejected.value.delivery is kt.DeliveryState.NOT_SENT
+                assert recovery_hint(diagnose(rejected.value)) == "check_async_capacity"
             finally:
                 gate.set()
             assert [row.broker for row in await asyncio.gather(*tasks)] == list(started)
@@ -375,6 +377,9 @@ def test_worker_cancellation_is_not_a_cancelled_waiter():
             assert not task.cancelled()
             error = caught.value
             assert error.delivery is kt.DeliveryState.UNKNOWN
+            report = diagnose(error)
+            assert report.code == "async_read_failed"
+            assert recovery_hint(report) == "verify_delivery_before_retry"
             assert error.__cause__ is error.__context__ is None
             assert MARKER not in repr((error, vars(error)))
             with pytest.raises(kt.NetworkDisabled):
@@ -515,6 +520,7 @@ def test_submit_failure_does_not_cancel_an_earlier_waiter(monkeypatch, cancel_wa
                 with pytest.raises(kt.TransportError, match="async_worker_unavailable") as second:
                     await engine.fetch_ticker("kiwoom", SYMBOL)
                 assert second.value.delivery is kt.DeliveryState.UNKNOWN
+                assert recovery_hint(diagnose(second.value)) == "verify_delivery_before_retry"
                 assert engine.closed
             finally:
                 release.set()

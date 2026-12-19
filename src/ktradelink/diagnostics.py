@@ -23,6 +23,7 @@ _KINDS = {
     errors.UnsupportedCapability: "unsupported",
 }
 _REASONS = (
+    "async_read_capacity", "async_worker_unavailable", "async_read_failed",
     "deadline_exceeded", "deadline_worker_unavailable", "native_decoder_unavailable",
     "local_rate_limit", "http_rate_limited", "https_connect_failed", "tls_handshake_failed",
     "request_write_failed_or_unknown", "response_headers_unavailable", "response_body_read_failed",
@@ -69,6 +70,8 @@ def diagnose(error: Exception) -> Diagnostic:
 
 
 _ACTIONS = {
+    "async_read_capacity": "check_async_capacity",
+    "async_worker_unavailable": "check_worker_pool",
     "broker_ip_mismatch": "check_registered_ip",
     "broker_credentials_rejected": "check_credentials_and_environment",
     "broker_environment_mismatch": "check_environment",
