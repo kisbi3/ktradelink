@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "Cargo.toml"
+      - "pyproject.toml"
+      - "docs/usage/six-brokers.ko.md"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "crates/**"
@@ -49,6 +51,8 @@ on:
   pull_request:
     paths:
       - "Cargo.toml"
+      - "pyproject.toml"
+      - "docs/usage/six-brokers.ko.md"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "crates/**"
