@@ -1,11 +1,10 @@
-//! Python-independent foundation. No broker decoder, network or credentials.
+//! Python-independent foundation. No broker decoder, networking or price arithmetic.
 #![forbid(unsafe_code)]
 
 use std::cmp::Ordering;
 use std::fmt;
 
 mod candle;
-pub mod execution;
 mod order_book;
 pub use candle::{
     is_valid_iso_date, sort_and_validate_daily_candles, Adjustment, CandleInput, CoreCandle,
@@ -13,8 +12,8 @@ pub use candle::{
 pub use order_book::{BookLevel, CoreOrderBook, OrderBookInput};
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Native Python-extension contract. Version 7 adds offline depth matching.
-pub const CONTRACT_VERSION: u32 = 7;
+/// Native Python-extension contract. Version 6 checks ticker identity and Meritz status.
+pub const CONTRACT_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {

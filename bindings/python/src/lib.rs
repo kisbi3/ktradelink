@@ -1,5 +1,4 @@
 //! Thin Python boundary. Existing Python Ticker remains the final public model.
-mod execution;
 use ktradelink_core::{
     Adjustment, BookLevel, CoreCandle, CoreError, CoreOrderBook, CoreTicker, Price, Prices,
     TickerInput, Venue,
@@ -255,7 +254,6 @@ fn _decode_source_days(
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
     module.add("CONTRACT_VERSION", ktradelink_core::CONTRACT_VERSION)?;
-    module.add_function(wrap_pyfunction!(execution::_match_depth, module)?)?;
     module.add_function(wrap_pyfunction!(_build_ticker, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_toss_markets, module)?)?;

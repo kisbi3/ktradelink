@@ -104,33 +104,3 @@ retains historical observations and contradictions.
   lists one server. The absence of a documented paper route leaves the
   check blocked. Meritz explicitly excludes mock trading in its
   [publisher README](https://github.com/meritz-securities/open-api/blob/9195cdcfbec8e27934f39a688c288837a40c9fe9/README.md#L155).
-
-## Enrollment and the bounded book check for #56
-
-Checked 2026-12-19 KST. The mutable enrollment pages below expose no
-immutable revision. No login, registration, credentials or book traffic
-were used. See the [operator walkthrough](../usage/paper-engine.ko.md).
-
-- Kiwoom [domestic simulation](https://openapi.kiwoom.com/intro/mockInvestInfo)
-  requires a separate application. Its [service steps](https://openapi.kiwoom.com/intro/serviceInfo)
-  cover brokerage account eligibility, API sign-up, the separate simulation
-  tab, IP registration, account selection, SMS and a one-time key download.
-  At `9234fda16a6631588e210a608cabf66186dc40ef` the
-  [auth module](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/auth.py)
-  associates demo with the mock origin and the
-  [ka10004 example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/시세/get_domestic_stock_quote.py)
-  gives the market-condition path and bare KRX symbol. This does not
-  resolve the meaning of every signed price. Reject unsupported signs.
-- KIS [official FAQ](https://securities.koreainvestment.com/main/customer/support/_static/TF04fg000000.jsp?mctgr=04)
-  gives app and website paths to simulation enrollment. The
-  [SDK registration instructions](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/README.md)
-  cover brokerage account and ID linkage, API application and separate
-  credentials. Rechecked the origin and FHKST01010200 demo branch above
-  at the same commit. Request selector J is KRX. The expiry offset
-  still requires confirmation.
-
-The CLI requests one book, with a local output cap of one level per side.
-The cap does not change the publisher's wire depth. The simulated budget,
-fee, matching assumptions and outcome are local policy. They establish no
-broker account or order capability. The other four paper blockers above
-are unchanged.

@@ -6,7 +6,7 @@ from types import ModuleType
 from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
-_CONTRACT_VERSION = 7  # Adds local, price-time ordered depth matching.
+_CONTRACT_VERSION = 6  # Enforces updated ticker identity and Meritz status checks.
 
 
 class NativeCoreUnavailable(ImportError):
@@ -114,11 +114,3 @@ def decode_daily_candles_candidate(
     if type(result) is not tuple or not all(isinstance(item, Candle) for item in result):
         raise RuntimeError("Native decoder returned an incompatible model type.")
     return result
-
-
-def match_depth(
-    side: str, orders: tuple[tuple[int, int | None, int | None], ...],
-    levels: tuple[tuple[int, int], ...],
-) -> list[tuple[int, int, int]]:
-    """Offline price-time matching. Returns order index, level index and shares."""
-    return _load_native()._match_depth(side, orders, levels)

@@ -2,9 +2,7 @@
 
 The native component is an optional local build. It does not implement any
 broker API. Existing `from ktradelink.models import Ticker` usage and the pure
-Python package build remain unchanged. Contract 7 also provides a private
-fixed-point depth matcher for the [local execution engine](paper-engine.ko.md).
-Rebuild the extension from the same source before using it.
+Python package build remain unchanged.
 
 ## Layout
 
