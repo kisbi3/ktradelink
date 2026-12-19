@@ -53,6 +53,21 @@ reissues or [Toss token replacement](0015-db-toss-candidate-wire.md) across
 processes. An exchange that may have reached a gateway still needs operator
 verification. Releasing a slot never schedules a retry.
 
+### Credential checks around write admission
+
+For paced requests, recheck credentials and the exact quote lease after TLS
+before spending a local or shared interval. Repeat the check after reserving
+the interval. A concurrent close, revocation, replacement or expiry can occur
+during admission. A failed final check stops that HTTP write with `NOT_SENT`
+and leaves the interval charged. The shared token slot stays held through
+connection cleanup. The SDK schedules no retry.
+
+Sample [token send time](0011-token-send-anchor-and-ordering.md) after
+reservation. Validate before retiring any previous Toss token or admitting
+a timed write. With pacing disabled, keep one post-TLS check. The final
+check is a point-in-time observation. Provider and cache locks do not span
+socket I/O, and closing a client cannot recall a write already admitted.
+
 ### Process ownership after fork
 
 Create a client or engine in each process. An inherited client reports
