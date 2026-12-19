@@ -284,6 +284,16 @@ def _check_params(params: object) -> None:
         raise InvalidParameter("params_not_supported")
 
 
+def _require_bound_response(request: _transport.WireRequest,
+                            response: _transport.WireResponse) -> None:
+    """Even a transport-attested response can belong to a different send."""
+    if (type(response) is not _transport.WireResponse or response.request is not request
+            or type(response.status) is not int or response.status != 200):
+        stage = "token" if request.purpose == "token" else "quote"
+        raise ResponseSchemaError(f"{stage}_response_unbound",
+                                  delivery=DeliveryState.RESPONSE_RECEIVED, stage=stage)
+
+
 def _from_transport(error: _transport.TransportError, stage: str) -> KTradeLinkError:
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
     return cls(error.kind.value, delivery=_DELIVERY[error.delivery], stage=stage)
@@ -789,6 +799,7 @@ class BrokerClient:
         if failure is not None:
             raise failure
         self._check_deadline(end, "token", DeliveryState.RESPONSE_RECEIVED)
+        _require_bound_response(request, response)
         # The token response has arrived: a clock failure here must not claim
         # the token request was never sent (ChatGPT review of PR #28, M1).
         now = _now_ms("token", DeliveryState.RESPONSE_RECEIVED)
@@ -844,8 +855,12 @@ class BrokerClient:
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
-            failure = _from_transport(error, "quote")
-            unauthorized = error.unauthorized
+            unauthorized = error.rejects(request)
+            if error.unauthorized and not unauthorized:
+                failure = ResponseSchemaError("quote_response_unbound", stage="quote",
+                                              delivery=DeliveryState.UNKNOWN)
+            else:
+                failure = _from_transport(error, "quote")
         if failure is not None:
             if unauthorized:
                 self._drop_token(request.bearer_lease)
@@ -859,8 +874,12 @@ class BrokerClient:
         request: _transport.WireRequest, response: _transport.WireResponse,
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         received = DeliveryState.RESPONSE_RECEIVED
-        if response.request is not request or response.status != 200:
-            raise ResponseSchemaError("quote_response_unbound", delivery=received, stage="quote")
+        _require_bound_response(request, response)
+        # A mismatched transaction cannot authorize a cache change, even if
+        # its HTTP 200 body looks like a documented authentication failure.
+        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
+                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
+            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         try:
             text = response.json_text
         except _transport.TransportError:
@@ -880,18 +899,14 @@ class BrokerClient:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+            symbol=plan.symbol if isinstance(plan, (QuoteRequestPlan, OrderBookRequestPlan)) else None,
             order_book=type(plan) is OrderBookRequestPlan,
-            quote_api_matched=response.quote_api_matched,
         )
         if status_result is not None:
             failure, drop_token = status_result
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
-        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
-                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
-            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:

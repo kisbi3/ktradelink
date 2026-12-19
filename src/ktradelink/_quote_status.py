@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from ktradelink._error_codes import classify_quote_body_error
+from ktradelink._error_codes import classify_quote_body_error, kis_quote_failure
 from ktradelink._order_book_plan import ORDER_BOOK_DEPTH
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import BrokerRejected, DeliveryState, KTradeLinkError, ResponseSchemaError
@@ -24,9 +24,26 @@ class QuoteStatus:
     status_ok: str | int | None  # exact accepted value and JSON type
 
 
+def _symbol_conflict(broker: str, root: dict, symbol: str, *, order_book: bool,
+                     success: bool) -> bool:
+    # Only successful tickers require an echo. Never use a book's optional
+    # extra field as proof of identity, but reject a direct contradiction.
+    if broker == "kis":
+        row = root.get("output1" if order_book else "output")
+        field = "stck_shrn_iscd"
+    else:
+        row = root
+        field = "stk_cd"
+    if type(row) is not dict:
+        # Preserve the native decoder's InvalidEnvelope for a missing KIS block.
+        return False
+    if field not in row:
+        return success and not order_book
+    return type(row[field]) is not str or row[field] != symbol
+
+
 def status_failure(
-    broker: str, profile: QuoteStatus, text: str, *, ticker_symbol: str | None,
-    order_book: bool, quote_api_matched: bool,
+    broker: str, profile: QuoteStatus, text: str, *, symbol: str | None, order_book: bool,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -61,31 +78,22 @@ def status_failure(
     if type(value) is not type(profile.status_ok):  # includes an explicit null
         return (ResponseSchemaError("quote_status_invalid", delivery=received, stage="quote"),
                 False)
-    if value != profile.status_ok:
+    success = value == profile.status_ok
+    if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
+        return (ResponseSchemaError("quote_status_conflict", delivery=received,
+                                    stage="quote"), False)
+    if (symbol is not None and broker in ("kis", "kiwoom")
+            and _symbol_conflict(broker, root, symbol, order_book=order_book, success=success)):
+        return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
+                                    stage="quote"), False)
+    if not success:
         decision = classify_quote_body_error(broker, root)
         return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
                 decision.drop_token)
-    if ticker_symbol is not None and broker in ("kis", "kiwoom"):
-        if broker == "kis":
-            output = root.get("output")
-            if type(output) is not dict:
-                return None  # The native decoder rejects a missing or malformed block.
-            echo = output.get("stck_shrn_iscd")
-        else:
-            echo = root.get("stk_cd")
-        if type(echo) is not str or echo != ticker_symbol:
-            return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
-                                        stage="quote"), False)
-    if broker == "kiwoom" and quote_api_matched is True:
+    if broker == "kiwoom" and symbol is not None:
         # The field tables allow signed text but do not define its meaning.
         # Check the entire source depth, including levels beyond the output cap.
-        fields: tuple[str, ...]
-        if ticker_symbol is not None:
-            fields = _KIWOOM_TICKER_PRICES
-        elif order_book:
-            fields = _KIWOOM_BOOK_PRICES
-        else:
-            return None
+        fields = _KIWOOM_BOOK_PRICES if order_book else _KIWOOM_TICKER_PRICES
         for field in fields:
             price = root.get(field)
             if (type(price) is str and price.startswith(("+", "-"))

@@ -4,7 +4,7 @@ import copy
 import http.client
 import pickle
 import socket
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from unittest.mock import Mock
 
@@ -12,6 +12,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import engine
+from ktradelink._https_transport import HttpsTransport
 from ktradelink.catalog import Listing
 from ktradelink.engine import BrokerEngine, TickerResult
 from ktradelink.models import Candle, Market, OrderBook, Ticker
@@ -70,6 +71,135 @@ def add(scope, broker, enabled=True):
 
 def response(data):
     return connection(data=body(data))
+
+
+def _misdirect(monkeypatch, stage):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    send = HttpsTransport.send
+
+    def misdirected(self, request, **options):
+        other = replace(request) if request.purpose == stage else request
+        return send(self, other, **options)
+
+    monkeypatch.setattr(HttpsTransport, "send", misdirected)
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
+    """A different request can have the same credentials, route and attested response."""
+    _misdirect(monkeypatch, stage)
+    factory = serve(monkeypatch, response(TOKENS[broker]), response(QUOTES[broker]))
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.ResponseSchemaError, match=f"{stage}_response_unbound") as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.stage == stage
+        assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        assert caught.value.__context__ is caught.value.__cause__ is None
+        assert scope.status(broker).token_reusable is (stage == "quote")
+        assert factory.call_count == (1 if stage == "token" else 2)
+
+
+@pytest.mark.parametrize(("broker", "status", "data"), [
+    ("ls", 401, {}),
+    ("meritz", 500, {"rsp_cd": "EGW00123"}),
+])
+def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data):
+    _misdirect(monkeypatch, "quote")
+    factory = serve(monkeypatch, response(TOKENS[broker]), connection(status, body(data)))
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.ResponseSchemaError, match="quote_response_unbound") as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.delivery is kt.DeliveryState.UNKNOWN
+        assert scope.status(broker).token_reusable
+        assert factory.call_count == 2
+
+
+def _reject_untrusted_quote(monkeypatch, broker, method, quote, reason):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    monkeypatch.setattr("ktradelink._public_client._book_decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, response(TOKENS[broker]), quote)
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.ResponseSchemaError, match=reason) as caught:
+            getattr(scope, method)(broker, SYMBOL)
+        assert caught.value.stage == "quote"
+        assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        assert caught.value.__context__ is caught.value.__cause__ is None
+        assert "SYNTHETIC" not in repr(vars(caught.value))
+        assert scope.status(broker).token_reusable
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize(("broker", "method", "echo"), [
+    ("kis", "fetch_ticker", "FHKST01010200"),
+    ("kis", "fetch_order_book", "FHKST01010100"),
+    ("kiwoom", "fetch_ticker", "ka10004"),
+    ("kiwoom", "fetch_order_book", "ka10001"),
+    ("kiwoom", "fetch_ticker", None),
+    ("kiwoom", "fetch_order_book", None),
+])
+def test_misdirected_body_error_cannot_revoke_a_good_token(monkeypatch, broker, method, echo):
+    if broker == "kis":
+        quote = response({"rt_cd": "1", "msg_cd": "EGW00123"})
+        header = "tr_id"
+    else:
+        quote = response({"return_code": 8005})
+        header = "api-id"
+    quote.getresponse.return_value.getheader.side_effect = {header: echo}.get
+    _reject_untrusted_quote(monkeypatch, broker, method, quote, "quote_api_id_mismatch")
+
+
+@pytest.mark.parametrize("method", ["fetch_ticker", "fetch_order_book"])
+@pytest.mark.parametrize("code", ["EGW00123", "EGW00201", "MCA00124"])
+def test_kis_success_cannot_override_a_known_failure(monkeypatch, method, code):
+    data = QUOTES["kis"] if method == "fetch_ticker" else books.payload("kis")
+    quote = response({**data, "rt_cd": "0", "msg_cd": code, "msg1": "SYNTHETIC"})
+    _reject_untrusted_quote(monkeypatch, "kis", method, quote, "quote_status_conflict")
+
+
+def test_kis_conflicting_status_precedes_a_missing_symbol(monkeypatch):
+    quote = response({"rt_cd": "0", "msg_cd": "EGW00123", "output": {}})
+    _reject_untrusted_quote(monkeypatch, "kis", "fetch_ticker", quote, "quote_status_conflict")
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+@pytest.mark.parametrize("symbol", ["000660", None, 5930])
+def test_book_rejects_conflicting_optional_symbol(monkeypatch, broker, symbol):
+    data = books.payload(broker)
+    if broker == "kis":
+        data["output1"]["stck_shrn_iscd"] = symbol
+    else:
+        data["stk_cd"] = symbol
+    _reject_untrusted_quote(monkeypatch, broker, "fetch_order_book", books.connection(data),
+                            "quote_symbol_unverified")
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+def test_book_accepts_a_matching_optional_symbol(monkeypatch, broker, native):
+    data = books.payload(broker)
+    if broker == "kis":
+        data["output1"]["stck_shrn_iscd"] = SYMBOL
+        data["msg_cd"] = "SYNTHETIC_UNMAPPED"
+    else:
+        data["stk_cd"] = SYMBOL
+    factory = serve(monkeypatch, response(TOKENS[broker]), books.connection(data))
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, broker)
+        assert scope.fetch_order_book(broker, SYMBOL).symbol == SYMBOL
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+def test_rejection_for_a_different_symbol_cannot_revoke(monkeypatch, broker):
+    if broker == "kis":
+        data = {"rt_cd": "1", "msg_cd": "EGW00123", "output": {"stck_shrn_iscd": "000660"}}
+    else:
+        data = {"return_code": 8005, "stk_cd": "000660"}
+    _reject_untrusted_quote(monkeypatch, broker, "fetch_ticker", response(data),
+                            "quote_symbol_unverified")
 
 
 @pytest.mark.parametrize("value", [None, "demo", "simulation", "", "PAPER", True, []])

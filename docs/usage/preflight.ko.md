@@ -27,14 +27,34 @@ python tools/check_connection.py --broker kiwoom --environment paper --json
 Windows PowerShell에서는 활성화 명령으로 `.venv\Scripts\Activate.ps1`을 사용합니다.
 `python tools/check_connection.py --json > preflight.jsonl`로 각 조합의 결과만
 남길 수 있습니다. 원본 요청이나 응답은 기록하지 않습니다. 도구는 별도 프로세스로
-실행하세요. 소켓을 차단하고 프로세스 내에서 가짜 HTTPS 연결과 시계를 사용합니다.
+실행하세요. CLI는 소켓을 차단합니다. 각 점검용 클라이언트에는 전용 가짜 HTTPS 연결을
+사용합니다. 시간 제한을 넘긴 작업도 이 연결만 사용합니다. 시스템 시각을 기준으로
+합성 만료 시각을 만들며 다른 클라이언트의 시계와 토큰 이력은 변경하지 않습니다.
 `live`와 `paper`는 합성 시나리오 선택값입니다.
+
+예상 주소와 요청은 SDK의 경로 생성기와 독립적으로 고정했습니다. 토큰 발급과
+현재가 조회에서 도구가 가짜 HTTPS 연결에 전달된 호스트·포트, 인증서 및
+호스트 이름 검증 설정, HTTP 메서드, 쿼리를 포함한 경로, 헤더와 본문을 대조합니다.
+서로 다른 합성 키·시크릿·토큰을 사용하므로 필드가 뒤바뀌어도 실패합니다.
+이 검사는 SDK가 구성한 요청에 한정됩니다. 실제 TLS 연결이나 서버의 수락 여부는
+확인하지 않습니다.
+
+검사 기준은 [인증·시세 요청 기록](../brokers/six-broker-quote-request-auth.md),
+[DB·토스 결정](../decisions/0015-db-toss-candidate-wire.md),
+[메리츠 현재가](../brokers/meritz-ticker-2026-12-19.md),
+[한국투자·키움 보완 내역](../brokers/prepaper-wire-2026-12-19.md)과
+[모의투자 경로](../brokers/paper-readiness-2026-12-19.md)를 따릅니다.
 
 | 결과 | 의미 | 다음 확인 |
 | --- | --- | --- |
 | `pass` | 공개 `connect`와 `fetch_ticker`가 합성 토큰 1회와 시세 1회를 처리 | 종목, 가격 정밀도, 거래량 0과 결측을 검사한 결과 |
 | `blocked` | 지원 후보가 아닌 환경 | 실전 환경으로 자동 전환하지 않음 |
 | `failed` | 검증 실패 | `category`, `stage`, `delivery`, `code` 확인 |
+
+`category=contract`이면 `stage`로 토큰과 시세 단계를 구분합니다.
+`origin_mismatch`는 서버 주소나 포트, `target_mismatch`는 HTTP 메서드나
+쿼리를 포함한 경로, `headers_mismatch`와 `body_mismatch`는 각각 헤더와 본문을
+점검하세요. 오류에는 값이 포함되지 않습니다.
 
 전체 실행의 예상 결과는 8개 통과와 4개 차단입니다. KIS와 키움은 두 환경,
 LS·DB·토스·메리츠는 실전 설정의 합성 응답만 통과합니다.

@@ -35,8 +35,10 @@ through HTTP 429/401/403 alone:
 ## Decision
 
 1. **Pinned per-broker tables only (`src/ktradelink/_error_codes.py`).**
+   First bind the response to the request and check any applicable transaction ID.
+   Reject a conflicting symbol before allowing an error body to revoke a lease.
    When an HTTP-200 quote response fails the root status check in
-   `_public_client._status_failure`, the root JSON object is classified by
+   `_quote_status.status_failure`, the root JSON object is classified by
    `classify_quote_body_error(broker, root)` using that broker's own pinned
    table. Codes are **never** transferred across brokers (G-E1):
 
@@ -50,6 +52,10 @@ through HTTP 429/401/403 alone:
    | Kiwoom | `return_code` (`int`, not `bool`) | `8030` | `AuthenticationError("broker_environment_mismatch")` | No |
    | Kiwoom | `return_code` (`int`, not `bool`) | `8104` | `UnsupportedCapability("broker_paper_route_unsupported")` | No |
    | LS | `rsp_cd` (`str`) | *(none documented)* | `BrokerRejected("quote_status_not_success")` | No |
+
+   A KIS success status with one of the three listed failure codes is
+   internally inconsistent. Return `ResponseSchemaError("quote_status_conflict")`
+   without a quote, cache eviction or automatic retry.
 
 2. **Fail closed on everything else.** Missing, wrong-typed or unmapped
    codes fall back to `BrokerRejected("quote_status_not_success")` with
