@@ -3,6 +3,9 @@
 //! See docs/brokers for the route-specific evidence. No HTTP, auth,
 //! pagination, venue inference, float conversion or `""` -> 0 coercion.
 
+mod source;
+pub use source::{decode_source_days, SourceDay};
+
 use ktradelink_core::{
     is_valid_iso_date, sort_and_validate_daily_candles, Adjustment, CandleInput, CoreCandle,
     Price, Venue,

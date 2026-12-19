@@ -88,3 +88,32 @@ Optional timestamp is the last update, parsed only for explicit +09:00 or Z
 at seconds through millisecond precision. Missing or null stays unset.
 Fractional quantities, negative prices, duplicate levels and ambiguous
 result/error envelopes fail. No synthesis of timestamps or venue.
+
+## Private daily observations
+
+Input to all three decoders is a single caller-supplied synthetic HTTP 200
+page plus explicit domestic symbol, venue and adjustment selector. Missing
+or contradictory source envelopes fail. Validate all dates, OHLC bounds
+and volume, reject duplicates, return oldest first. No request construction,
+unverified regular-session labels, pagination, completeness or close finality.
+
+- [KIS FHKST03010100](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/inquire_daily_itemchartprice/inquire_daily_itemchartprice.py)
+  blob `77f0eac28baba0c55a87ad05cc2aba67c12b73f6` and
+  [column mapping](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/inquire_daily_itemchartprice/chk_inquire_daily_itemchartprice.py)
+  blob `e6ea734d0a938069a3bf58f3c530717564fcef2f`. D, J, literal
+  FID_ORG_ADJ_PRC 0 or 1. Require rt_cd string 0, matching
+  output1.stck_shrn_iscd and at most 100 output2 rows. stck_bsop_date,
+  stck_oprc, stck_hgpr, stck_lwpr, stck_clpr and acml_vol as strings only
+  under SDK policy. The [adjustment contradiction](candle-evidence-2026-11-05.md)
+  still blocks normalization.
+- Toss OpenAPI 1.2.32 and FAQ above, /api/v1/candles interval 1d,
+  literal adjusted true or false. Require result.candles (up to 200),
+  KRW, timestamp at explicit local midnight +09:00, openPrice, highPrice,
+  lowPrice, closePrice and volume as strings. KRX + NXT with a KRX-only
+  source for instruments without NXT trading. No venue selector.
+- Meritz export above, ohhts_1002_003r J, literal mod_stpr_cls_code
+  0 or 1. Require rsp_cd string 0000 and data array. date YYYYMMDD,
+  oprc, hprc, lprc, stck_clpr and acml_vol as unsigned integers only.
+  J includes after-market trades even with exch_use_yn Y. TJ with Y is
+  not a substitute as volume scope is unresolved. Toss and Meritz rows
+  must be newest first. No required symbol echo in either published shape.

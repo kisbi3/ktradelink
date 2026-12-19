@@ -6,7 +6,7 @@ from types import ModuleType
 from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
-_CONTRACT_VERSION = 5  # Adds typed Toss listings.
+_CONTRACT_VERSION = 5  # Adds listings, books and private source days.
 
 
 class NativeCoreUnavailable(ImportError):

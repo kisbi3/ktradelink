@@ -228,6 +228,28 @@ fn _decode_toss_markets(py: Python<'_>, market: &str, payload: &str) -> PyResult
     Ok(PyTuple::new(py, out)?.unbind().into_any())
 }
 
+#[pyfunction]
+fn _decode_source_days(
+    py: Python<'_>, broker: &str, symbol: &str, venue: &str, selector: &str, payload: &str,
+) -> PyResult<Py<PyAny>> {
+    let rows = ktradelink_decoders::decode_source_days(
+        Broker::parse(broker).map_err(decoder_error)?, symbol,
+        Venue::parse(venue).map_err(core_error)?, selector, payload,
+    ).map_err(decoder_error)?;
+    let cls = py.import("ktradelink._source_days")?.getattr("SourceDay")?;
+    let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(cls.call1((
+            broker, symbol, venue, selector, row.date,
+            decimal.call1((row.open.as_str(),))?, decimal.call1((row.high.as_str(),))?,
+            decimal.call1((row.low.as_str(),))?, decimal.call1((row.close.as_str(),))?,
+            row.volume,
+        ))?);
+    }
+    Ok(PyTuple::new(py, out)?.unbind().into_any())
+}
+
 #[pymodule]
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
@@ -235,6 +257,7 @@ fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_build_ticker, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_toss_markets, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_source_days, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_order_book_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_daily_candles_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_kiwoom_regular_daily_candidate, module)?)?;
