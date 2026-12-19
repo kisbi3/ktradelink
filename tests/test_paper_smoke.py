@@ -211,6 +211,7 @@ def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):
     output = _output(capsys)
     if isinstance(error, kt.TransportError):
         assert "stage=token delivery=may_have_been_sent" in output
+        assert "next=verify_delivery_before_retry" in output
     if isinstance(error, kt.ResponseSchemaError):
         assert "stage=quote delivery=response_received" in output
     fetch.assert_called_once()

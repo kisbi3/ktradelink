@@ -19,7 +19,7 @@ from ktradelink._request_plan import (
     authentication_requirements,
     plan_ticker_request,
 )
-from ktradelink.diagnostics import diagnose
+from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import OrderBook, Ticker
 
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         report = diagnose(error)
         print(f"failed category={report.category} stage={report.stage} "
-              f"delivery={report.delivery} code={report.code or 'unknown'}")
+              f"delivery={report.delivery} code={report.code or 'unknown'} next={recovery_hint(report)}")
         return 1
 
 
