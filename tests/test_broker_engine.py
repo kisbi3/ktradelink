@@ -14,7 +14,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import engine
-from ktradelink._credential_runtime import InMemoryCredentialProvider
+from ktradelink._credential_runtime import CredentialError, InMemoryCredentialProvider
 from ktradelink._https_transport import HttpsTransport
 from ktradelink.catalog import Listing
 from ktradelink.engine import BrokerEngine, TickerResult
@@ -365,6 +365,55 @@ def test_closing_stops_later_batch_reads_before_first_client_cleanup(monkeypatch
     assert results[1].error.delivery == kt.DeliveryState.NOT_SENT.value
     assert factory.call_count == 1
     later.request.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_engine_shutdown_blocks_a_peer_already_in_handshake(monkeypatch, stage):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis", False)
+    add(scope, "kiwoom")
+    first, peer = scope._clients.values()
+    provider, identity = peer._provider, peer._identity
+    snapshot = provider.load(identity)
+    connected, retiring, release = threading.Event(), threading.Event(), threading.Event()
+    clear = InMemoryCredentialProvider.clear
+
+    def pause(self, key):
+        if self is first._provider:
+            retiring.set()
+            assert release.wait(5)
+        clear(self, key)
+
+    def handshake():
+        connected.set()
+        assert retiring.wait(5)
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", pause)
+    blocked = connection()
+    blocked.connect.side_effect = handshake
+    earlier = [response(TOKENS["kiwoom"])] if stage == "quote" else []
+    factory = serve(monkeypatch, *earlier, blocked)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        read = pool.submit(scope.fetch_ticker, "kiwoom", SYMBOL)
+        assert connected.wait(5)
+        cleanup = pool.submit(scope.close)
+        try:
+            error = read.exception(timeout=5)
+            assert isinstance(error, kt.ClientClosed)
+            assert (error.stage, error.delivery) == (stage, kt.DeliveryState.NOT_SENT)
+            assert peer.closed and not peer._token_ready()
+            with pytest.raises(CredentialError):
+                provider.load(identity)
+            with pytest.raises(CredentialError):
+                provider.put(identity, snapshot.pair)
+        finally:
+            release.set()
+        cleanup.result(timeout=5)
+    blocked.request.assert_not_called()
+    blocked.close.assert_called_once()
+    assert factory.call_count == len(earlier) + 1
+    assert not provider._entries and not peer._cache._entries
 
 
 def test_interrupted_cleanup_closes_peers_and_can_be_finished(monkeypatch):
