@@ -166,11 +166,13 @@ def test_ambiguous_body_cannot_attest_a_token(monkeypatch, headers, body, timed)
     assert len(connections) == 1 and connections[0].closed
 
 
-def test_declared_oversize_is_rejected_before_reading(monkeypatch):
+@pytest.mark.parametrize("size", [str(MAX_RESPONSE_BYTES + 1), "9" * 4400],
+                         ids=["one-over", "long-decimal"])
+def test_declared_oversize_is_rejected_before_reading(monkeypatch, size):
     conn = MagicMock()
     response = conn.getresponse.return_value
     response.status = 200
-    response.getheaders.return_value = [("Content-Length", str(MAX_RESPONSE_BYTES + 1))]
+    response.getheaders.return_value = [("Content-Length", size)]
     monkeypatch.setattr(http.client, "HTTPSConnection", MagicMock(return_value=conn))
     with pytest.raises(TransportError) as caught:
         HttpsTransport(network_enabled=True).send(_token_request())
@@ -179,9 +181,10 @@ def test_declared_oversize_is_rejected_before_reading(monkeypatch):
     response.read.assert_not_called()
 
 
-def test_leading_zeroes_are_valid_and_repeated_unrelated_headers_are_ignored(monkeypatch):
+@pytest.mark.parametrize("zeroes", [3, 4400])
+def test_leading_zeroes_are_valid_and_repeated_unrelated_headers_are_ignored(monkeypatch, zeroes):
     raw = (b"HTTP/1.1 200 OK\r\nX-Example: a\r\nX-Example: b\r\n"
-           b"cOnTeNt-LeNgTh:\t000" + _SIZE + b" \r\n\r\n" + _COMPLETE_TOKEN)
+           b"cOnTeNt-LeNgTh:\t" + b"0" * zeroes + _SIZE + b" \r\n\r\n" + _COMPLETE_TOKEN)
     _serve(monkeypatch, raw)
     assert HttpsTransport(network_enabled=True).send(_token_request()).body == _COMPLETE_TOKEN
 

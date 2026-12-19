@@ -7,35 +7,39 @@ class BodyTooLarge(ValueError):
     """The library byte limit was exceeded."""
 
 
-def _declared_length(response: HTTPResponse) -> int | None:
+def _declared_length(response: HTTPResponse, limit: int) -> int | None:
     """Require one unambiguous framing choice before accepting a JSON body."""
     headers = getattr(response, "headers", None)
     if isinstance(headers, HTTPMessage) and headers.defects:
         # A malformed line can make later fields invisible to the parser.
         raise ValueError("malformed response headers")
-    length = None
+    decimal = None
     chunked = False
     for name, value in response.getheaders():
         field = name.lower()
         if field == "content-length":
             digits = value.strip(" \t")
-            if length is not None or not digits.isascii() or not digits.isdecimal():
+            if decimal is not None or not digits.isascii() or not digits.isdecimal():
                 raise ValueError("ambiguous response length")
-            length = int(digits)
+            decimal = digits.lstrip("0") or "0"
         elif field == "transfer-encoding":
             if chunked or value.strip(" \t").lower() != "chunked":
                 raise ValueError("unsupported transfer coding")
             chunked = True
-    if chunked and (length is not None or response.chunked is not True):
+    if chunked and (decimal is not None or response.chunked is not True):
         raise ValueError("ambiguous transfer coding")
-    return length
+    if decimal is None:
+        return None
+    # Bound conversion independently of the interpreter's integer digit limit.
+    maximum = str(limit)
+    if (len(decimal), decimal) > (len(maximum), maximum):
+        raise BodyTooLarge
+    return int(decimal)
 
 
 def read_bounded_body(response: HTTPResponse, limit: int) -> bytes:
     """Discard short bodies even if the received prefix is valid JSON."""
-    length = _declared_length(response)
-    if length is not None and length > limit:
-        raise BodyTooLarge
+    length = _declared_length(response, limit)
     body = response.read(limit + 1)
     if type(body) is not bytes:
         raise ValueError("invalid response body")
