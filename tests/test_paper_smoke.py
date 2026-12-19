@@ -344,3 +344,20 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
         ("kis", False): "/uapi/domestic-stock/v1/quotations/inquire-price",
         ("kis", True): "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn",
     }[broker, book]
+
+
+@pytest.mark.parametrize("drift", ["legacy_query", "missing_headers", "wrong_customer"])
+def test_kis_smoke_rejects_outdated_or_unreviewed_ticker_shape(runner, capsys, drift):
+    plan = runner.plan_ticker_request("kis", "005930", environment="paper", venue="KRX")
+    if drift == "legacy_query":
+        plan = replace(plan, query=tuple((field.lower(), value) for field, value in plan.query))
+    elif drift == "missing_headers":
+        plan = replace(plan, public_headers=(("tr_id", "FHKST01010100"),))
+    else:
+        plan = replace(plan, public_headers=(
+            ("tr_id", "FHKST01010100"), ("custtype", "B"), ("tr_cont", ""),
+        ))
+    runner.plan_ticker_request = Mock(return_value=plan)
+    assert runner.main([*_KIS, "--kis-expiry-offset=+00:00"]) == 1
+    assert "paper_route_mismatch" in _output(capsys)
+    _not_prompted(runner)

@@ -23,7 +23,7 @@ EXPECTED = {
         "GET",
         "https://openapi.koreainvestment.com:9443",
         "/uapi/domestic-stock/v1/quotations/inquire-price",
-        (("fid_cond_mrkt_div_code", "J"), ("fid_input_iscd", "005930")),
+        (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", "005930")),
     ),
     "kiwoom": ("POST", "https://api.kiwoom.com", "/api/dostk/stkinfo", ()),
     "ls": (
@@ -89,7 +89,9 @@ def test_native_quote_specific_fixed_headers_are_not_credentials() -> None:
     db = plan_ticker_request("db", "005930", venue="KRX", environment="live")
     toss = plan_ticker_request("toss", "005930", venue="KRX", environment="live")
     meritz = plan_ticker_request("meritz", "005930", venue="KRX", environment="live")
-    assert ("tr_id", "FHKST01010100") in kis.public_headers
+    assert kis.public_headers == (
+        ("tr_id", "FHKST01010100"), ("custtype", "P"), ("tr_cont", ""),
+    )
     assert ("api-id", "ka10001") in kiwoom.public_headers
     assert ("tr_cd", "t1102") in ls.public_headers
     assert all(name != "tr_id" for name, _ in ls.public_headers)  # not the onboarding demo
@@ -177,8 +179,8 @@ def test_alphanumeric_symbol_is_not_planned_without_broker_evidence(
 
 
 ALPHANUMERIC_SYMBOL_IN_REQUEST = {
-    "kis": lambda plan: plan.query == (("fid_cond_mrkt_div_code", "J"),
-                                       ("fid_input_iscd", plan.symbol)),
+    "kis": lambda plan: plan.query == (("FID_COND_MRKT_DIV_CODE", "J"),
+                                       ("FID_INPUT_ISCD", plan.symbol)),
     "db": lambda plan: json.loads(plan.json_body) == {
         "In": {"InputCondMrktDivCode": "J", "InputIscd1": plan.symbol}},
     "toss": lambda plan: plan.query == (("symbols", plan.symbol),),
