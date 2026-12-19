@@ -76,10 +76,17 @@ with mocked HTTPS only:
      revocation erased it.
 5. **In-process locking.**
    - `InMemoryCredentialProvider` serialises its operations with an `RLock`.
-   - `InMemoryTokenCache` serialises its operations with a `Lock`.
+   - An independent `InMemoryTokenCache` uses a `Lock`. A public client's
+     private cache shares its provider's `RLock` with the local market cache
+     and cleanup. This allows same-thread shutdown during a cache operation
+     without acquiring the same non-reentrant lock twice.
    - `put` holds the provider lock across the credential-currency check and
      the write, so a rotation cannot land in between.
    - Locks are always taken provider first, then cache.
+   - An interrupted save can resume after a nested close. Check retirement
+     after publishing the entry under the lock and discard any late value.
+     A missing elapsed deadline cannot authorize token reuse. Revocation
+     still preserves the send-order watermark.
 
 ## Consequences and limits
 
