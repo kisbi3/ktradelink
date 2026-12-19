@@ -9,8 +9,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import NamedTuple
-from unittest.mock import patch
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import ktradelink as kt
 from ktradelink import _https_transport as wire
@@ -30,10 +30,9 @@ _ROUTES: dict[str, dict[str, tuple[str, int | None]]] = {
     "meritz": {"live": ("openapi.imeritz.com", 9443)},
 }
 _OFFSET = timezone(timedelta(hours=9))  # synthetic KIS clock only
-_NOW = int(datetime(2026, 12, 1, tzinfo=_OFFSET).timestamp() * 1000)
 _TOKENS: dict[str, dict[str, object]] = {
-    "kis": dict(access_token_token_expired="2026-12-01 12:00:00"),
-    "kiwoom": dict(expires_dt="20261201120000", return_code=0),
+    "kis": {},
+    "kiwoom": dict(return_code=0),
     "ls": dict(expires_in=86400, scope="oob"),
     "db": dict(expires_in=86400, scope="oob"),
     "toss": dict(expires_in=86400),
@@ -104,47 +103,61 @@ def _quote_request(broker: str, key: str, secret: str, token: str) -> _Expected:
     raise ValueError
 
 
-class _Replay:
+class _Replay(wire.HttpsTransport):
     """Check the two HTTPS calls against fixtures without recording actual request data."""
 
     def __init__(self, broker: str, environment: str):
+        super().__init__(network_enabled=True, rate_limit=True)
         self.origin = _ROUTES[broker][environment]
         # Different markers catch transposed fields and exercise form escaping.
         marker = f"SYNTHETIC_{broker}_{environment}"
         self.key, self.secret, token = marker + "+K", marker + "&S=", marker + "_T"
         grant = dict(_TOKENS[broker], token_type="Bearer")
+        if broker == "db":
+            # A repeated local check must not collide with the process-wide DB
+            # reissue history. Never reset or bypass that history for a probe.
+            token += uuid4().hex
+        if broker in ("kis", "kiwoom"):
+            expires = datetime.now(_OFFSET) + timedelta(hours=12)
+            if broker == "kis":
+                grant["access_token_token_expired"] = expires.strftime("%Y-%m-%d %H:%M:%S")
+            else:
+                grant["expires_dt"] = expires.strftime("%Y%m%d%H%M%S")
         grant["token" if broker == "kiwoom" else "access_token"] = token
         self.expected = [
             (_token_request(broker, self.key, self.secret), grant),
             (_quote_request(broker, self.key, self.secret, token), _QUOTES[broker]),
         ]
         self.writes = 0
-        self.mismatch: str | None = None
+        self.mismatch: tuple[str, str] | None = None
 
-    def _require(self, condition: bool, code: str) -> None:
-        if not condition:
-            self.mismatch = code
-            raise ValueError
+    def _open_https(self, host, *, port, timeout, context):
+        stage = "token" if len(self.expected) == 2 else "quote"
 
-    def connection(self, host, *, port, timeout, context):
-        self._require(bool(self.expected), "unexpected_connection")
-        self._require((host, port) == self.origin, "origin_mismatch")
-        self._require(context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname,
-                      "tls_policy_mismatch")
+        def require(condition: bool, code: str) -> None:
+            if not condition:
+                if self.mismatch is None:
+                    self.mismatch = (stage, code)
+                raise ValueError
+
+        require(bool(self.expected), "unexpected_connection")
+        require((host, port) == self.origin, "origin_mismatch")
+        require(context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname,
+                "tls_policy_mismatch")
         expected, payload = self.expected.pop(0)
         written = False
 
         def request(verb, target, *, body, headers):
             nonlocal written
-            self._require(not written, "unexpected_write")
-            self._require((verb, target) == (expected.method, expected.target), "target_mismatch")
-            self._require(headers == expected.headers, "headers_mismatch")
-            self._require(body == expected.body, "body_mismatch")
+            require(not written, "unexpected_write")
+            require((verb, target) == (expected.method, expected.target), "target_mismatch")
+            require(headers == expected.headers, "headers_mismatch")
+            require(body == expected.body, "body_mismatch")
             written = True
             self.writes += 1
 
         def response():
-            self._require(written, "response_before_write")
+            require(written, "response_before_write")
             echo = {k: v for k, v in expected.headers.items() if k in ("tr_id", "api-id")}
             return SimpleNamespace(status=200, length=None, getheader=echo.get,
                                    read=lambda limit: json.dumps(payload).encode()[:limit])
@@ -163,12 +176,7 @@ def _check(broker: str, environment: str) -> str:
     if cap.state != "documented_candidate" or cap.venue != "KRX":
         raise ValueError
     replay = _Replay(broker, environment)
-    http = SimpleNamespace(client=SimpleNamespace(HTTPSConnection=replay.connection))
-    with (
-        patch.object(wire, "http", http),
-        patch.object(wire, "_wall_clock_ms", lambda: _NOW),
-        BrokerEngine(environment=environment) as engine,
-    ):
+    with BrokerEngine(environment=environment) as engine:
         engine.add_broker(
             broker, credentials=kt.Credentials(
                 replay.key, replay.secret,
@@ -179,14 +187,17 @@ def _check(broker: str, environment: str) -> str:
             db_production_key_acknowledged=broker == "db",
             db_no_prior_token_acknowledged=broker == "db",
         )
+        # Bind the mock to this client for its entire lifetime. A worker can
+        # outlive a timeout, so a temporary module patch cannot isolate it.
+        engine._client(broker, "fetch_ticker")._transport = replay
         try:
             quote = engine.fetch_ticker(broker, "005930")
-        except kt.KTradeLinkError as error:
+        except kt.KTradeLinkError:
             if replay.mismatch is None:
                 raise
-            # The normal transport sanitizes mock failures just like real ones.
-            # Supply only the static check name, never the mismatched request.
-            raise _Mismatch(error.stage, replay.mismatch) from None
+        if replay.mismatch is not None:
+            # Even a later successful write cannot erase an earlier mismatch.
+            raise _Mismatch(*replay.mismatch)
     if (replay.expected or replay.writes != 2 or type(quote) is not Ticker
             or (quote.broker, quote.symbol, quote.venue) != (broker, "005930", "KRX")
             or type(quote.last) is not Decimal or quote.last != Decimal("71000")

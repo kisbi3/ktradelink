@@ -27,7 +27,9 @@ python tools/check_connection.py --broker kiwoom --environment paper --json
 Windows PowerShell에서는 활성화 명령으로 `.venv\Scripts\Activate.ps1`을 사용합니다.
 `python tools/check_connection.py --json > preflight.jsonl`로 각 조합의 결과만
 남길 수 있습니다. 원본 요청이나 응답은 기록하지 않습니다. 도구는 별도 프로세스로
-실행하세요. 소켓을 차단하고 프로세스 내에서 가짜 HTTPS 연결과 시계를 사용합니다.
+실행하세요. CLI는 소켓을 차단합니다. 각 점검용 클라이언트에는 전용 가짜 HTTPS 연결을
+사용합니다. 시간 제한을 넘긴 작업도 이 연결만 사용합니다. 시스템 시각을 기준으로
+합성 만료 시각을 만들며 다른 클라이언트의 시계와 토큰 이력은 변경하지 않습니다.
 `live`와 `paper`는 합성 시나리오 선택값입니다.
 
 예상 주소와 요청은 SDK의 경로 생성기와 독립적으로 고정했습니다. 토큰 발급과

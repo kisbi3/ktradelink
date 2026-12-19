@@ -807,6 +807,11 @@ class HttpsTransport:
     def __repr__(self) -> str:
         return "HttpsTransport(<redacted>)"
 
+    def _open_https(self, host: str, *, port: int | None, timeout: float,
+                    context: ssl.SSLContext) -> http.client.HTTPSConnection:
+        """Keep connection creation bound to the transport that owns the worker."""
+        return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
+
     def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
         if deadline_ns is None:
@@ -886,7 +891,7 @@ class HttpsTransport:
                         timeout = min(timeout, attempt.remaining())
                         if not timeout:
                             _reject(TransportFailure.DEADLINE)
-                    conn = http.client.HTTPSConnection(
+                    conn = self._open_https(
                         parsed.hostname, port=parsed.port, timeout=timeout,
                         context=context,
                     )

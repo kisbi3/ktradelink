@@ -5,8 +5,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -68,6 +70,71 @@ def test_forbid_socket_access(checker):
             checker._deny_sockets(event, (MARKER,))
 
 
+def test_late_worker_keeps_its_offline_connection(checker, monkeypatch):
+    """Pause between calculating the connection timeout and opening HTTPS."""
+    wire = checker.wire
+    outsider = Mock(side_effect=AssertionError("escaped the local replay"))
+    monkeypatch.setattr(wire.http.client, "HTTPSConnection", outsider)
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    arrived, resume, replayed = threading.Event(), threading.Event(), threading.Event()
+    caller = threading.get_ident()
+    attempt = wire._Attempt(wire._elapsed_ns() + 30_000_000_000)
+    wait_done = attempt._done.wait
+    open_fake = checker._Replay._open_https
+
+    def remaining():
+        if threading.get_ident() != caller:
+            arrived.set()
+            assert resume.wait(5)
+        return 10
+
+    def timeout(_seconds):
+        assert arrived.wait(5)
+        return False
+
+    def observed(self, *args, **kwargs):
+        replayed.set()
+        return open_fake(self, *args, **kwargs)
+
+    monkeypatch.setattr(attempt, "remaining", remaining)
+    monkeypatch.setattr(attempt._done, "wait", timeout)
+    monkeypatch.setattr(wire, "_Attempt", lambda _: attempt)
+    monkeypatch.setattr(checker._Replay, "_open_https", observed)
+    try:
+        with pytest.raises(kt.TransportError, match="deadline_exceeded"):
+            checker._check("ls", "live")
+    finally:
+        resume.set()
+        assert wait_done(5)
+    outsider.assert_not_called()
+    assert replayed.is_set()
+
+
+@pytest.mark.skipif(importlib.util.find_spec("_ktradelink_native") is None, reason="native")
+def test_repeated_check_preserves_db_history(checker):
+    from ktradelink import _token_codec
+
+    history = _token_codec._DB_ISSUED
+    assert checker._check("db", "live") == "pass"
+    assert checker._check("db", "live") == "pass"
+    assert history is _token_codec._DB_ISSUED and len(history._seen) == 2
+
+
+@pytest.mark.skipif(importlib.util.find_spec("_ktradelink_native") is None, reason="native")
+def test_later_success_cannot_hide_an_earlier_mismatch(checker, monkeypatch):
+    connect = checker._Replay._open_https
+
+    def retry(replay, host, **options):
+        with pytest.raises(ValueError):
+            connect(replay, "probe.invalid", **options)
+        return connect(replay, host, **options)
+
+    monkeypatch.setattr(checker._Replay, "_open_https", retry)
+    with pytest.raises(checker._Mismatch) as caught:
+        checker._check("kis", "paper")
+    assert (caught.value.stage, caught.value.code) == ("token", "origin_mismatch")
+
+
 def test_broken_planner_cannot_supply_its_own_expected_host(checker, monkeypatch):
     from ktradelink import _request_plan
 
@@ -90,7 +157,7 @@ def test_broken_planner_cannot_supply_its_own_expected_host(checker, monkeypatch
 ])
 def test_cli_rejects_wire_drift_without_echoing_it(
         checker, monkeypatch, capsys, broker, env, stage, mutation, reason):
-    connect = checker._Replay.connection
+    connect = checker._Replay._open_https
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
 
     def altered(replay, host, **options):
@@ -121,7 +188,7 @@ def test_cli_rejects_wire_drift_without_echoing_it(
         connection.request = request
         return connection
 
-    monkeypatch.setattr(checker._Replay, "connection", altered)
+    monkeypatch.setattr(checker._Replay, "_open_https", altered)
     monkeypatch.setattr(sys, "argv", [str(TOOL), "--broker", broker, "--environment", env, "--json"])
     assert checker.main() == 1
     output = capsys.readouterr()
