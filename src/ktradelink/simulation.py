@@ -6,6 +6,7 @@ from datetime import date
 from typing import Self
 
 from ktradelink._daily_history import daily_bounds
+from ktradelink._execution import PaperBalance, PaperEngine, PaperFill, PaperOrder, PaperPosition
 from ktradelink._krx_calendar import known_closure, required_dates
 from ktradelink._public_client import KNOWN_BROKERS, _check_params, _check_symbol, _check_venue
 from ktradelink._request_plan import QuotePlanUnavailable
@@ -18,7 +19,10 @@ from ktradelink.errors import (
 )
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 
-__all__ = ["Frame", "SimulationClient", "connect"]
+__all__ = [
+    "Frame", "PaperBalance", "PaperEngine", "PaperFill", "PaperOrder", "PaperPosition",
+    "SimulationClient", "connect",
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
