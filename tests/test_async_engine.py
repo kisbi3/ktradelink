@@ -7,7 +7,9 @@ import http.client
 import pickle
 import traceback
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from functools import partial
 from threading import Event, Thread, get_ident
 from unittest.mock import Mock
 
@@ -484,6 +486,49 @@ def test_executor_start_failure_closes_admission_without_raw_exception(monkeypat
             with pytest.raises(kt.ClientClosed):
                 await engine.fetch_ticker("kiwoom", SYMBOL)
             rejected.assert_called_once()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+def test_submit_failure_does_not_cancel_an_earlier_waiter(monkeypatch, cancel_waiter):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        starting, release = asyncio.Event(), Event()
+
+        def delay_worker():
+            loop.call_soon_threadsafe(starting.set)
+            release.wait(10)
+
+        monkeypatch.setattr(async_engine, "ThreadPoolExecutor",
+                            partial(ThreadPoolExecutor, initializer=delay_worker))
+        read = Mock(side_effect=AssertionError("closed engine started a read"))
+        monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+            add(engine, "kiwoom", False)
+            first = asyncio.create_task(engine.fetch_ticker("kiwoom", SYMBOL))
+            try:
+                await asyncio.wait_for(starting.wait(), timeout=3)
+                if cancel_waiter:
+                    first.cancel()
+                monkeypatch.setattr(engine._pool, "submit", Mock(side_effect=RuntimeError(MARKER)))
+                with pytest.raises(kt.TransportError, match="async_worker_unavailable") as second:
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                assert second.value.delivery is kt.DeliveryState.UNKNOWN
+                assert engine.closed
+            finally:
+                release.set()
+            if cancel_waiter:
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+            else:
+                with pytest.raises(kt.ClientClosed, match="engine_closed") as earlier:
+                    await first
+                assert earlier.value.delivery is kt.DeliveryState.NOT_SENT
+            assert first.cancelled() is cancel_waiter
+        assert not engine._pending
+        read.assert_not_called()
+        http.client.HTTPSConnection.assert_not_called()
 
     asyncio.run(scenario())
 

@@ -90,7 +90,7 @@ class AsyncBrokerEngine:
             self._pool = ThreadPoolExecutor(max_workers=self._limit, thread_name_prefix="ktradelink")
             self._loop = loop
         except BaseException as exc:
-            self._stop_admission(cancel_futures=True)
+            self._stop_admission()
             if not isinstance(exc, Exception):
                 raise
         else:
@@ -158,6 +158,8 @@ class AsyncBrokerEngine:
             registered.wait()
             if not admitted:
                 return RequestFailure(kt.ClientClosed, "async_submission_aborted")
+            if self._engine.closed:
+                return RequestFailure(kt.ClientClosed, "engine_closed")
             return _invoke(operation)
 
         try:
@@ -166,7 +168,7 @@ class AsyncBrokerEngine:
             job.add_done_callback(self._retire)
             admitted = True
         except BaseException as exc:
-            self._stop_admission(cancel_futures=True)
+            self._stop_admission()
             if not isinstance(exc, Exception):
                 raise
         finally:
@@ -178,11 +180,13 @@ class AsyncBrokerEngine:
             raise result.exception()
         return result
 
-    def _stop_admission(self, *, cancel_futures: bool) -> None:
+    def _stop_admission(self) -> None:
         self._engine.close()
         if self._pool is not None:
             pool, self._pool = self._pool, None
-            pool.shutdown(wait=False, cancel_futures=cancel_futures)
+            # Cancelling queued futures would turn a later submit failure into
+            # CancelledError for an unrelated waiter. Let the gate report closure.
+            pool.shutdown(wait=False)
 
     async def aclose(self) -> None:
         """Stop admission, close registered clients, then drain even cancelled awaits."""
@@ -191,7 +195,7 @@ class AsyncBrokerEngine:
             return
         if self._loop is not None and asyncio.get_running_loop() is not self._loop:
             raise kt.InvalidParameter("async_loop_mismatch")
-        self._stop_admission(cancel_futures=False)
+        self._stop_admission()
         if self._pending:
             drain = asyncio.gather(*self._pending, return_exceptions=True)
             interrupted = False
