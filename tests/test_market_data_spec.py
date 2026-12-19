@@ -5,11 +5,14 @@ Only synthetic data and documentary capability candidates are validated here.
 
 import datetime
 import json
+from dataclasses import MISSING, fields
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from ktradelink import models
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "docs" / "specifications"
@@ -102,7 +105,13 @@ def test_synthetic_model_fixtures_match_spec_required_fields() -> None:
     assert schema["conditional_required"]["venue=BROKER_COMPOSITE"] == [
         "scope_description"
     ]
-    assert set(schema["models"]) == {"Ticker", "Candle", "OrderBook"}
+    assert set(schema["models"]) == {"Ticker", "Candle", "OrderBook", "OrderBookLevel"}
+    assert schema["representation"].startswith("Implemented in-memory")
+    assert schema["adapter_status"] == dict.fromkeys(
+        ("kis", "kiwoom", "ls", "db", "toss", "meritz"), "unverified"
+    )
+    defaults = set(schema["required_fixture_keys_with_constructor_defaults"])
+    assert defaults == {"info"}
     markdown = (SPEC / "market-data-v0.1-draft.md").read_text(encoding="utf-8")
 
     for model_name, model in schema["models"].items():
@@ -111,13 +120,29 @@ def test_synthetic_model_fixtures_match_spec_required_fields() -> None:
 
         required, optional = set(model["required"]), set(model["optional"])
         assert not (required & optional)
-        assert {"symbol", "venue", "broker", "info"} <= required
-        assert "scope_description" in optional
-
-        actual = set(fixture) - {"_synthetic", "_note"}
-        assert required <= actual, f"{model_name} missing: {required - actual}"
-        assert actual <= (required | optional), f"{model_name} unexpected: {actual - required - optional}"
-        assert isinstance(fixture["info"], dict)
+        cls = getattr(models, model_name)
+        assert cls.__dataclass_params__.frozen
+        constructor = {f.name for f in fields(cls) if f.init}
+        mandatory = {
+            f.name for f in fields(cls)
+            if f.init and f.default is MISSING and f.default_factory is MISSING
+        }
+        assert mandatory == required - defaults
+        assert constructor == required | optional
+        if cls is models.OrderBookLevel:
+            assert model["required"] == ["price", "quantity"] and not optional
+            levels = [
+                cls(Decimal(price), quantity)
+                for side in ("bids", "asks") for price, quantity in fixture[side]
+            ]
+            assert any(level.quantity == 0 for level in levels)
+        else:
+            assert {"symbol", "venue", "broker", "info"} <= required
+            assert "scope_description" in optional
+            actual = set(fixture) - {"_synthetic", "_note"}
+            assert required <= actual, f"{model_name} missing: {required - actual}"
+            assert actual <= required | optional, f"{model_name} unexpected keys"
+            assert isinstance(fixture["info"], dict)
 
         table_row = next(
             row for row in markdown.splitlines() if row.startswith(f"| {model_name} |")
