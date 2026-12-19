@@ -55,20 +55,23 @@ def test_rate_limit_requires_bool(value):
         client(rate_limit=value)
 
 
-def test_unknown_token_write_charges_token_budget(ticks, monkeypatch):
+@pytest.mark.parametrize("broker", ["kis", "db"])
+def test_unknown_token_write_charges_token_budget(ticks, monkeypatch, broker):
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
     factory = serve(monkeypatch, connection(request=OSError()), connection(request=OSError()))
-    c = client("kis", rate_limit=True)
+    c = client(broker, rate_limit=True, db_production_key_acknowledged=broker == "db",
+               db_no_prior_token_acknowledged=broker == "db")
     with pytest.raises(kt.TransportError) as first:
         c.fetch_ticker("005930")
     assert first.value.delivery is kt.DeliveryState.UNKNOWN
-    ticks.now = 60_000_000_000 - 1
-    with pytest.raises(kt.RateLimitExceeded) as error:
-        c.fetch_ticker("005930")
-    assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "token")
-    assert_clean(error.value)
-    assert factory.call_count == 1
-    ticks.now += 1
+    for elapsed in (1_000_000_000, 60_000_000_000 - 1):
+        ticks.now = elapsed
+        with pytest.raises(kt.RateLimitExceeded) as error:
+            c.fetch_ticker("005930")
+        assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "token")
+        assert_clean(error.value)
+        assert factory.call_count == 1
+    ticks.now = 60_000_000_000
     with pytest.raises(kt.TransportError) as second:
         c.fetch_ticker("005930")
     assert second.value.delivery is kt.DeliveryState.UNKNOWN

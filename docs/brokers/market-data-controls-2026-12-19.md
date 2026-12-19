@@ -11,11 +11,11 @@ quota, entitlement or gateway acceptance.
 | KIS | 50 ms live, 500 ms paper | 60 s | Publisher example pacing and README reissue note, not a quota contract. |
 | Kiwoom REST | 334 ms across reads | 1 s | SDK-wide conservative choice from the [ka11081 check](daily-regular-ohlcv-2026-12-12.md), not evidence for other TRs or an overall quota. |
 | LS | 100 ms | 1 s | t1102 lists 10 TPS. No inferred app quota. |
-| DB | 200 ms for PRICE | 1 s | 5 TPS PRICE in the publisher SDK. Temporary reductions remain possible. |
+| DB | 200 ms for PRICE, 334 ms for HOGA | 60 s | Publisher SDK lists 5 TPS PRICE, 3 TPS HOGA and 1 TPM token issuance. Temporary reductions remain possible. |
 | Toss | 67 ms for MARKET_DATA | 200 ms | Client × group ceilings 15/s and 5/s. Limits can change. |
 | Meritz | blocked | blocked | No enabled public connection. |
 
-One-second token intervals for Kiwoom, LS and DB are local backpressure
+One-second token intervals for Kiwoom and LS are local backpressure
 choices only. Reusing a token costs no issuance slot. No automatic retry,
 sleep, token persistence or cross-client coordination. A rejected reservation
 never writes that request. Earlier token stages may have succeeded. A slot
@@ -33,6 +33,12 @@ already reserved stays charged after ambiguous writes and late rejections.
   version `20261202071727420`, SHA-256 `bf3543ec3bdd6110112c6cdebdf1aa342b374373138f4004d5c05bb00c7061f6`.
 - [DB SDK endpoints](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/dbsec_sdk/apis/kr_stock_quote/endpoints.py)
   blob `5930af396f4a74ff04c7e780fcec87660399bec3`.
+  The [rate table](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/docs/errors_and_rate_limits.md#L211)
+  (blob `889d4557b9a60d7965eca02673455ec4373c43e9`) and
+  [authentication helper](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/dbsec_sdk/auth.py#L56)
+  (blob `b83addb2b8007ae12946eab1ae0395ceb3eca7de`) agree on one token
+  request per minute. With pacing enabled, a client reserves the full
+  minute even for an ambiguous token write. No revocation is sent.
 - Toss [overview](https://openapi.tossinvest.com/openapi-docs/overview.md)
   SHA-256 `03e3c3c39fb7ff0908db80aa9abd2eef5f83cd083388360a522c7c5b4a2e6d98`,
   [OpenAPI 1.2.32](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json)

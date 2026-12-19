@@ -10,7 +10,7 @@ _QUOTE_MS = {"kis": 50, "kiwoom": 334, "ls": 100, "db": 200, "toss": 67}
 def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str, int]:
     if purpose == "token":
         # Prevent immediate repeat issuance even after an ambiguous token write.
-        return "token", {"kis": 60_000, "toss": 200}.get(broker, 1_000)
+        return "token", {"kis": 60_000, "db": 60_000, "toss": 200}.get(broker, 1_000)
     if broker == "toss" and path == "/api/v1/stocks/all":
         return "stocks", 1_000
     if broker == "db" and path == "/api/v1/quote/kr-stock/inquiry/orderbook":
