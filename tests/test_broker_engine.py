@@ -517,6 +517,59 @@ def test_nested_close_does_not_deadlock_or_lose_cleanup(monkeypatch, stage):
     assert created[0].closed and not created[0]._provider._entries
 
 
+def test_concurrent_close_preserves_interrupted_cleanup(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kiwoom")
+    client = scope._clients["kiwoom"]
+    started, release = threading.Event(), threading.Event()
+    clear = InMemoryCredentialProvider.clear
+
+    def interrupt(provider, identity):
+        monkeypatch.setattr(InMemoryCredentialProvider, "clear", clear)
+        started.set()
+        assert release.wait(5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", interrupt)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        closing = pool.submit(scope.close)
+        try:
+            assert started.wait(5)
+            detached = scope._clients
+            scope.close()
+            # An empty observer must never publish a replacement mapping
+            # that could overwrite another closer's restored work.
+            assert scope._clients is detached
+        finally:
+            release.set()
+        with pytest.raises(KeyboardInterrupt):
+            closing.result(timeout=5)
+    assert client.closed and client._provider._entries
+    scope.close()
+    assert not client._provider._entries and not scope._clients
+
+
+def test_reentrant_registration_keeps_one_client_and_clears_the_other(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    connect = kt.connect
+    created = []
+
+    def register(*args, **kwargs):
+        client = connect(*args, **kwargs)
+        created.append(client)
+        if len(created) == 1:
+            add(scope, "kiwoom")
+        return client
+
+    monkeypatch.setattr(kt, "connect", register)
+    with scope:
+        with pytest.raises(kt.InvalidParameter, match="already_registered"):
+            add(scope, "kiwoom")
+        assert scope._clients["kiwoom"] is created[1]
+        assert created[0].closed and not created[1].closed
+    assert all(c.closed and not c._provider._entries for c in created)
+
+
 def test_inherited_engine_detaches_without_inherited_lock(monkeypatch):
     scope = BrokerEngine(environment="paper")
     add(scope, "kiwoom")

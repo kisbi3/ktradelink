@@ -1,7 +1,7 @@
 """Scoped broker sessions and explicit multi-broker market-data reads."""
 
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import timezone
 from os import getpid
@@ -138,24 +138,24 @@ class BrokerEngine:
     def close(self) -> None:
         # One assignment stops even preselected reads and prepared sends.
         self._lifetime.closed = True
+        guard = self._lock if self._pid == getpid() else nullcontext()
         clients: dict[str, kt.BrokerClient] = {}
         try:
             # Detach before cleanup so a nested close never reacquires a
             # client's state lock. Never wait on inherited locks after fork.
-            if self._pid != getpid():
+            with guard:
                 clients = self._clients
+                if not clients:
+                    return
                 self._clients = {}
-            else:
-                with self._lock:
-                    clients = self._clients
-                    self._clients = {}
             with ExitStack() as cleanup:
                 for client in reversed(clients.values()):
                     cleanup.callback(client.close)
         except BaseException:
             # No new registrations are possible. A later close can retry.
             if clients:
-                self._clients = clients
+                with guard:
+                    self._clients = clients
             raise
 
     def add_broker(
@@ -185,9 +185,13 @@ class BrokerEngine:
                 client.close()
                 raise kt.UnsupportedCapability("broker_environment_mismatch")
             client._provider.bind_engine(self._lifetime)
-            self._clients[broker] = client
-            # A same-thread close can run during construction under the RLock.
+            # A nested registration or close can run during construction.
+            if self._clients.setdefault(broker, client) is not client:
+                client.close()
+                raise kt.InvalidParameter("broker_already_registered")
             if self.closed:
+                if self._clients.get(broker) is not client:
+                    client.close()
                 self.close()
                 raise kt.ClientClosed("engine_closed")
 
