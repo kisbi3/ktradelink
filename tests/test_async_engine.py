@@ -212,6 +212,45 @@ def test_reads_overlap_off_loop_and_do_not_exceed_capacity(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_cancelled_waiter_cannot_free_a_shared_token_slot(monkeypatch, offline):
+    budget = SharedRequestBudget()
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        entered, finish = asyncio.Event(), Event()
+
+        def stalled_read(limit):
+            loop.call_soon_threadsafe(entered.set)
+            finish.wait(10)
+            raise OSError(MARKER)
+
+        pending = connection()
+        pending.getresponse.return_value.read.side_effect = stalled_read
+        factory = serve(monkeypatch, pending)
+        async with (AsyncBrokerEngine(environment="paper", request_budget=budget) as first,
+                    AsyncBrokerEngine(environment="paper", request_budget=budget) as second):
+            add(first, "kiwoom")
+            add(second, "kiwoom")
+            task = asyncio.create_task(first.fetch_ticker("kiwoom", SYMBOL))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                offline.now += 61_000_000_000
+                with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as blocked:
+                    await second.fetch_ticker("kiwoom", SYMBOL)
+                assert blocked.value.delivery is kt.DeliveryState.NOT_SENT
+                assert blocked.value.stage == "token"
+            finally:
+                finish.set()
+        assert factory.call_count == 1
+        assert budget.allows("kiwoom", "paper", "token", "/token")
+
+    asyncio.run(scenario())
+
+
 def test_cancelled_waiter_retains_capacity_and_close_drains_late_error(monkeypatch):
     async def scenario():
         loop = asyncio.get_running_loop()

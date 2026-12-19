@@ -23,13 +23,35 @@ venue before using the existing typed ticker path. Do not infer the venue
 from a board. Recovery hints are fixed actions, never broker text or retries.
 
 Allow a parent to provide a single SharedRequestBudget to participating
-synchronous engines or paced clients on one host. Share only the final
+synchronous or asynchronous engines and paced clients on one host. Share only the final
 write-admission clocks and locks per broker, environment and operation group.
 Use a nonblocking reservation. The budget can conservatively throttle
 unrelated keys. Separate processes without that budget remain independent.
 A worker lost while holding a lock may leave its group blocked. Stop the
 group and wait out the applicable limits before replacing its budget.
 Default clients allocate no multiprocessing resources.
+
+### Overlapping token requests
+
+An interval can expire while another engine is still receiving a token.
+For a shared budget, retain the existing token group lock from final write
+admission after TLS through response handling and connection cleanup. This
+lock covers one broker and environment, including unrelated client keys in
+that group. Other groups remain independent. The process-wide token registry
+lock is never held across I/O.
+
+Check the slot without waiting before connecting and again before writing.
+If either check refuses a token send, report `local_rate_limit` at stage
+`token` with `not_sent`. A refusal cannot extend an earlier interval.
+The worker releases an admitted slot even on failure. A caller timeout or
+cancelled await cannot release it while that worker is still using it.
+The interval runs from admission, with no second interval added at release.
+
+This bounds overlapping transport operations. The token cache is updated
+separately. There is no coordination of previously issued leases, DB
+reissues or [Toss token replacement](0015-db-toss-candidate-wire.md) across
+processes. An exchange that may have reached a gateway still needs operator
+verification. Releasing a slot never schedules a retry.
 
 ### Process ownership after fork
 
@@ -47,8 +69,8 @@ the child cannot match the parent's original send number. Only the lock
 protecting that history is replaced. The explicitly shared pacing budget
 remains shared.
 
-This does not coordinate token use across processes. Later sends and tokens
-in another process are invisible. Keep one issuer per credential set and
+Processes do not share token values or cache invalidation. Even with a
+shared budget, keep one issuer per credential set and
 prefer starting fresh workers before opening sessions. Forking during an
 active read or handing an in-flight operation to a child is unsupported.
 The SDK does not select a multiprocessing start method.
