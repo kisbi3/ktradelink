@@ -1,10 +1,11 @@
-//! Python-independent foundation. No broker decoder, networking or price arithmetic.
+//! Python-independent foundation. No broker decoder, network or credentials.
 #![forbid(unsafe_code)]
 
 use std::cmp::Ordering;
 use std::fmt;
 
 mod candle;
+pub mod execution;
 mod order_book;
 pub use candle::{
     is_valid_iso_date, sort_and_validate_daily_candles, Adjustment, CandleInput, CoreCandle,
