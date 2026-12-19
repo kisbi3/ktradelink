@@ -4,10 +4,10 @@ Experimental KRX candidates include ``fetch_ticker`` for KIS, Kiwoom, LS,
 DB, Toss and Meritz, ``fetch_order_book`` for KIS, Kiwoom and DB, and bounded adjusted
 ``fetch_ohlcv`` for Kiwoom. Toss adds explicit composite depth and board listings.
 Tests use synthetic inputs and mocked HTTPS. The separate simulation module
-replays local data with no credential or network path.
+replays local data and simulates fills with no credential or network path.
 Live and paper gateways remain unverified.
-Network access is off by default. There are no account, order or streaming
-operations.
+Network access is off by default. There are no broker account, order or
+streaming operations.
 """
 
 from ktradelink._public_client import (

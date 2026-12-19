@@ -15,8 +15,8 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > covers bounded adjusted daily candles for Kiwoom. All four are
 > `documented_candidate` and tested only with
 > mocked HTTPS. Live and paper gateways remain unverified. Network access is
-> off by default. No account, order or streaming operations exist.
-> Before any paper access, rebuild the extension for native contract 6.
+> off by default. No broker account, order or streaming operations exist.
+> Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.
 
@@ -27,6 +27,10 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 [6개사 로컬 시세 재생 가이드](docs/usage/six-brokers.ko.md) shows how to use
 `ktradelink.simulation.connect` with a synthetic ticker or typed local frames.
 The simulation client takes no credentials and cannot send requests.
+
+[키 없이 모의 체결하기 · 키움과 한국투자 모의 키 신청](docs/usage/paper-engine.ko.md)
+covers the separate local `simulation.PaperEngine`. Run `python tools/simulate_trades.py`
+to reproduce partial fills, cancellation, fees and FIFO profit on all six profiles.
 
 [한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [API guide](docs/usage/README.md)
 
@@ -90,7 +94,7 @@ flowchart TB
         Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
         Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 6)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 7)"]
         Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
     end
 

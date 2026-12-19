@@ -4,8 +4,8 @@
 > experimental ticker, listing, order-book and daily candle methods based on publisher
 > documentation and tested against mocked HTTPS. Both live and paper
 > gateways remain unverified. Network
-> access is disabled by default; no account, order or WebSocket operations are
-> exposed.
+> access is disabled by default. Broker accounts, orders and WebSockets remain
+> out of scope.
 
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
@@ -17,10 +17,12 @@ For time limits across authentication and data reads see
 
 [6개사 공통 시세 예제](six-brokers.ko.md) covers local playback for all six
 brokers and the distinction between replay and a broker paper account.
+[로컬 체결 엔진과 모의 키 신청](paper-engine.ko.md) covers local orders, fees,
+positions and enrollment. Run `python tools/simulate_trades.py` without keys.
 The [paper readiness guide](paper-smoke.md) covers KIS and Kiwoom.
 Use the [six-broker simulator](simulator.md) to reproduce failures and
 the [benchmark](benchmarks.md) for local CPU and allocation measurements.
-Rebuild the optional extension for native contract 6 before these checks.
+Rebuild the optional extension for native contract 7 before these checks.
 
 ## 1. Current capability overview
 
