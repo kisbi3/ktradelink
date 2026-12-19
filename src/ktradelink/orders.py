@@ -39,7 +39,9 @@ class OrderRef:
         if self.environment == "paper" and self.venue == "NXT":
             raise InvalidVenue("paper_order_requires_krx")
         _check_symbol(self.symbol, self.broker)
-        if type(self.local_id) is not UUID or self.local_id.int == 0:
+        # A UUID instance alone does not guarantee a usable integer payload.
+        if (type(self.local_id) is not UUID or type(getattr(self.local_id, "int", None)) is not int
+                or not 0 < self.local_id.int < (1 << 128)):
             raise InvalidParameter("invalid_local_order_reference")
 
 

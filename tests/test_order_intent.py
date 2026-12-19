@@ -52,6 +52,32 @@ def test_invalid_ref(kwargs):
         replace(REF, **kwargs)
 
 
+@pytest.mark.parametrize("value", [True, 1.25, Decimal("1.3"), -1, 1 << 128, "PRIVATE_TEXT"])
+def test_local_uuid_requires_a_nonzero_128_bit_integer(value):
+    # Reproduce an invalid payload independently of the Python UUID constructor.
+    identifier = UUID(int=2)
+    object.__setattr__(identifier, "int", value)
+    with pytest.raises(kt.InvalidParameter, match="invalid_local_order_reference") as caught:
+        replace(REF, local_id=identifier)
+    assert "PRIVATE_TEXT" not in repr(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+def test_incomplete_uuid_is_rejected_before_identity_comparison():
+    identifier = UUID(int=2)
+    object.__delattr__(identifier, "int")
+    with pytest.raises(kt.InvalidParameter, match="invalid_local_order_reference"):
+        replace(REF, local_id=identifier)
+
+
+def test_local_uuid_keeps_the_full_nonzero_range_and_has_no_version_requirement():
+    identifier = UUID(int=(1 << 128) - 1)
+    ref = replace(REF, local_id=identifier)
+    intent = OrderIntent(ref=ref, action="cancel", quantity=1, target=REF)
+    assert intent.ref.local_id is identifier
+    assert str(identifier) not in repr(intent)
+
+
 @pytest.mark.parametrize("target", [
     None, REF, replace(TARGET, environment="live"), replace(TARGET, broker="ls"),
     replace(TARGET, symbol="000660"), "raw",
