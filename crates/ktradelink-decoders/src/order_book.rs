@@ -1,7 +1,7 @@
 //! Accountless, evidence-limited OFFLINE order-book (호가) decoder candidates
-//! for KIS (FHKST01010200), Kiwoom REST (ka10004) LS (t1101), DB HOGA and Meritz.
+//! for KIS (FHKST01010200), Kiwoom REST (ka10004) LS (t1101), DB HOGA, Meritz and Toss.
 //! Evidence: docs/brokers/order-book-evidence-2026-11-05.md. No HTTP, auth,
-//! venue inference, timestamps, sorting, clamping or raw info forwarding.
+//! venue inference, time guessing, sorting, clamping or raw info forwarding.
 
 mod toss;
 
@@ -200,13 +200,13 @@ fn required_integer_zero(record: &Row, key: &'static str) -> Result<(), DecodeEr
     }
 }
 
-/// Offline order-book candidate for caller-asserted KRX context only.
+/// Offline book for caller-asserted KRX or explicit Toss composite context.
 ///
 /// `limit` caps the levels returned on EACH side after the full documented
 /// depth has been validated. `None` returns every non-empty documented level.
 /// `Some(0)` is `InvalidLimit`; more than the documented depth is
 /// `DepthExceeded` (never silently clamped). Every documented level must be a
-/// real quote, so each side always has exactly the documented depth.
+/// real quote. Toss sides are variable-length and a limit is only a cap.
 pub fn decode_order_book_candidate(
     broker: Broker,
     symbol: &str,

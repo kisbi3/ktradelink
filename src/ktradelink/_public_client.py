@@ -1,4 +1,4 @@
-"""Experimental public market data (ADRs 0013, 0021 and 0022).
+"""Experimental public market data (ADRs 0013, 0021, 0022 and 0023).
 
 This module only composes the existing private pieces:
 
@@ -332,7 +332,7 @@ def _status_failure(
         return (ResponseSchemaError("quote_response_not_a_json_object",
                                     delivery=received, stage="quote"), False)
     if profile.status_field is None:
-        # Toss OpenAPI 1.2.28 uses ``{"result": [...]}`` with no status code
+        # Toss success uses a typed result envelope with no status code
         # field and states ``result`` and ``error`` never co-occur (ADR 0018).
         if "error" in root:
             if "result" in root:
@@ -933,7 +933,7 @@ def connect(
 
     - ``environment`` is required (``"live"`` or ``"paper"``); there is no
       fallback between them.
-    - ``allow_network=True`` is required before either market-data method sends
+    - ``allow_network=True`` is required before a market-data method sends
       anything, and then ``accept_unverified=True`` must acknowledge that the
       capability is only ``documented_candidate``.
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS

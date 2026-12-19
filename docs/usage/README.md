@@ -1,7 +1,7 @@
 # KTradeLink Usage Guide
 
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
-> experimental KRX ticker, order-book and daily candle methods based on publisher
+> experimental ticker, listing, order-book and daily candle methods based on publisher
 > documentation and tested against mocked HTTPS. Both live and paper
 > gateways remain unverified. Network
 > access is disabled by default; no account, order or WebSocket operations are
@@ -17,13 +17,15 @@ usage guide in `docs/usage/`.
 | **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | — | 6 ASCII `[0-9A-Z]` |
 | **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | `documented_candidate` (adjusted daily, live and paper) | 6 ASCII digits (`[0-9]`) |
 | **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | — | 6 ASCII digits (`[0-9]`) |
-| **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
+| **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | `documented_candidate` (live only, five ranks) | — | 6 ASCII `[0-9A-Z]` |
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
 | **Meritz** | `unsupported` (blocked) | Blocked | — | — | 6 ASCII `[0-9A-Z]` (planner) |
 
-A dash means the method is unavailable. Discovery now returns six rows per
+Toss also offers [active listings by board](market-data-controls.md) and
+explicit BROKER_COMPOSITE books in live configurations only. A dash means
+the corresponding KRX route is unavailable. Discovery returns eight rows per
 broker, two per method. Filter by both `method` and `environment`, including
-when selecting ticker rows. Each client's `capabilities` contains the three
+when selecting ticker rows. Each client's `capabilities` contains the four
 rows for its environment.
 
 ```python
@@ -113,8 +115,10 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 - [`public-fetch-ticker.md`](public-fetch-ticker.md) — Full guide to
   `ktradelink.connect()`, `Credentials`, `fetch_ticker()`, symbol rules,
   thread safety and error taxonomy.
-- [`public-fetch-order-book.md`](public-fetch-order-book.md) — KIS and Kiwoom
-  KRX order books, per-side limits and response restrictions.
+- [`public-fetch-order-book.md`](public-fetch-order-book.md) — KRX and explicit
+  composite order books, per-side limits and response restrictions.
+- [`market-data-controls.md`](market-data-controls.md) — Active listings, token
+  reuse, request intervals and private daily observations.
 - [`public-fetch-ohlcv.md`](public-fetch-ohlcv.md) — Kiwoom adjusted daily
   candles, required date bounds and missing-day errors.
 - [`live-smoke-ls.md`](live-smoke-ls.md) — Opt-in local smoke check for the LS

@@ -74,7 +74,7 @@ def plan_order_book_request(
     """Construct an offline publisher-example order-book TEMPLATE for one KR symbol.
 
     No network sending or authentication is performed. ``limit`` beyond the
-    documented depth per side is rejected, never clamped.
+    configured per-side cap is rejected. Toss has variable source depth.
     """
     origin = _origin(broker, environment)
     if broker == "ls":

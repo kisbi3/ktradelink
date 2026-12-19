@@ -98,7 +98,7 @@ error chains the internal exception.
 | `NetworkDisabled` | Client created without `allow_network=True` |
 | `ClientClosed` | `close()` was called |
 | `AuthenticationError` / `PermissionDenied` | HTTP 401 / 403 |
-| `RateLimitExceeded` / `BrokerUnavailable` | HTTP 429 / 5xx |
+| `RateLimitExceeded` / `BrokerUnavailable` | Local pacing or HTTP 429 / 5xx |
 | `TransportError` | Connect, TLS, write, read, redirect or other HTTP failure |
 | `BrokerRejected` | HTTP 200 with a non-success broker status |
 | `ResponseSchemaError` | HTTP 200 with a missing status or a malformed body |
@@ -115,8 +115,8 @@ the next call requests a new one, without retrying automatically.
 the broker. `RESPONSE_RECEIVED` means the broker answered. `UNKNOWN` means the
 request may have arrived: for a token request, a token may have been issued
 that this client never saw. Quotes are read-only, but never build automatic
-retry loops on top of this API; respect each broker's own rate limits, which
-this library does not know.
+retry loops on top of this API. [Optional pacing](market-data-controls.md)
+uses local intervals and cannot guarantee the broker’s changing quota.
 
 ## What is not verified
 

@@ -1,4 +1,4 @@
-"""Typed market-data values. Broker adapters are not implemented yet."""
+"""Typed, immutable market-data values."""
 
 from ktradelink.models.candle import Candle
 from ktradelink.models.market import Market

@@ -137,9 +137,9 @@ fn _decode_ticker_candidate(
     into_python_ticker(py, &quote)
 }
 
-/// PRIVATE offline order-book (호가) candidate for KIS/Kiwoom/LS publisher
+/// PRIVATE offline order-book (호가) candidate for publisher
 /// shapes. Caller-supplied JSON only; NOT a published fetch_order_book.
-/// `limit` must be an int (not bool) in 1..=10 or None.
+/// `limit` must be an int (not bool) in 1..=10 (DB 1..=5) or None.
 #[pyfunction]
 #[pyo3(signature = (broker, symbol, venue, payload, *, limit=None))]
 fn _decode_order_book_candidate(

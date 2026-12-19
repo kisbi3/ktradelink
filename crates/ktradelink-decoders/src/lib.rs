@@ -1,13 +1,16 @@
 //! Accountless, evidence-limited, SIX-broker offline ticker decoder candidates
-//! and KIS/Kiwoom/LS offline order-book candidates (see `order_book`).
-//! No HTTP, auth, orders, venue inference, timestamps or raw info forwarding.
+//! plus book, daily and listing decoders. No HTTP, auth, orders,
+//! inferred timestamps, inferred venues or raw info forwarding.
 #![forbid(unsafe_code)]
 
 mod candle;
 mod markets;
 mod order_book;
+pub use candle::{
+    decode_daily_candles_candidate, decode_kiwoom_regular_daily_candidate, decode_source_days,
+    SourceDay,
+};
 pub use markets::decode_toss_markets;
-pub use candle::{decode_daily_candles_candidate, decode_kiwoom_regular_daily_candidate, decode_source_days, SourceDay};
 pub use order_book::{decode_order_book_candidate, ORDER_BOOK_DEPTH};
 
 use ktradelink_core::{CoreError, CoreTicker, Price, Prices, TickerInput, Venue};

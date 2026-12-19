@@ -71,7 +71,7 @@ with kt.connect(
   assume that the last returned bar is final. No holiday data is synthesized.
 - [Client safety and errors](public-fetch-ticker.md) apply. A network-enabled
   call can issue one token request and one chart request. Nothing retries.
-  Requests across calls are not rate scheduled. No gateway, account or order
+  Client [pacing](market-data-controls.md) is optional. No gateway, account or order
   authorization is implied by this guide.
 
 ## Worked windows
