@@ -13,6 +13,7 @@ from ktradelink._public_client import (
     DOCUMENTED_CANDIDATE,
     ENVIRONMENTS,
     KNOWN_BROKERS,
+    _capability,
     _check_symbol,
     _check_venue,
 )
@@ -54,9 +55,12 @@ def _check_route(broker: str, environment: str, method: str) -> None:
             broker, "paper", method, DOCUMENTED_CANDIDATE
         ):
             raise kt.UnsupportedCapability("broker_paper_route_unsupported")
-    elif not any(row.environment == environment and row.method == method
-                 and row.state == DOCUMENTED_CANDIDATE for row in kt.capabilities(broker)):
-        raise kt.UnsupportedCapability("broker_method_not_enabled")
+    else:
+        row = _capability(broker, environment, method)
+        if (row.broker, row.environment, row.method, row.state) != (
+            broker, environment, method, DOCUMENTED_CANDIDATE
+        ):
+            raise kt.UnsupportedCapability("broker_method_not_enabled")
 
 
 class BrokerEngine:
