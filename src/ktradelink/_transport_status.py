@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import weakref
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from ktradelink.errors import DeliveryState
+from ktradelink.errors import DeliveryState, KTradeLinkError
 
 if TYPE_CHECKING:
     from ktradelink._diagnostics import GatewayStatus
     from ktradelink._https_transport import WireRequest
+
+
+@dataclass(frozen=True, slots=True)
+class RequestFailure:
+    """Static facts for a public error. Construct the exception on the caller's side."""
+
+    error_cls: type[KTradeLinkError]
+    reason: str
+    stage: str | None = None
+    delivery: DeliveryState = DeliveryState.NOT_SENT
+
+    def exception(self) -> KTradeLinkError:
+        return self.error_cls(self.reason, stage=self.stage, delivery=self.delivery)
 
 
 class TransportFailure(Enum):

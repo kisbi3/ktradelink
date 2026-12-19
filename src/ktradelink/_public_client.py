@@ -59,7 +59,7 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
-from ktradelink._transport_status import ResponseReceipt, TransportFailure
+from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -289,42 +289,29 @@ def _require_bound_response(request: _transport.WireRequest,
                                   delivery=DeliveryState.RESPONSE_RECEIVED, stage=stage)
 
 
-@dataclass(frozen=True, slots=True)
-class _RequestFailure:
-    """Build an exception outside the handler without keeping it in its own traceback."""
-
-    error_cls: type[KTradeLinkError]
-    reason: str
-    stage: str
-    delivery: DeliveryState = DeliveryState.NOT_SENT
-
-    def exception(self) -> KTradeLinkError:
-        return self.error_cls(self.reason, stage=self.stage, delivery=self.delivery)
-
-
-def _from_transport(error: _transport.TransportError, stage: str) -> _RequestFailure:
+def _from_transport(error: _transport.TransportError, stage: str) -> RequestFailure:
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
-    return _RequestFailure(cls, error.kind.value, stage, error.delivery)
+    return RequestFailure(cls, error.kind.value, stage, error.delivery)
 
 
-def _from_credential(error: CredentialError, stage: str) -> _RequestFailure:
+def _from_credential(error: CredentialError, stage: str) -> RequestFailure:
     if error.kind in (CredentialFailure.MISSING, CredentialFailure.STALE):
-        return _RequestFailure(ClientClosed, "client_closed", stage)
-    return _RequestFailure(TransportError, error.kind.value, stage)
+        return RequestFailure(ClientClosed, "client_closed", stage)
+    return RequestFailure(TransportError, error.kind.value, stage)
 
 
-def _from_token(error: TokenError) -> _RequestFailure:
+def _from_token(error: TokenError) -> RequestFailure:
     received = DeliveryState.RESPONSE_RECEIVED
     if error.kind is TokenFailure.BROKER_REJECTED and error.decision is not None:
-        return _RequestFailure(error.decision.error_cls, error.decision.reason, "token", received)
+        return RequestFailure(error.decision.error_cls, error.decision.reason, "token", received)
     if error.kind is TokenFailure.STALE_CREDENTIAL:
-        return _RequestFailure(ClientClosed, "client_closed", "token", received)
+        return RequestFailure(ClientClosed, "client_closed", "token", received)
     classes: dict[TokenFailure, type[KTradeLinkError]] = {
         TokenFailure.EVIDENCE_MISSING: InvalidParameter,
         TokenFailure.UNACKNOWLEDGED: UnsupportedCapability,
         TokenFailure.SUPERSEDED: TransportError,
     }
-    return _RequestFailure(classes.get(error.kind, ResponseSchemaError),
+    return RequestFailure(classes.get(error.kind, ResponseSchemaError),
                            error.kind.value, "token", received)
 
 
@@ -781,7 +768,7 @@ class BrokerClient:
             self._token_lock.release()
 
     def _issue_token(self, end: int | None = None) -> None:
-        failure: _RequestFailure | None = None
+        failure: RequestFailure | None = None
         try:
             request = build_token_request(self._identity, self._provider)
         except CredentialError as error:
@@ -847,14 +834,14 @@ class BrokerClient:
         self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
         end: int | None = None,
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
-        failure: _RequestFailure | None = None
+        failure: RequestFailure | None = None
         now = _now_ms("quote")
         try:
             request = build_quote_request(plan, self._identity, self._provider, self._cache,
                                           now_ms=now)
         except CredentialError as error:
             if error.kind is CredentialFailure.TOKEN_MISSING:
-                failure = _RequestFailure(TransportError, error.kind.value, "quote")
+                failure = RequestFailure(TransportError, error.kind.value, "quote")
             else:
                 failure = _from_credential(error, "quote")
         except _transport.TransportError as error:
@@ -866,7 +853,7 @@ class BrokerClient:
             response = self._transport.send(request, deadline_ns=end, receipt=receipt)
         except _transport.TransportError as error:
             if error.unauthorized and not error.rejects(request):
-                failure = _RequestFailure(ResponseSchemaError, "quote_response_unbound",
+                failure = RequestFailure(ResponseSchemaError, "quote_response_unbound",
                                           "quote", DeliveryState.UNKNOWN)
             else:
                 failure = _from_transport(error, "quote")
