@@ -1,0 +1,217 @@
+"""No HTTPS or real terminal. All sends use a mocked client with synthetic values."""
+
+import importlib.util
+import socket
+import warnings
+from dataclasses import replace
+from datetime import timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+import ktradelink as kt
+from ktradelink.models import Ticker
+
+_TOOL = Path(__file__).resolve().parents[1] / "tools" / "paper_smoke.py"
+_SEND = ["--broker", "kiwoom", "--send-paper"]
+_KIS = ["--broker", "kis", "--send-paper"]
+_MARKER = "SYNTHETIC_PRIVATE_TEXT"
+_QUOTE = Ticker("005930", "KRX", "kiwoom", Decimal("73451.12"))
+
+
+@pytest.fixture
+def runner(monkeypatch):
+    spec = importlib.util.spec_from_file_location("paper_smoke", _TOOL)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    monkeypatch.setattr(socket, "socket", lambda *a, **kw: pytest.fail("unexpected socket"))
+    tool.os = SimpleNamespace(environ={})
+    tty = SimpleNamespace(isatty=lambda: True)
+    tool.sys = SimpleNamespace(stdin=tty, stdout=tty, stderr=tty)
+    tool.input = Mock(return_value="SEND PAPER kiwoom 005930")
+    monkeypatch.setattr(tool.getpass, "getpass", Mock(side_effect=[_MARKER, _MARKER + "_2"]))
+    tool._decoder_preflight = Mock(return_value=True)
+    monkeypatch.setattr(tool.kt, "connect", MagicMock())
+    client = tool.kt.connect.return_value.__enter__.return_value
+    client.broker, client.environment, client.network_enabled = "kiwoom", "paper", True
+    client.fetch_ticker.return_value = _QUOTE
+    return tool
+
+
+def _output(capsys):
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    for value in (_MARKER, "73451.12", "https://", "Traceback", "RuntimeError"):
+        assert value not in combined
+    return combined
+
+
+def _not_prompted(runner):
+    runner.input.assert_not_called()
+    runner.getpass.getpass.assert_not_called()
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+def test_default_checks_only_local_plan_and_decoder(runner, broker, capsys):
+    runner.os = None  # Even CI detection and environment reads are unnecessary.
+    runner.sys = None
+    assert runner.main(["--broker", broker]) == 0
+    assert "sent=no" in _output(capsys)
+    runner._decoder_preflight.assert_called_once_with(broker)
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("args", [
+    [], ["--broker", "ls"], ["--broker", "db"], ["--broker", "meritz"], ["--broker", "toss"],
+    ["--broker", _MARKER], _SEND + ["--app-key", _MARKER], _SEND + ["--live"],
+    _SEND + ["--yes"], _SEND + ["--send-paper"], _SEND + ["--broker", "kis"],
+    _SEND + ["--symbol", "000660"], _SEND + ["--kis-expiry-offset=+00:00"],
+    ["--broker", "kiwoom", "--send-p"], _KIS, _KIS + ["--kis-expiry-offset=" + _MARKER],
+    _KIS + ["--kis-expiry-offset=+14:01"], _KIS + ["--kis-expiry-offset=-12:01"],
+    _KIS + ["--kis-expiry-offset=+00:60"], _KIS + ["--kis-expiry-offset=+９:００"],
+    _KIS + ["--kis-expiry-offset=09:00"], _KIS + ["--kis-expiry-offset=-00:00"],
+    _KIS + ["--kis-expiry-offset=+00:00", "--kis-expiry-offset=+01:00"],
+])
+def test_bad_argv_refused_without_echo(runner, args, capsys):
+    assert runner.main(args) == 2
+    assert "Invalid input" in _output(capsys)
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("marker", ["CI", "GITHUB_ACTIONS", "GITLAB_CI"])
+def test_ci_marker_blocks_even_when_empty(runner, marker):
+    runner.os.environ[marker] = ""
+    assert runner.main(_SEND) == 2
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("name", ["stdin", "stdout", "stderr"])
+def test_no_redirection(runner, name):
+    setattr(runner.sys, name, SimpleNamespace(isatty=lambda: False))
+    assert runner.main(_SEND) == 2
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("args", [_SEND, ["--broker", "kis"]])
+def test_no_native(runner, args, capsys):
+    runner._decoder_preflight.return_value = False
+    assert runner.main(args) == 1
+    assert "native_decoder_unavailable" in _output(capsys)
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("field", ["profile", "origin", "path", "auth", "token", "environment"])
+def test_paper_mismatch_checked_before_prompt(runner, field, capsys):
+    plan = runner.plan_ticker_request("kiwoom", "005930", environment="paper", venue="KRX")
+    bad_auth = replace(plan.auth, token_origin="https://api.kiwoom.com")
+    if field == "profile":
+        runner.paper_profile = Mock(return_value=replace(runner.paper_profile("kiwoom"),
+                                                        state="blocked"))
+    elif field == "token":
+        runner.authentication_requirements = Mock(return_value=bad_auth)
+    else:
+        runner.plan_ticker_request = Mock(
+            return_value=replace(plan, **{field: bad_auth if field == "auth" else _MARKER})
+        )
+    assert runner.main(_SEND) == 1
+    assert "paper_route_mismatch" in _output(capsys)
+    _not_prompted(runner)
+
+
+def test_confirmation_binds_broker_and_symbol(runner, capsys):
+    runner.input.return_value = "SEND PAPER kis 005930"
+    assert runner.main(_SEND) == 2
+    assert "confirmation_required" in _output(capsys)
+    runner.getpass.getpass.assert_not_called()
+    runner.kt.connect.assert_not_called()
+
+
+def test_insecure_getpass_fallback_aborts_before_input(runner, capsys):
+    def fallback(prompt):
+        warnings.warn(_MARKER, runner.getpass.GetPassWarning, stacklevel=1)
+        pytest.fail("echoing fallback was reached")
+
+    runner.getpass.getpass.side_effect = fallback
+    assert runner.main(_SEND) == 2
+    assert "secure_input_unavailable" in _output(capsys)
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("answers", [
+    [_MARKER, ""], [" ", _MARKER], [_MARKER, EOFError(_MARKER)],
+    [_MARKER, KeyboardInterrupt(_MARKER)], [_MARKER, RuntimeError(_MARKER)],
+])
+def test_bad_or_interrupted_input_never_connects(runner, answers, capsys):
+    runner.getpass.getpass.side_effect = answers
+    assert runner.main(_SEND) != 0
+    _output(capsys)
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("broker,args,offset", [
+    ("kiwoom", _SEND, None), ("kis", _KIS + ["--kis-expiry-offset=-03:30"], -210),
+    ("kis", _KIS + ["--kis-expiry-offset=+00:00"], 0),
+])
+def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, offset, capsys):
+    runner.input.return_value = f"SEND PAPER {broker} 005930"
+    ctx = runner.kt.connect.return_value
+    client = ctx.__enter__.return_value
+    client.broker = broker
+    client.fetch_ticker.return_value = replace(_QUOTE, broker=broker)
+    assert runner.main(args) == 0
+    assert "ticker_contract=ok" in _output(capsys)
+    assert runner.getpass.getpass.call_count == 2
+    credentials = runner.kt.connect.call_args.kwargs["credentials"]
+    assert type(credentials) is kt.Credentials
+    runner.kt.connect.assert_called_once_with(
+        broker, environment="paper", credentials=credentials,
+        kis_expiry_timezone=None if offset is None else timezone(timedelta(minutes=offset)),
+        allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
+    )
+    client.fetch_ticker.assert_called_once_with("005930", venue="KRX")
+    ctx.__exit__.assert_called_once()
+
+
+def test_client_environment_rechecked(runner):
+    client = runner.kt.connect.return_value.__enter__.return_value
+    client.environment = "live"
+    assert runner.main(_SEND) == 1
+    client.fetch_ticker.assert_not_called()
+
+
+@pytest.mark.parametrize("quote", [
+    None, replace(_QUOTE, symbol="000660"), replace(_QUOTE, venue="NXT"),
+    replace(_QUOTE, broker="kis"), replace(_QUOTE, last=None), replace(_QUOTE, last=Decimal(0)),
+])
+def test_invalid_response_fails_with_no_retry(runner, quote, capsys):
+    fetch = runner.kt.connect.return_value.__enter__.return_value.fetch_ticker
+    fetch.return_value = quote
+    assert runner.main(_SEND) == 1
+    assert "failed ticker_contract" in _output(capsys)
+    fetch.assert_called_once()
+
+
+@pytest.mark.parametrize("error", [
+    RuntimeError(_MARKER),
+    kt.TransportError(_MARKER, stage="token", delivery=kt.DeliveryState.UNKNOWN, detail=_MARKER),
+    *(kt.ResponseSchemaError(code, stage="quote", delivery=kt.DeliveryState.RESPONSE_RECEIVED,
+                             detail=_MARKER) for code in (
+        "quote_signed_price", "quote_signed_zero", "quote_api_id_mismatch", "quote_symbol_unverified"
+    )),
+])
+def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):
+    ctx = runner.kt.connect.return_value
+    fetch = ctx.__enter__.return_value.fetch_ticker
+    fetch.side_effect = error
+    assert runner.main(_SEND) == 1
+    output = _output(capsys)
+    if isinstance(error, kt.TransportError):
+        assert "stage=token delivery=may_have_been_sent" in output
+    if isinstance(error, kt.ResponseSchemaError):
+        assert "stage=quote delivery=response_received" in output
+    fetch.assert_called_once()
+    ctx.__exit__.assert_called_once()
