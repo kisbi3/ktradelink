@@ -669,9 +669,11 @@ class _Attempt:
         try:
             result = sender._send_once(request, self)
         except TransportError as exc:
-            result = TransportError(exc.kind, exc.delivery, exc.diagnostic)
+            result = TransportError(exc.kind, exc.delivery, exc.diagnostic,
+                                    unauthorized=exc.unauthorized or self._unauthorized)
         except Exception:
-            result = TransportError(TransportFailure.RESPONSE, self._state)
+            result = TransportError(TransportFailure.RESPONSE, self._state,
+                                    unauthorized=self._unauthorized)
         finally:
             with self._lock:
                 self._socket = None
@@ -693,15 +695,19 @@ class _Attempt:
             else:
                 started = True
             if not started:
+                # start() can raise after the worker has observed a rejection.
+                # Freeze both observations before reporting the capacity error.
                 state = self._cancel()
-                _reject(TransportFailure.CAPACITY, state)
+                raise TransportError(TransportFailure.CAPACITY, state,
+                                     unauthorized=self._unauthorized)
             finished = self._done.wait(self.remaining())
             with self._lock:
                 if finished and self.remaining():
                     if isinstance(self._result, TransportError):
                         raise self._result
                     if self._result is None:
-                        _reject(TransportFailure.RESPONSE, self._state)
+                        raise TransportError(TransportFailure.RESPONSE, self._state,
+                                             unauthorized=self._unauthorized)
                     return self._result
         except BaseException as error:
             # Also cover Ctrl-C, caller timeouts, and cancellation while

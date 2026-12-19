@@ -239,6 +239,32 @@ def test_deadline_preserves_known_401_lease_invalidation(monkeypatch, ticks, sta
     assert factory.call_count == 2
 
 
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_start_failure_after_response_preserves_lease_rejection(monkeypatch, ticks, status):
+    factory = serve(monkeypatch, connection(data=token_body("ls")), connection(status=status))
+    c = client(deadline_ms=5000)
+    c._issue_token()
+    original = threading.Thread.start
+
+    def start_then_fail(thread):
+        original(thread)
+        thread.join(5)
+        raise RuntimeError("synthetic partial start")
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(wire, "_TIMED_SLOTS", slots)
+    monkeypatch.setattr(threading.Thread, "start", start_then_fail)
+    with pytest.raises(kt.TransportError, match="deadline_worker_unavailable") as result:
+        c.fetch_ticker("005930")
+    assert result.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert result.value.stage == "quote"
+    assert_clean(result.value)
+    assert c._reusable_token() is (status != 401)
+    assert factory.call_count == 2
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
 @pytest.mark.parametrize("status", [401, 429])
 def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, ticks, status):
     closed, resume = threading.Event(), threading.Event()
