@@ -8,6 +8,10 @@
 
 ## Scope decision
 
+For the later offline SDK comparison see the
+[seven-broker evidence table](seven-broker-offline.ko.md). The initial
+classifications below record the original discovery stage.
+
 KTradeLink's initial broker **comparison set** contains seven firms. The
 objective is to discover semantically equivalent market-data behavior from
 publisher evidence before generalizing the Python interface.
