@@ -52,6 +52,72 @@ def test_invalid_ref(kwargs):
         replace(REF, **kwargs)
 
 
+@pytest.mark.parametrize("value", [True, 1.25, Decimal("1.3"), -1, 1 << 128, "PRIVATE_TEXT"])
+def test_local_uuid_requires_a_nonzero_128_bit_integer(value):
+    # Reproduce an invalid payload independently of the Python UUID constructor.
+    identifier = UUID(int=2)
+    object.__setattr__(identifier, "int", value)
+    with pytest.raises(kt.InvalidParameter, match="invalid_local_order_reference") as caught:
+        replace(REF, local_id=identifier)
+    assert "PRIVATE_TEXT" not in repr(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+def test_incomplete_uuid_is_rejected_before_identity_comparison():
+    identifier = UUID(int=2)
+    object.__delattr__(identifier, "int")
+    with pytest.raises(kt.InvalidParameter, match="invalid_local_order_reference"):
+        replace(REF, local_id=identifier)
+
+
+def test_local_uuid_keeps_the_full_nonzero_range_and_has_no_version_requirement():
+    identifier = UUID(int=(1 << 128) - 1)
+    ref = replace(REF, local_id=identifier)
+    intent = OrderIntent(ref=ref, action="cancel", quantity=1, target=REF)
+    assert intent.ref.local_id is identifier
+    assert str(identifier) not in repr(intent)
+
+
+@pytest.mark.parametrize("field,value,error", [
+    ("broker", "other", kt.InvalidParameter),
+    ("environment", "demo", kt.InvalidParameter),
+    ("venue", "NXT", kt.InvalidVenue),
+    ("symbol", "PRIVATE_TEXT", kt.InvalidSymbol),
+    ("local_id", None, kt.InvalidParameter),
+    ("local_id", UUID(int=0), kt.InvalidParameter),
+])
+def test_invalid_saved_references_cannot_supply_intentions_or_reports(field, value, error):
+    ref = replace(TARGET)
+    object.__setattr__(ref, field, value)
+    with pytest.raises(error):
+        OrderIntent(ref=ref, action="buy", order_type="market", quantity=1)
+    with pytest.raises(error):
+        OrderReport(ref=ref, status=OrderStatus.UNKNOWN)
+    with pytest.raises(error):
+        OrderIntent(ref=REF, action="amend", target=ref, order_type="market", quantity=1)
+    with pytest.raises(error):
+        OrderIntent(ref=REF, action="cancel", target=ref, quantity=1)
+
+
+@pytest.mark.parametrize("field", ["broker", "environment", "venue", "symbol", "local_id"])
+def test_incomplete_order_refs_use_static_boundary_errors(field):
+    ref = replace(TARGET)
+    object.__delattr__(ref, field)
+    with pytest.raises(kt.InvalidParameter, match="invalid_order_reference"):
+        OrderIntent(ref=ref, action="sell", order_type="market", quantity=1)
+    with pytest.raises(kt.InvalidParameter, match="invalid_order_report"):
+        OrderReport(ref=ref, status=OrderStatus.UNKNOWN)
+    with pytest.raises(kt.InvalidParameter, match="invalid_order_target"):
+        OrderIntent(ref=REF, action="cancel", target=ref, quantity=1)
+
+
+def test_recheck_local_id_before_comparing_target():
+    target = replace(TARGET, local_id=UUID(int=2))
+    object.__setattr__(target.local_id, "int", Decimal("sNaN"))
+    with pytest.raises(kt.InvalidParameter, match="invalid_local_order_reference"):
+        OrderIntent(ref=REF, action="cancel", target=target, quantity=1)
+
+
 @pytest.mark.parametrize("target", [
     None, REF, replace(TARGET, environment="live"), replace(TARGET, broker="ls"),
     replace(TARGET, symbol="000660"), "raw",

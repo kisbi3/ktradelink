@@ -19,6 +19,15 @@ See [KIS notice K29](paper-environment-evidence-2026-11-05.md) and the
 [Kiwoom mock guide](https://openapi.kiwoom.com/intro/mockInvestInfo)
 (no visible revision) for their paper trading limitations.
 
+The local identifier must be a `UUID` whose integer value is a plain Python
+`int` from 1 through `2**128 - 1`. The SDK imposes no UUID version requirement.
+Each intent, amendment or cancellation target, report and row projection
+rechecks the supplied reference. An incomplete reference or invalid identifier
+raises `InvalidParameter`. Invalid venue and symbol values use the same SDK
+errors as `OrderRef` construction. These checks run before the SDK compares
+identifiers or uses a venue to interpret a row. They apply at the time of
+use and cannot establish which order a caller selected.
+
 Each intention has a positive whole share count. A limit price is an exact
 positive finite Decimal, preserved without tick or scale conversion.
 Market and cancellation descriptions have no price. An amendment describes

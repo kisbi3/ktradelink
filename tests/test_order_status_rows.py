@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from ktradelink.errors import InvalidParameter
+from ktradelink.errors import InvalidParameter, InvalidVenue, UnsupportedCapability
 from ktradelink.orders import OrderRef, OrderStatus, kis_daily_report, kiwoom_unfilled_report
 
 KIS = OrderRef(broker="kis", environment="paper", venue="KRX", symbol="005930", local_id=UUID(int=1))
@@ -65,3 +65,36 @@ def test_kis_mismatch_or_no_confirmed_envelope(invalid):
 def test_kiwoom_mismatch_or_no_confirmed_envelope(invalid):
     with pytest.raises(InvalidParameter):
         kiwoom_unfilled_report(**dict(KIWOOM_ROW, **invalid))
+
+
+@pytest.mark.parametrize("project,row", [
+    (kis_daily_report, KIS_ROW), (kiwoom_unfilled_report, KIWOOM_ROW),
+])
+@pytest.mark.parametrize("field,value,error", [
+    ("environment", "demo", InvalidParameter),
+    ("local_id", UUID(int=0), InvalidParameter),
+    ("venue", "PRIVATE_TEXT", InvalidVenue),
+    ("venue", [], InvalidVenue),
+    ("venue", "NXT", InvalidVenue),
+])
+def test_projection_rechecks_context_before_using_reference(project, row, field, value, error):
+    ref = replace(row["ref"])
+    object.__setattr__(ref, field, value)
+    with pytest.raises(error) as caught:
+        project(**dict(row, ref=ref))
+    assert "PRIVATE_TEXT" not in repr(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+def test_kiwoom_matching_fields_do_not_override_symbol_policy():
+    ref = replace(KIWOOM)
+    object.__setattr__(ref, "symbol", "0101N0")
+    with pytest.raises(UnsupportedCapability):
+        kiwoom_unfilled_report(**dict(KIWOOM_ROW, ref=ref, stk_cd=ref.symbol))
+
+
+def test_missing_broker_is_rejected_before_reading_report_fields():
+    ref = replace(KIS)
+    object.__delattr__(ref, "broker")
+    with pytest.raises(InvalidParameter, match="wrong_order_report_broker"):
+        kis_daily_report(**dict(KIS_ROW, ref=ref, rt_cd="1"))

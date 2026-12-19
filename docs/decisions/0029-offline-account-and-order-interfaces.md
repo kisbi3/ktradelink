@@ -20,7 +20,9 @@ fixture rule cannot identify the originating request or distinguish two
 responses with the same shape.
 
 Represent intentions independently of observations. Local references are
-correlation labels. Each observation requires the caller to have established
+correlation labels. Recheck the broker, environment, venue, symbol and
+nonzero UUID at each input boundary, including amendment and cancellation
+targets. Each observation requires the caller to have established
 its order and source identity. Do not convert missing data, zero remaining
 or a transport outcome into a fill or an authorization to resubmit. Keep
 unsupported statuses unknown. No broker request builder, persistence,
