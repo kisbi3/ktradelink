@@ -36,7 +36,6 @@ from ktradelink._credential_runtime import (
 from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily, select_daily
 from ktradelink._https_transport import (
     HttpsTransport,
-    TransportFailure,
     build_quote_request,
     build_token_request,
 )
@@ -60,6 +59,7 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
+from ktradelink._transport_status import ResponseReceipt, TransportFailure
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -147,11 +147,6 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "load_markets": {"toss": QuoteStatus(None, None)},
 }
 
-_DELIVERY = {
-    _transport.DeliveryState.NOT_SENT: DeliveryState.NOT_SENT,
-    _transport.DeliveryState.UNKNOWN: DeliveryState.UNKNOWN,
-    _transport.DeliveryState.RESPONSE_RECEIVED: DeliveryState.RESPONSE_RECEIVED,
-}
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
     TransportFailure.FORBIDDEN: PermissionDenied,
@@ -296,7 +291,7 @@ def _require_bound_response(request: _transport.WireRequest,
 
 def _from_transport(error: _transport.TransportError, stage: str) -> KTradeLinkError:
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
-    return cls(error.kind.value, delivery=_DELIVERY[error.delivery], stage=stage)
+    return cls(error.kind.value, delivery=error.delivery, stage=stage)
 
 
 def _from_credential(error: CredentialError, stage: str) -> KTradeLinkError:
@@ -795,7 +790,7 @@ class BrokerClient:
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
-            if error.delivery is _transport.DeliveryState.NOT_SENT:
+            if error.delivery is DeliveryState.NOT_SENT:
                 self._db_no_prior_ack = prior_ack
             failure = _from_transport(error, "token")
         if failure is not None:
@@ -853,7 +848,7 @@ class BrokerClient:
             failure = _from_transport(error, "quote")
         if failure is not None:
             raise failure
-        receipt = _transport._ResponseReceipt()
+        receipt = ResponseReceipt()
         try:
             response = self._transport.send(request, deadline_ns=end, receipt=receipt)
         except _transport.TransportError as error:

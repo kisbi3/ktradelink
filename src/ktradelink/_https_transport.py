@@ -20,7 +20,6 @@ import time
 import weakref
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from enum import Enum
 from time import monotonic_ns as _elapsed_ns
 from typing import Never
 from urllib.parse import urlencode, urlsplit
@@ -52,74 +51,18 @@ from ktradelink._request_plan import (
     authentication_requirements,
     plan_ticker_request,
 )
+from ktradelink._transport_status import (
+    ResponseReceipt,
+    TransportError,
+    TransportFailure,
+    http_failure,
+)
 from ktradelink._wire_json import parse_wire_json
+from ktradelink.errors import DeliveryState
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
 _QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
-
-
-class DeliveryState(Enum):
-    NOT_SENT = "not_sent"
-    UNKNOWN = "may_have_been_sent"
-    RESPONSE_RECEIVED = "response_received"
-
-
-class TransportFailure(Enum):
-    INVALID_REQUEST = "invalid_http_request"
-    NOT_ENABLED = "real_network_disabled"
-    STALE_CREDENTIAL = "credential_changed_before_send"
-    TOKEN_UNAVAILABLE = "token_invalid_before_send"
-    TOKEN_IN_FLIGHT = "token_exchange_already_in_flight"
-    QUOTE_IN_FLIGHT = "toss_quote_write_in_flight"
-    EVIDENCE_MISSING = "broker_wire_contract_not_verified"
-    DEADLINE = "deadline_exceeded"
-    CAPACITY = "deadline_worker_unavailable"
-    CONNECT = "https_connect_failed"
-    TLS = "tls_handshake_failed"
-    WRITE = "request_write_failed_or_unknown"
-    RESPONSE = "response_headers_unavailable"
-    READ = "response_body_read_failed"
-    OVERSIZED = "response_body_exceeds_library_limit"
-    REDIRECT = "redirect_refused"
-    UNAUTHORIZED = "http_unauthorized"
-    FORBIDDEN = "http_forbidden"
-    LOCAL_LIMIT = "local_rate_limit"
-    RATE_LIMITED = "http_rate_limited"
-    SERVER = "http_server_error"
-    MERITZ_INVALID = "broker_token_rejected"
-    MERITZ_EXPIRED = "broker_token_expired"
-    MERITZ_THROTTLED = "broker_rate_limit_exceeded"
-    MERITZ_REJECTED = "broker_request_rejected"
-    HTTP = "http_status_rejected"
-
-
-class TransportError(RuntimeError):
-    """Only static classifications; no URL, headers, body, or origin exception.
-
-    ``diagnostic`` is ``None`` unless the sender opted in with
-    ``collect_diagnostics=True`` and an HTTP error response carried a status
-    envelope. It holds only the sanitised, redacted code and message from
-    ``_diagnostics.gateway_status`` and never appears in ``str``/``repr``.
-    """
-
-    def __init__(self, kind: TransportFailure, delivery: DeliveryState,
-                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
-        # A shallow copy shares field values but is a different send. Never
-        # retain a request or its credentials just to identify a rejection.
-        self._rejected_request: weakref.ReferenceType[WireRequest] | None = None
-        self.unauthorized = unauthorized or kind in (
-            TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
-            TransportFailure.MERITZ_EXPIRED,
-        )
-        self.kind = kind
-        self.delivery = delivery
-        self.diagnostic = diagnostic
-        super().__init__(kind.value)
-
-    def rejects(self, request: "WireRequest") -> bool:
-        return (self.unauthorized and self._rejected_request is not None
-                and self._rejected_request() is request)
 
 
 def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
@@ -492,22 +435,6 @@ def build_quote_request(
     )
 
 
-def _http_kind(status: int) -> TransportFailure | None:
-    if status == 200:
-        return None
-    if 300 <= status < 400:
-        return TransportFailure.REDIRECT
-    if status == 401:
-        return TransportFailure.UNAUTHORIZED
-    if status == 403:
-        return TransportFailure.FORBIDDEN
-    if status == 429:
-        return TransportFailure.RATE_LIMITED
-    if 500 <= status <= 599:
-        return TransportFailure.SERVER
-    return TransportFailure.HTTP
-
-
 @dataclass(frozen=True, slots=True)
 class _TokenSendAttestation:
     """What the transport itself observed about one token send."""
@@ -646,25 +573,6 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork_child)
 
 
-class _ResponseReceipt:
-    """One send's rejection evidence. Survives interruption without holding request data."""
-
-    __slots__ = ("rejected_request",)
-
-    def __init__(self) -> None:
-        self.rejected_request: weakref.ReferenceType[WireRequest] | None = None
-
-    def received(self, request: WireRequest, status: object) -> None:
-        if type(status) is int and status == 401:
-            self.reject_lease(request)
-
-    def reject_lease(self, request: WireRequest) -> None:
-        self.rejected_request = weakref.ref(request)
-
-    def rejects(self, request: WireRequest) -> bool:
-        return self.rejected_request is not None and self.rejected_request() is request
-
-
 class _Attempt:
     """One bounded send. Cancellation and write admission share one lock."""
 
@@ -672,7 +580,7 @@ class _Attempt:
         self.end_ns = end_ns
         self._lock = threading.Lock()
         self._done = threading.Event()
-        self._receipt: _ResponseReceipt
+        self._receipt: ResponseReceipt
         self._cancelled = False
         self._worker_owns_slot = False
         self._socket: socket.socket | None = None
@@ -698,17 +606,12 @@ class _Attempt:
     def _unauthorized(self) -> bool:
         return self._receipt.rejected_request is not None
 
-    def received(self, request: WireRequest, status: object) -> None:
+    def received(self, request: WireRequest, failure: TransportFailure | None) -> None:
         with self._lock:
             if self._cancelled:
                 return
-            self._receipt.received(request, status)
+            self._receipt.received(request, failure)
             self._state = DeliveryState.RESPONSE_RECEIVED
-
-    def reject_lease(self, request: WireRequest) -> None:
-        with self._lock:
-            if not self._cancelled:
-                self._receipt.reject_lease(request)
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
         # An interrupted Thread.start() may have launched a worker. Exactly
@@ -737,7 +640,7 @@ class _Attempt:
             self._done.set()
 
     def send(self, sender: "HttpsTransport", request: WireRequest,
-             receipt: _ResponseReceipt) -> WireResponse:
+             receipt: ResponseReceipt) -> WireResponse:
         self._receipt = receipt
         if not self.remaining():
             _reject(TransportFailure.DEADLINE)
@@ -902,23 +805,22 @@ class HttpsTransport:
         _reject(failure)
 
     def send(self, request: WireRequest, *, deadline_ns: int | None = None,
-             receipt: _ResponseReceipt | None = None) -> WireResponse:
+             receipt: ResponseReceipt | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
         if self._pid != os.getpid():
             _reject(TransportFailure.INVALID_REQUEST)
         if receipt is None:
-            receipt = _ResponseReceipt()
+            receipt = ResponseReceipt()
         try:
             if deadline_ns is None:
                 return self._send_once(request, receipt, None)
             return _Attempt(deadline_ns).send(self, request, receipt)
         except TransportError as error:
             # Include 401s observed just before timeout or a partial worker start.
-            if error.unauthorized and error._rejected_request is None:
-                error._rejected_request = receipt.rejected_request
+            error.bind_rejection(receipt)
             raise
 
-    def _send_once(self, request: WireRequest, receipt: _ResponseReceipt,
+    def _send_once(self, request: WireRequest, receipt: ResponseReceipt,
                    attempt: _Attempt | None) -> WireResponse:
         if type(request) is not WireRequest:
             _reject(TransportFailure.INVALID_REQUEST)
@@ -938,7 +840,7 @@ class HttpsTransport:
             return self._exchange(request, attempt, scope, receipt)
 
     def _exchange(self, request: WireRequest, attempt: _Attempt | None,
-                  scope: ExitStack, receipt: _ResponseReceipt) -> WireResponse:
+                  scope: ExitStack, receipt: ResponseReceipt) -> WireResponse:
         # Timed observations must be ordered against caller cancellation.
         observer = attempt if attempt is not None else receipt
         parsed = urlsplit(request.origin)
@@ -1044,21 +946,17 @@ class HttpsTransport:
                         response = conn.getresponse()
                         response_status = response.status
                         state = DeliveryState.RESPONSE_RECEIVED
-                        observer.received(request, response_status)
                     except Exception:
                         failure = TransportFailure.RESPONSE
-
-                if failure is None:
-                    if type(response_status) is not int or not 100 <= response_status <= 599:
-                        failure = TransportFailure.RESPONSE
                     else:
-                        failure = _http_kind(response_status)
-                        if request.source.broker == "meritz" and response_status == 500:
+                        failure = http_failure(response_status)
+                        observer.received(request, failure)
+                        if (failure is TransportFailure.SERVER and response_status == 500
+                                and request.source.broker == "meritz"):
                             failure = _meritz_failure(response)
-                            if failure in (TransportFailure.MERITZ_INVALID,
-                                           TransportFailure.MERITZ_EXPIRED):
-                                observer.reject_lease(request)
-                        elif failure is not None and self._diagnostics:
+                            observer.received(request, failure)
+                        elif (self._diagnostics and failure is not None
+                              and failure is not TransportFailure.RESPONSE):
                             diagnostic = _error_diagnostic(response, request)
 
                 if failure is None:

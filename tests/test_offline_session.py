@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 
 from ktradelink import _offline_session as session
+from ktradelink import _transport_status as status_rules
 from ktradelink._native import NativeCoreUnavailable
 from ktradelink._offline_session import (
     CredentialScope,
@@ -60,6 +61,26 @@ def test_six_broker_call_through_preserves_ticker_and_never_opens_socket(broker,
     assert transport.calls == 1
     assert result.timestamp is None and result.retrieved_at is None
     assert plan.transport_implemented is False and not plan.auth.token_exchange_implemented
+
+
+def test_synthetic_and_http_status_rules_stay_aligned():
+    for status in range(100, 600):
+        offline = session._http_failure(status)
+        wire = status_rules.http_failure(status)
+        if status == 200:
+            assert offline is wire is None
+        else:
+            assert offline.name == wire.name
+            assert wire.rejects_token is (status == 401)
+    assert session._http_failure(204).value == "http_response_rejected"
+    assert status_rules.http_failure(204).value == "http_status_rejected"
+
+
+@pytest.mark.parametrize("status", [True, 99, 600, "401", 401.0, None])
+def test_invalid_status_cannot_reject_a_lease(status):
+    assert session._http_failure(status) is FailureKind.INVALID_INPUT
+    assert status_rules.http_failure(status) is status_rules.TransportFailure.RESPONSE
+    assert not status_rules.http_failure(status).rejects_token
 
 
 @pytest.mark.parametrize("broker", BROKERS)
