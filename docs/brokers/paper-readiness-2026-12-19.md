@@ -2,7 +2,7 @@
 
 Scope is offline KR equity market data for #17. The private
 [readiness check](../../src/ktradelink/_paper.py) uses no keys or accounts.
-The public capability matrix, token runtime, client and transport are unchanged.
+The readiness check adds no route to the public client or transport.
 No paper or live gateway has been verified. Any future authenticated check
 needs separate approval for the broker, environment and operations.
 

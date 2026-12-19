@@ -4,6 +4,10 @@ These files record publisher documentation and examples. The
 [usage guide](../usage/README.md) lists experimental client methods.
 No live or paper gateway has been verified.
 
+- [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)
+- [Token failures and process ownership](auth-failures-2026-12-19.md)
+- [Paper REST evidence and restrictions](paper-readiness-2026-12-19.md)
+
 - [KIS market-data evidence](kis-market-data.md)
 - [Kiwoom REST market-data evidence](kiwoom-market-data.md)
 - [Original six-broker comparison](six-broker-common-surface.md)

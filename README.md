@@ -16,6 +16,10 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > `documented_candidate` and tested only with
 > mocked HTTPS. Live and paper gateways remain unverified. Network access is
 > off by default. No account, order or streaming operations exist.
+> Before any paper access, rebuild the extension for native contract 6.
+> Run the [offline checks](docs/usage/paper-smoke.md) or the
+> [six-broker simulator](docs/usage/simulator.md) without keys.
+
 > See [the usage hub](docs/usage/README.md).
 
 ## First offline check
