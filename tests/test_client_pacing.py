@@ -8,10 +8,12 @@ import pytest
 import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink._pacing import SharedRequestBudget, WritePacer
+from tests.test_public_db_toss import TOSS_TOKEN
 from tests.test_public_fetch_ticker import (
     NOW_MS,
     Clock,
     assert_clean,
+    body,
     client,
     connection,
     quote_body,
@@ -212,6 +214,74 @@ def test_lease_must_still_match_after_quote_reservation(ticks, monkeypatch, even
     assert factory.call_count == 2
     quote.request.assert_not_called()
     quote.close.assert_called_once()
+
+
+def test_close_during_tls_does_not_spend_a_pacing_interval(ticks, monkeypatch):
+    c = client(rate_limit=True)
+    token = connection()
+    token.connect.side_effect = c.close
+    serve(monkeypatch, token)
+    with pytest.raises(kt.ClientClosed) as caught:
+        c._issue_token()
+    assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+    assert c._transport._pacer.allows("ls", "live", "token", "/")
+    token.request.assert_not_called()
+    token.close.assert_called_once()
+
+
+def test_token_clocks_are_sampled_after_reservation(ticks, monkeypatch):
+    wall = Clock(NOW_MS)
+    monkeypatch.setattr(wire, "_wall_clock_ms", wall)
+    original = wire.HttpsTransport._admit_write
+
+    def delayed(transport, request, scope):
+        wall.now += 1_250
+        ticks.now += 1_250_000_000
+        return original(transport, request, scope)
+
+    monkeypatch.setattr(wire.HttpsTransport, "_admit_write", delayed)
+    serve(monkeypatch, connection(data=token_body("ls")))
+    with client(rate_limit=True) as c:
+        request = wire.build_token_request(c._identity, c._provider)
+        attestation = wire._token_send_attestation(c._transport.send(request))
+        assert attestation.send_start_ms == NOW_MS + 1_250
+        assert attestation.send_start_ns == 1_250_000_000
+
+
+def test_failed_final_clock_check_preserves_previous_toss_lease(ticks, monkeypatch):
+    budget = SharedRequestBudget()
+    wall = Clock(NOW_MS)
+    monkeypatch.setattr(wire, "_wall_clock_ms", wall)
+    blocked = connection()
+    serve(monkeypatch, connection(data=body(TOSS_TOKEN)), blocked)
+    original = wire.HttpsTransport._admit_write
+    observations = []
+
+    def fail_clock(transport, request, scope):
+        admitted = original(transport, request, scope)
+        wall.now = None
+        return admitted
+
+    def during_cleanup():
+        ticks.now += 1_000_000_000
+        observations.append(budget.allows("toss", "live", "token", "/"))
+
+    with (client("toss", rate_limit=True, request_budget=budget) as first,
+          client("toss", rate_limit=True, request_budget=budget) as second):
+        first._issue_token()
+        assert first._token_ready()
+        ticks.now += 1_000_000_000
+        blocked.close.side_effect = during_cleanup
+        monkeypatch.setattr(wire.HttpsTransport, "_admit_write", fail_clock)
+        with pytest.raises(kt.TransportError) as caught:
+            second._issue_token()
+        assert (caught.value.stage, caught.value.delivery) == ("token", kt.DeliveryState.NOT_SENT)
+        blocked.request.assert_not_called()
+        blocked.close.assert_called_once()
+        blocked.close.side_effect = None
+        wall.now = NOW_MS
+        assert observations == [False] and budget.allows("toss", "live", "token", "/")
+        assert first._token_ready() and not second._token_ready()
 
 
 def test_delayed_rejection_is_atomic_and_independent_of_wall_clock(ticks, monkeypatch):
