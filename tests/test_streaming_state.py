@@ -329,6 +329,8 @@ def test_seeded_membership_transitions():
     session = start(s)
     desired, active = set(), set()
     pending = None
+    confirmed = None
+    queued, expired = {}, []
     for _ in range(400):
         topic = rng.choice((TRADE, OTHER, BOOK))
         if rng.choice((True, False)):
@@ -337,6 +339,8 @@ def test_seeded_membership_transitions():
         else:
             desired.discard(topic)
             s.unsubscribe(topic)
+            if topic in queued:
+                expired.append(queued.pop(topic))
         if pending is None:
             pending = s.propose(session)
             if pending is not None:
@@ -346,6 +350,23 @@ def test_seeded_membership_transitions():
             accepted = rng.choice((True, False))
             if accepted:
                 active = set(pending.desired)
+                confirmed = pending
+                expired.extend(queued.values())
+                queued.clear()
             s.acknowledge(pending, accepted=accepted)
             pending = None
         assert set(s.active) == active and set(s.desired) == desired
+        eligible = active & desired
+        if pending is not None:
+            eligible.intersection_update(pending.desired)
+        if confirmed is not None:
+            for member in (TRADE, OTHER, BOOK):
+                tag = s.tag_event(confirmed, member)
+                if member in eligible:
+                    assert s.is_current_event(tag)
+                    assert queued.setdefault(member, tag) is tag
+                else:
+                    assert tag is None
+        assert set(queued) == eligible
+        assert not any(s.is_current_event(tag) for tag in expired)
+    assert expired
