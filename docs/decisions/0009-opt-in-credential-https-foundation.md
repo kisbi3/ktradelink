@@ -77,6 +77,30 @@ the assistant to access accounts, fetch tokens or make any real network request.
   promoted to a `Ticker`: provider response status, venue, environment and
   session/source assertions are still not fully evidenced.
 
+## Response body checks for #17
+
+The transport uses one bounded reader for HTTP 200, optional diagnostics
+and the [Meritz HTTP 500 envelope](../brokers/meritz-ticker-2026-12-19.md).
+Before reading, inspect all fields returned by
+[`HTTPResponse.getheaders()`](https://docs.python.org/3.13/library/http.client.html#http.client.HTTPResponse.getheaders).
+The SDK accepts one unsigned decimal `Content-Length`, a single `chunked`
+transfer coding decoded by the HTTP client, or a close-delimited response
+without either field. Reject parser-reported header defects, mixed framing
+and unsupported transfer codings. As a conservative local policy, reject
+repeated or list-form lengths even when their values agree. See
+[RFC 9112 section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3).
+
+Compare the declared length with the received bytes. Reject an oversized
+declaration before reading and still cap the read when the size is unknown.
+A complete JSON prefix alone cannot authorize a token or a quote. For an
+unusable error body, retain the HTTP classification and discard diagnostics.
+HTTP 401 still rejects the matching lease. A Meritz 500 requires a usable
+body before it can change the lease. No automatic retry is added.
+
+These checks operate on parsed HTTP headers and bytes. The standard library
+handles chunk boundaries. With a close-delimited response, there is no
+independent length to establish whether the intended content was complete.
+
 ## Timeout and TLS implementation limits
 
 `timeout_ms` sets the standard-library socket blocking-operation timeout. It is
