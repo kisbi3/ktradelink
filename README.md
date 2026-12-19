@@ -6,11 +6,13 @@ KTradeLink is an open-source, Python-native project to provide one consistent
 interface to the Open APIs of Korean securities brokers. It takes inspiration
 from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
-> **Pre-alpha.** Three experimental KRX methods are available through
+> **Pre-alpha.** Four experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB and Toss. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
-> covers KIS and Kiwoom. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
-> covers bounded adjusted daily candles for Kiwoom. All three are
+> covers KIS, Kiwoom and DB on KRX, plus explicit Toss composite books.
+> [`load_markets`](docs/usage/market-data-controls.md) provides active Toss
+> listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
+> covers bounded adjusted daily candles for Kiwoom. All four are
 > `documented_candidate` and tested only with
 > mocked HTTPS. Live and paper gateways remain unverified. Network access is
 > off by default. No account, order or streaming operations exist.
@@ -66,8 +68,8 @@ flowchart TB
         Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
         Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 4)"]
-        Models["Public immutable models (Ticker, OrderBook, Candle)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 5)"]
+        Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
     end
 
     Broker["Broker REST gateways (KIS, Kiwoom, LS, DB, Toss)"]
@@ -96,7 +98,7 @@ flowchart TB
     Bridge --> Dec
     Dec --> Core
     Core -->|"6. Validated values"| Bridge
-    Bridge -->|"7. Ticker, OrderBook or Candle tuple"| Models
+    Bridge -->|"7. Ticker, OrderBook or typed tuple"| Models
     Models --> User
 ```
 

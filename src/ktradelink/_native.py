@@ -6,7 +6,7 @@ from types import ModuleType
 from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
-_CONTRACT_VERSION = 4  # 4 adds the separate Kiwoom regular daily decoder.
+_CONTRACT_VERSION = 5  # Adds listings, books and private source days.
 
 
 class NativeCoreUnavailable(ImportError):
@@ -76,10 +76,9 @@ def decode_order_book_candidate(
 ) -> OrderBook:
     """PRIVATE offline order-book (호가) decoder; NO broker/network request.
 
-    Accepts caller-supplied JSON shaped like the pinned KIS FHKST01010200,
-    Kiwoom ka10004 or LS t1101 publisher examples, KRX caller context only.
-    ``limit`` caps levels per side (1..10); beyond the documented depth it
-    raises instead of clamping. Public calls also require the client gates.
+    KRX caller context for KIS, Kiwoom, LS, DB and Meritz. Toss accepts
+    BROKER_COMPOSITE only. The per-side cap is 1..5 for DB and 1..10
+    otherwise. Public calls also require the client gates.
     """
     result = _load_native()._decode_order_book_candidate(
         broker, symbol, venue, payload, limit=limit

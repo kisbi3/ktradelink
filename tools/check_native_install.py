@@ -171,6 +171,23 @@ bars = replay_daily_pages(daily, (
 ))
 assert [b.session_date for b in bars] == ["2026-10-30", "2026-11-02"]
 assert str(bars[0].close) == "10.0100" and bars[0].volume == 0
+from ktradelink._markets import markets_ready, plan_markets
+from ktradelink._native import decode_daily_candles_candidate
+from ktradelink._source_days import decode_source_days
+
+assert markets_ready(plan_markets("toss", "live", "KOSPI"))
+assert _book_decoder_preflight("db") and _book_decoder_preflight("toss")
+assert decode_source_days("meritz", "005930", venue="KRX", selector="1", http_status=200,
+                          payload='{"rsp_cd":"0000","data":[]}') == ()
+for summary in (None, [{"shcode": "000660"}]):
+    malformed = json.dumps(dict(rsp_cd="00000", t8451OutBlock=summary, t8451OutBlock1=[]))
+    try:
+        decode_daily_candles_candidate("ls", "005930", "KRX", "raw", malformed)
+    except ValueError as exc:
+        assert str(exc) == "t8451OutBlock: InvalidEnvelope"
+    else:
+        raise AssertionError("incompatible LS summary validation")
+print("Isolated native wheel -> listings, depth, source days and LS rejection passed")
 print("Isolated native wheel -> two-page KRX weekend replay passed")
 print("Isolated native wheel -> Kiwoom regular daily preflight passed")
 print("Isolated native wheel -> KIS and Kiwoom order-book preflight: passed")

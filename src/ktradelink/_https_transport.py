@@ -18,6 +18,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 from enum import Enum
+from time import monotonic_ns as _elapsed_ns
 from urllib.parse import urlencode, urlsplit
 
 from ktradelink._credential_runtime import (
@@ -37,7 +38,9 @@ from ktradelink._daily_history import (
     plan_regular_daily,
 )
 from ktradelink._diagnostics import GatewayStatus, gateway_status
+from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
+from ktradelink._pacing import WritePacer
 from ktradelink._request_plan import (
     AuthRequirements,
     QuoteRequestPlan,
@@ -45,8 +48,8 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 
-_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan)
-_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan
+_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
+_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
 
@@ -73,6 +76,7 @@ class TransportFailure(Enum):
     REDIRECT = "redirect_refused"
     UNAUTHORIZED = "http_unauthorized"
     FORBIDDEN = "http_forbidden"
+    LOCAL_LIMIT = "local_rate_limit"
     RATE_LIMITED = "http_rate_limited"
     SERVER = "http_server_error"
     HTTP = "http_status_rejected"
@@ -227,7 +231,11 @@ class WireRequest:
     def __post_init__(self) -> None:
         if type(self.source) in _QUOTE_PLANS:
             try:
-                if type(self.source) is RegularDailyPlan:
+                if type(self.source) is MarketPlan:
+                    canonical = plan_markets(
+                        self.source.broker, self.source.environment, self.source.market
+                    )
+                elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
                         self.source.broker, self.source.symbol, venue=self.source.venue,
                         environment=self.source.environment, since_ms=self.source.since_ms,
@@ -459,6 +467,7 @@ class _TokenSendAttestation:
 
     sequence: int  # process-wide order in which token sends started
     send_start_ms: int  # real clock read after TLS, immediately before the write
+    send_start_ns: int  # monotonic sample paired with the wall clock above
 
 
 _TOKEN_STATE_LOCK = threading.Lock()
@@ -555,16 +564,24 @@ class HttpsTransport:
     envelope into ``TransportError.diagnostic``; the body is then discarded.
     """
 
-    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics")
+    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
-                 collect_diagnostics: bool = False):
+                 collect_diagnostics: bool = False, rate_limit: bool = False):
         if (type(network_enabled) is not bool or type(timeout_ms) is not int
-                or not 1 <= timeout_ms <= 60_000 or type(collect_diagnostics) is not bool):
+                or not 1 <= timeout_ms <= 60_000 or type(collect_diagnostics) is not bool
+                or type(rate_limit) is not bool):
             _reject(TransportFailure.INVALID_REQUEST)
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
+        self._pacer = WritePacer() if rate_limit else None
+
+    def allows(self, source, purpose: str, *, reserve: bool = False) -> bool:
+        path = source.token_path if purpose == "token" else source.path
+        return self._pacer is None or self._pacer.allows(
+            source.broker, source.environment, purpose, path, reserve=reserve
+        )
 
     @staticmethod
     def _now_ms() -> int | None:
@@ -593,6 +610,8 @@ class HttpsTransport:
         binding_failure = _binding_failure(request, now_ms)
         if binding_failure is not None:
             _reject(binding_failure)
+        if not self.allows(request.source, request.purpose):
+            _reject(TransportFailure.LOCAL_LIMIT)
         parsed = urlsplit(request.origin)
         target = request.path
         if request.query:
@@ -628,6 +647,7 @@ class HttpsTransport:
         response_status: int | None = None
         response_body: bytes | None = None
         before_write_ms: int | None = None
+        before_write_ns: int | None = None
         diagnostic: GatewayStatus | None = None
         failure: TransportFailure | None = None
         state = DeliveryState.NOT_SENT
@@ -653,11 +673,15 @@ class HttpsTransport:
 
             if failure is None:
                 # A slow handshake must not make a revoked/expired lease usable.
+                if sequence is not None:
+                    before_write_ns = _elapsed_ns()
                 before_write_ms = self._now_ms()
                 if before_write_ms is None:
                     failure = TransportFailure.INVALID_REQUEST
                 else:
                     failure = _binding_failure(request, before_write_ms)
+            if failure is None and not self.allows(request.source, request.purpose, reserve=True):
+                failure = TransportFailure.LOCAL_LIMIT
             if failure is None and toss_client is not None:
                 # From here Toss may issue a new token and invalidate the
                 # previous one, whatever this send's outcome turns out to be.
@@ -753,7 +777,9 @@ class HttpsTransport:
             daily_continuation=daily_continuation,
         )
         if sequence is not None:
-            assert before_write_ms is not None
+            assert before_write_ms is not None and before_write_ns is not None
             with _TOKEN_STATE_LOCK:
-                _TOKEN_ATTESTATIONS[received] = _TokenSendAttestation(sequence, before_write_ms)
+                _TOKEN_ATTESTATIONS[received] = _TokenSendAttestation(
+                    sequence, before_write_ms, before_write_ns
+                )
         return received

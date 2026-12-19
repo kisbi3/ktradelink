@@ -11,11 +11,15 @@ existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-off
 | `kis` | `FHKST01010200` `output1`, string values | yes | yes (live/paper) |
 | `kiwoom` | `ka10004` root, string values, **unsigned prices only** | yes | yes (live/mock) |
 | `ls` | `t1101` `t1101OutBlock`, JSON integers, `shcode` echo | yes | **no**: t1101 has no venue selector |
-| `db`, `toss`, `meritz` | — | `UnsupportedBroker` | no |
+| `db` | HOGA Out, five ranks, strings | yes | yes (live) |
+| `toss` | variable-depth result, BROKER_COMPOSITE | yes | yes (live) |
+| `meritz` | data, ten ranks, numeric, mandatory symbol | yes | no |
+
+See [additional source evidence](../brokers/market-data-controls-2026-12-19.md).
 
 ## Requirements
 
-The decoder lives in the optional native extension (contract version 4):
+The decoder lives in the optional native extension (contract version 5):
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"
@@ -63,14 +67,15 @@ decoder runs.
 - A zero price is never interpreted, because no publisher documents how an
   empty rank is encoded. Price `0` with quantity `0` is
   `UnverifiedEmptyLevel`; a zero price with a quantity is `InvalidPrice`.
-  Neither is dropped, so a thin book with fewer than 10 quoted ranks per
-  side currently fails, even with a smaller `limit`.
+  Fixed-depth routes require every rank. Toss arrays may be empty and
+  reject zero prices as invalid.
 - Missing, `null`, blank, signed or wrongly typed fields are errors. They
   are never read as an empty level.
-- `limit` is per side, `1..10`. Above 10 it raises `DepthExceeded` and is
+- `limit` is per side, `1..10` (DB `1..5`). Above that cap it raises `DepthExceeded` and is
   never clamped. Ordering is checked on the full book first.
-- A status is required: KIS `rt_cd "0"`, Kiwoom `return_code 0`, LS
-  `rsp_cd "00000"`.
+- A status is required: KIS `rt_cd "0"`, Kiwoom `return_code 0`, LS and DB
+  `rsp_cd "00000"`, Meritz `rsp_cd "0000"`. Toss requires a KRW result
+  object with no error.
 - Error messages name a field and a kind only. They never include values.
 
 ## What it does not tell you

@@ -137,9 +137,9 @@ fn _decode_ticker_candidate(
     into_python_ticker(py, &quote)
 }
 
-/// PRIVATE offline order-book (호가) candidate for KIS/Kiwoom/LS publisher
+/// PRIVATE offline order-book (호가) candidate for publisher
 /// shapes. Caller-supplied JSON only; NOT a published fetch_order_book.
-/// `limit` must be an int (not bool) in 1..=10 or None.
+/// `limit` must be an int (not bool) in 1..=10 (DB 1..=5) or None.
 #[pyfunction]
 #[pyo3(signature = (broker, symbol, venue, payload, *, limit=None))]
 fn _decode_order_book_candidate(
@@ -214,12 +214,50 @@ fn _decode_kiwoom_regular_daily_candidate(
     into_python_candles(py, &candles)
 }
 
+#[pyfunction]
+fn _decode_toss_markets(py: Python<'_>, market: &str, payload: &str) -> PyResult<Py<PyAny>> {
+    if !matches!(market, "KOSPI" | "KOSDAQ") {
+        return Err(PyValueError::new_err("market: InvalidField"));
+    }
+    let rows = ktradelink_decoders::decode_toss_markets(payload).map_err(decoder_error)?;
+    let cls = py.import("ktradelink.models")?.getattr("Market")?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(cls.call1(("toss", market, r.symbol, r.name, r.security_type, r.common, r.isin))?);
+    }
+    Ok(PyTuple::new(py, out)?.unbind().into_any())
+}
+
+#[pyfunction]
+fn _decode_source_days(
+    py: Python<'_>, broker: &str, symbol: &str, venue: &str, selector: &str, payload: &str,
+) -> PyResult<Py<PyAny>> {
+    let rows = ktradelink_decoders::decode_source_days(
+        Broker::parse(broker).map_err(decoder_error)?, symbol,
+        Venue::parse(venue).map_err(core_error)?, selector, payload,
+    ).map_err(decoder_error)?;
+    let cls = py.import("ktradelink._source_days")?.getattr("SourceDay")?;
+    let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(cls.call1((
+            broker, symbol, venue, selector, row.date,
+            decimal.call1((row.open.as_str(),))?, decimal.call1((row.high.as_str(),))?,
+            decimal.call1((row.low.as_str(),))?, decimal.call1((row.close.as_str(),))?,
+            row.volume,
+        ))?);
+    }
+    Ok(PyTuple::new(py, out)?.unbind().into_any())
+}
+
 #[pymodule]
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
     module.add("CONTRACT_VERSION", ktradelink_core::CONTRACT_VERSION)?;
     module.add_function(wrap_pyfunction!(_build_ticker, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_toss_markets, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_source_days, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_order_book_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_daily_candles_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_kiwoom_regular_daily_candidate, module)?)?;

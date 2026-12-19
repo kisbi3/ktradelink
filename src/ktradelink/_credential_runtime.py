@@ -11,6 +11,7 @@ writes a lease as one step. Nothing here coordinates across processes.
 import threading
 from dataclasses import dataclass, field
 from enum import Enum
+from time import monotonic_ns
 from typing import Protocol
 
 from ktradelink._request_plan import authentication_requirements
@@ -189,9 +190,13 @@ class InMemoryTokenCache:
     order is always provider, then cache.
     """
 
-    __slots__ = ("_entries", "_high_water", "_lock")
+    __slots__ = ("_entries", "_high_water", "_lock", "_deadlines")
 
-    def __init__(self) -> None:
+    def __init__(self, *, bound_elapsed: bool = False) -> None:
+        # Public clients use both clocks. Offline replays use supplied time only.
+        self._deadlines: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], int] | None = (
+            {} if bound_elapsed else None
+        )
         self._entries: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], BearerLease] = {}
         self._high_water: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], int] = {}
         self._lock = threading.Lock()
@@ -199,7 +204,7 @@ class InMemoryTokenCache:
     def put(
         self, provider: InMemoryCredentialProvider, snapshot: CredentialSnapshot,
         *, access_token: str, expires_at_ms: int, now_ms: int,
-        issue_sequence: int | None = None,
+        issue_sequence: int | None = None, send_deadline_ns: int | None = None,
     ) -> BearerLease:
         if type(provider) is not InMemoryCredentialProvider:
             raise CredentialError(CredentialFailure.INVALID)
@@ -213,6 +218,7 @@ class InMemoryTokenCache:
             lease = BearerLease(snapshot, access_token, expires_at_ms, issue_sequence)
             cache_key = (provider, snapshot.identity)
             with self._lock:
+                same_live_lease = False
                 if issue_sequence is not None:
                     high_water = self._high_water.get(cache_key)
                     if high_water is not None:
@@ -225,6 +231,17 @@ class InMemoryTokenCache:
                         if issue_sequence < high_water or (
                                 issue_sequence == high_water and not same_live_lease):
                             raise CredentialError(CredentialFailure.SUPERSEDED)
+                if self._deadlines is not None:
+                    now_ns = monotonic_ns()
+                    deadline = now_ns + (expires_at_ms - now_ms) * 1_000_000
+                    if send_deadline_ns is not None:
+                        deadline = min(deadline, send_deadline_ns)
+                    if same_live_lease:
+                        deadline = min(deadline, self._deadlines[cache_key])
+                    if deadline <= now_ns:
+                        raise CredentialError(CredentialFailure.INVALID)
+                    self._deadlines[cache_key] = deadline
+                if issue_sequence is not None:
                     self._high_water[cache_key] = issue_sequence
                 self._entries[cache_key] = lease
         return lease
@@ -244,14 +261,29 @@ class InMemoryTokenCache:
             if lease is None:
                 missing = True
             elif (lease.snapshot is not snapshot
-                    or now_ms + min_remaining_ms >= lease.expires_at_ms):
+                    or now_ms + min_remaining_ms >= lease.expires_at_ms
+                    or (self._deadlines is not None and monotonic_ns()
+                        + min_remaining_ms * 1_000_000 >= self._deadlines[cache_key])):
                 del self._entries[cache_key]  # same lock: this is the judged lease
+                if self._deadlines is not None:
+                    del self._deadlines[cache_key]
                 missing = True
             else:
                 missing = False
         if missing:
             raise CredentialError(CredentialFailure.TOKEN_MISSING)
         return lease
+
+    def revoke_if_current(
+        self, provider: InMemoryCredentialProvider, identity: CredentialIdentity, rejected: object,
+    ) -> None:
+        """Only discard the exact lease rejected by the broker, never its successor."""
+        key = (provider, identity)
+        with self._lock:
+            if rejected is not None and self._entries.get(key) is rejected:
+                del self._entries[key]
+                if self._deadlines is not None:
+                    del self._deadlines[key]
 
     def revoke(self, provider: InMemoryCredentialProvider, identity: CredentialIdentity) -> None:
         """Drop the lease. The send-order watermark stays, so a response from
@@ -261,6 +293,8 @@ class InMemoryTokenCache:
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
             self._entries.pop((provider, identity), None)
+            if self._deadlines is not None:
+                self._deadlines.pop((provider, identity), None)
 
     def __repr__(self) -> str:
         return "InMemoryTokenCache(<redacted>)"

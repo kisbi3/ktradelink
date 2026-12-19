@@ -1,7 +1,9 @@
 //! Accountless, evidence-limited OFFLINE order-book (호가) decoder candidates
-//! for KIS (FHKST01010200), Kiwoom REST (ka10004) and LS (t1101) only.
+//! for KIS (FHKST01010200), Kiwoom REST (ka10004) LS (t1101), DB HOGA, Meritz and Toss.
 //! Evidence: docs/brokers/order-book-evidence-2026-11-05.md. No HTTP, auth,
-//! venue inference, timestamps, sorting, clamping or raw info forwarding.
+//! venue inference, time guessing, sorting, clamping or raw info forwarding.
+
+mod toss;
 
 use ktradelink_core::{BookLevel, CoreOrderBook, OrderBookInput, Price, Venue};
 use serde_json::{Map, Value};
@@ -11,7 +13,7 @@ use super::{
     DecodeKind, StrictJson, MAX_JSON_BYTES,
 };
 
-/// Documented depth per side in every supported publisher source.
+/// Ten-rank routes. DB HOGA documents only five ranks.
 pub const ORDER_BOOK_DEPTH: usize = 10;
 
 /// Native JSON value type of the level fields, as each publisher documents it.
@@ -23,13 +25,59 @@ enum Wire {
     Integer,
 }
 
-type Side = [(&'static str, &'static str); ORDER_BOOK_DEPTH];
+type Side = [(&'static str, &'static str)];
 
-struct Layout {
-    asks: Side,
-    bids: Side,
+struct Layout<const N: usize = ORDER_BOOK_DEPTH> {
+    asks: [(&'static str, &'static str); N],
+    bids: [(&'static str, &'static str); N],
     wire: Wire,
 }
+
+const DB: Layout<5> = Layout {
+    asks: [
+        ("Askp1", "AskpRsqn1"),
+        ("Askp2", "AskpRsqn2"),
+        ("Askp3", "AskpRsqn3"),
+        ("Askp4", "AskpRsqn4"),
+        ("Askp5", "AskpRsqn5"),
+    ],
+    bids: [
+        ("Bidp1", "BidpRsqn1"),
+        ("Bidp2", "BidpRsqn2"),
+        ("Bidp3", "BidpRsqn3"),
+        ("Bidp4", "BidpRsqn4"),
+        ("Bidp5", "BidpRsqn5"),
+    ],
+    wire: Wire::Text,
+};
+
+const MERITZ: Layout<10> = Layout {
+    asks: [
+        ("askp", "askp_rsqn1"),
+        ("askp2", "askp_rsqn2"),
+        ("askp3", "askp_rsqn3"),
+        ("askp4", "askp_rsqn4"),
+        ("askp5", "askp_rsqn5"),
+        ("askp6", "askp_rsqn6"),
+        ("askp7", "askp_rsqn7"),
+        ("askp8", "askp_rsqn8"),
+        ("askp9", "askp_rsqn9"),
+        ("askp10", "askp_rsqn10"),
+    ],
+    bids: [
+        ("bidp", "bidp_rsqn1"),
+        ("bidp2", "bidp_rsqn2"),
+        ("bidp3", "bidp_rsqn3"),
+        ("bidp4", "bidp_rsqn4"),
+        ("bidp5", "bidp_rsqn5"),
+        ("bidp6", "bidp_rsqn6"),
+        ("bidp7", "bidp_rsqn7"),
+        ("bidp8", "bidp_rsqn8"),
+        ("bidp9", "bidp_rsqn9"),
+        ("bidp10", "bidp_rsqn10"),
+    ],
+    wire: Wire::Integer,
+};
 
 // KIS FHKST01010200 output1: askp{n}/askp_rsqn{n}, bidp{n}/bidp_rsqn{n}.
 const KIS: Layout = Layout {
@@ -125,7 +173,7 @@ fn level_quantity(row: &Row, key: &'static str, wire: Wire) -> Result<u64, Decod
 /// or wrongly typed fields always fail. A positive price with zero quantity is
 /// a real level and is kept.
 fn side(row: &Row, layout: &Side, wire: Wire) -> Result<Vec<BookLevel>, DecodeError> {
-    let mut levels = Vec::with_capacity(ORDER_BOOK_DEPTH);
+    let mut levels = Vec::with_capacity(layout.len());
     for &(price_key, quantity_key) in layout {
         let price = level_price(row, price_key, wire)?;
         let quantity = level_quantity(row, quantity_key, wire)?;
@@ -152,13 +200,13 @@ fn required_integer_zero(record: &Row, key: &'static str) -> Result<(), DecodeEr
     }
 }
 
-/// Offline order-book candidate for caller-asserted KRX context only.
+/// Offline book for caller-asserted KRX or explicit Toss composite context.
 ///
 /// `limit` caps the levels returned on EACH side after the full documented
 /// depth has been validated. `None` returns every non-empty documented level.
 /// `Some(0)` is `InvalidLimit`; more than the documented depth is
 /// `DepthExceeded` (never silently clamped). Every documented level must be a
-/// real quote, so each side always has exactly the documented depth.
+/// real quote. Toss sides are variable-length and a limit is only a cap.
 pub fn decode_order_book_candidate(
     broker: Broker,
     symbol: &str,
@@ -166,13 +214,13 @@ pub fn decode_order_book_candidate(
     payload: &str,
     limit: Option<usize>,
 ) -> Result<CoreOrderBook, DecodeError> {
-    let layout = match broker {
-        Broker::Kis => &KIS,
-        Broker::Kiwoom => &KIWOOM,
-        Broker::Ls => &LS,
-        Broker::Db | Broker::Toss | Broker::Meritz => {
-            return Err(error("broker", DecodeKind::UnsupportedBroker));
-        }
+    let (asks, bids, wire): (&Side, &Side, Wire) = match broker {
+        Broker::Kis => (&KIS.asks, &KIS.bids, KIS.wire),
+        Broker::Kiwoom => (&KIWOOM.asks, &KIWOOM.bids, KIWOOM.wire),
+        Broker::Ls => (&LS.asks, &LS.bids, LS.wire),
+        Broker::Db => (&DB.asks, &DB.bids, DB.wire),
+        Broker::Meritz => (&MERITZ.asks, &MERITZ.bids, MERITZ.wire),
+        Broker::Toss => return toss::decode(symbol, venue, payload, limit),
     };
     if venue != Venue::Krx {
         return Err(error("venue", DecodeKind::UnsupportedVenue));
@@ -181,9 +229,9 @@ pub fn decode_order_book_candidate(
         return Err(error("symbol", DecodeKind::CoreValidation));
     }
     let depth = match limit {
-        None => ORDER_BOOK_DEPTH,
+        None => asks.len(),
         Some(0) => return Err(error("limit", DecodeKind::InvalidLimit)),
-        Some(n) if n > ORDER_BOOK_DEPTH => return Err(error("limit", DecodeKind::DepthExceeded)),
+        Some(n) if n > asks.len() => return Err(error("limit", DecodeKind::DepthExceeded)),
         Some(n) => n,
     };
     if payload.len() > MAX_JSON_BYTES {
@@ -204,15 +252,26 @@ pub fn decode_order_book_candidate(
             required_integer_zero(root, "return_code")?;
             root
         }
-        _ => {
+        Broker::Db => {
+            required_status(root, "rsp_cd", "00000")?;
+            child_object(root, "Out")?
+        }
+        Broker::Meritz => {
+            required_status(root, "rsp_cd", "0000")?;
+            let row = child_object(root, "data")?;
+            required_identifier(row, "shrn_iscd", symbol)?;
+            row
+        }
+        Broker::Toss => unreachable!("Toss uses the composite decoder"),
+        Broker::Ls => {
             required_status(root, "rsp_cd", "00000")?;
             let row = child_object(root, "t1101OutBlock")?;
             required_identifier(row, "shcode", symbol)?;
             row
         }
     };
-    let asks = side(row, &layout.asks, layout.wire)?;
-    let bids = side(row, &layout.bids, layout.wire)?;
+    let asks = side(row, asks, wire)?;
+    let bids = side(row, bids, wire)?;
 
     let full = OrderBookInput {
         symbol: symbol.to_owned(),

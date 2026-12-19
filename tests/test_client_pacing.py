@@ -1,0 +1,213 @@
+"""Synthetic clocks and mocked HTTPS. No network or retries."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+import ktradelink as kt
+from ktradelink._pacing import WritePacer
+from tests.test_public_fetch_ticker import (
+    NOW_MS,
+    Clock,
+    assert_clean,
+    client,
+    connection,
+    quote_body,
+    serve,
+    token_body,
+)
+
+
+@pytest.fixture
+def ticks(monkeypatch):
+    timer = Clock(0)
+    monkeypatch.setattr("ktradelink._pacing.monotonic_ns", timer)
+    monkeypatch.setattr("ktradelink._https_transport._elapsed_ns", timer)
+    monkeypatch.setattr("ktradelink._credential_runtime.monotonic_ns", timer)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", Clock(NOW_MS))
+    return timer
+
+
+@pytest.mark.parametrize("broker,environment,spacing", [
+    ("kis", "live", 50), ("kis", "paper", 500), ("ls", "live", 100),
+    ("db", "live", 200), ("kiwoom", "live", 334), ("kiwoom", "paper", 334),
+    ("toss", "live", 67),
+])
+def test_pacing_is_atomic_across_quote_paths(ticks, broker, environment, spacing):
+    pacer = WritePacer()
+
+    def send(route):
+        return pacer.allows(broker, environment, "quote", route, reserve=True)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(send, ["/a", "/b"] * 8)) == 1
+    assert pacer.allows(broker, environment, "token", "/token", reserve=True)
+    ticks.now = spacing * 1_000_000 - 1
+    assert not send("/a")
+    ticks.now += 1
+    assert send("/b")
+    assert WritePacer().allows(broker, environment, "quote", "/a")
+
+
+@pytest.mark.parametrize("value", [None, 1, "true", [], 0])
+def test_rate_limit_requires_bool(value):
+    with pytest.raises(kt.InvalidParameter):
+        client(rate_limit=value)
+
+
+@pytest.mark.parametrize("broker", ["kis", "db"])
+def test_unknown_token_write_charges_token_budget(ticks, monkeypatch, broker):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, connection(request=OSError()), connection(request=OSError()))
+    c = client(broker, rate_limit=True, db_production_key_acknowledged=broker == "db",
+               db_no_prior_token_acknowledged=broker == "db")
+    with pytest.raises(kt.TransportError) as first:
+        c.fetch_ticker("005930")
+    assert first.value.delivery is kt.DeliveryState.UNKNOWN
+    for elapsed in (1_000_000_000, 60_000_000_000 - 1):
+        ticks.now = elapsed
+        with pytest.raises(kt.RateLimitExceeded) as error:
+            c.fetch_ticker("005930")
+        assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "token")
+        assert_clean(error.value)
+        assert factory.call_count == 1
+    ticks.now = 60_000_000_000
+    with pytest.raises(kt.TransportError) as second:
+        c.fetch_ticker("005930")
+    assert second.value.delivery is kt.DeliveryState.UNKNOWN
+    assert factory.call_count == 2
+
+
+def test_no_extra_auth_when_paced_and_elapsed_time_bounds_reuse(ticks, monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+
+    def token():
+        return connection(data=token_body("ls"))
+
+    def quote():
+        return connection(data=quote_body("ls"))
+
+    factory = serve(monkeypatch, token(), quote(), quote(), token(), quote())
+    c = client(rate_limit=True)
+    c.fetch_ticker("005930")
+    with pytest.raises(kt.RateLimitExceeded) as error:
+        c.fetch_ticker("005930")
+    assert error.value.reason == "local_rate_limit"
+    assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "quote")
+    assert factory.call_count == 2
+    ticks.now = 100_000_000
+    c.fetch_ticker("005930")
+    assert factory.call_count == 3
+    # Frozen wall time cannot extend a token beyond its elapsed lifetime margin.
+    ticks.now = (86_400_000 - 60_000) * 1_000_000
+    c.fetch_ticker("005930")
+    assert factory.call_count == 5
+
+
+def test_recheck_after_tls_detects_a_concurrent_write(ticks, monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    c = client("ls", rate_limit=True)
+    quote = connection()
+    quote.connect.side_effect = lambda: c._transport._pacer.allows(
+        "ls", "live", "quote", "/stock/market-data", reserve=True
+    )
+    serve(monkeypatch, connection(data=token_body("ls")), quote)
+    with pytest.raises(kt.RateLimitExceeded) as error:
+        c.fetch_ticker("005930")
+    assert error.value.delivery is kt.DeliveryState.NOT_SENT
+    quote.request.assert_not_called()
+    quote.close.assert_called_once()
+
+
+def test_delayed_rejection_is_atomic_and_independent_of_wall_clock(ticks, monkeypatch):
+    from ktradelink._credential_runtime import CredentialError
+
+    c = client()
+    provider, identity = c._provider, c._identity
+
+    def issue(sequence):
+        return c._cache.put(provider, provider.load(identity), access_token="SYNTHETIC",
+                            now_ms=1, expires_at_ms=1000, issue_sequence=sequence)
+
+    old = issue(1)
+    fresh = issue(2)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: None)
+    c._drop_token(old)
+    assert c._cache.get(provider, identity, now_ms=2) is fresh
+    c._drop_token(fresh)
+    with pytest.raises(CredentialError):
+        c._cache.get(provider, identity, now_ms=2)
+    assert not c._cache._deadlines
+    with pytest.raises(CredentialError):
+        issue(1)
+
+
+@pytest.mark.parametrize("delay_ms", [0, 15_000])
+def test_wall_rollback_during_token_issue_cannot_extend_elapsed_reuse(ticks, monkeypatch, delay_ms):
+    wall = Clock(NOW_MS)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", wall)
+    issued = connection(data=token_body("ls"))
+
+    def rollback(*args, **kwargs):
+        wall.now -= 3_600_000
+        ticks.now += delay_ms * 1_000_000
+
+    issued.request.side_effect = rollback
+    serve(monkeypatch, issued)
+    c = client("ls")
+    c._issue_token()
+    ticks.now = (86_400_000 - 60_000) * 1_000_000 - 1
+    assert c._reusable_token()
+    ticks.now += 1
+    assert not c._reusable_token()
+
+
+def test_elapsed_expiry_while_waiting_for_token_never_sends_quote(ticks, monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    issued = connection(data=token_body("ls"))
+    issued.request.side_effect = lambda *a, **kw: setattr(ticks, "now", 86_400_000_000_000)
+    factory = serve(monkeypatch, issued)
+    c = client("ls")
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        c.fetch_ticker("005930")
+    assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert caught.value.stage == "token"
+    assert factory.call_count == 1 and not c._reusable_token()
+    assert_clean(caught.value)
+
+
+def test_close_cannot_leave_a_lease_installed_by_an_in_flight_response(ticks, monkeypatch):
+    from threading import Event
+
+    from ktradelink._credential_runtime import InMemoryTokenCache
+
+    c = client()
+    issued = connection(data=token_body("ls"))
+    serve(monkeypatch, issued)
+    sent, removed, saved = Event(), Event(), Event()
+
+    def await_close(*args, **kwargs):
+        sent.set()
+        assert removed.wait(5)
+
+    issued.request.side_effect = await_close
+    original = InMemoryTokenCache.revoke
+
+    def interleave(cache, provider, identity):
+        original(cache, provider, identity)
+        removed.set()
+        assert saved.wait(5)
+
+    monkeypatch.setattr(InMemoryTokenCache, "revoke", interleave)
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        issuing = worker.submit(c._issue_token)
+        assert sent.wait(5)
+        closing = worker.submit(c.close)
+        try:
+            with pytest.raises(kt.ClientClosed) as exc:
+                issuing.result(timeout=5)
+            assert exc.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        finally:
+            saved.set()
+        closing.result(timeout=5)
+    assert c.closed and not c._cache._entries and not c._cache._deadlines
