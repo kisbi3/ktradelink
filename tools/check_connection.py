@@ -159,8 +159,11 @@ class _Replay(wire.HttpsTransport):
         def response():
             require(written, "response_before_write")
             echo = {k: v for k, v in expected.headers.items() if k in ("tr_id", "api-id")}
+            data = json.dumps(payload).encode()
+            echo["content-length"] = str(len(data))
             return SimpleNamespace(status=200, length=None, getheader=echo.get,
-                                   read=lambda limit: json.dumps(payload).encode()[:limit])
+                                   getheaders=lambda: list(echo.items()),
+                                   read=lambda limit: data[:limit])
 
         return SimpleNamespace(connect=lambda: None, close=lambda: None, sock=None,
                                request=request, getresponse=response)

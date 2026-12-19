@@ -6,6 +6,7 @@ parsed by the real ``http.client.HTTPResponse`` from in-memory bytes.
 
 import http.client
 import io
+import time
 import traceback
 from unittest.mock import MagicMock
 
@@ -18,6 +19,7 @@ from ktradelink._credential_runtime import (
     InMemoryTokenCache,
 )
 from ktradelink._https_transport import (
+    MAX_RESPONSE_BYTES,
     DeliveryState,
     HttpsTransport,
     TransportError,
@@ -41,6 +43,7 @@ class _BytesSocket:
 class _RecordedConnection:
     """Replaces HTTPSConnection; replies with real HTTPResponse parsing."""
 
+    sock = None
     instances: list["_RecordedConnection"] = []
     raw_response = b""
 
@@ -130,9 +133,61 @@ def test_exact_content_length_body_is_accepted(monkeypatch):
     assert response.status == 200 and response.body == _COMPLETE_TOKEN
 
 
+_SIZE = str(len(_COMPLETE_TOKEN)).encode()
+_LENGTH = b"Content-Length: " + _SIZE
+_CHUNKED = b"%x\r\n" % len(_COMPLETE_TOKEN) + _COMPLETE_TOKEN + b"\r\n0\r\n\r\n"
+
+
+@pytest.mark.parametrize("headers,body", [
+    (_LENGTH + b"\r\ncontent-length: 1", _COMPLETE_TOKEN),
+    (_LENGTH + b"\r\n" + _LENGTH, _COMPLETE_TOKEN),
+    (_LENGTH + b", " + _SIZE, _COMPLETE_TOKEN),
+    (b"Content-Length: invalid", _COMPLETE_TOKEN),
+    (b"Content-Length: +" + _SIZE, _COMPLETE_TOKEN),
+    (b"Content-Length: -1", _COMPLETE_TOKEN),
+    (b"Content-Length :", _COMPLETE_TOKEN),
+    (b"Transfer-Encoding: chunked\r\n" + _LENGTH, _CHUNKED),
+    (b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked", _CHUNKED),
+    (b"Transfer-Encoding: unknown", _COMPLETE_TOKEN),
+], ids=[
+    "conflicting-lengths", "duplicate-length", "length-list", "invalid-length",
+    "signed-length", "negative-length", "invalid-name", "both-framings",
+    "duplicate-coding", "unknown-coding",
+])
+@pytest.mark.parametrize("timed", [False, True])
+def test_ambiguous_body_cannot_attest_a_token(monkeypatch, headers, body, timed):
+    connections = _serve(monkeypatch, b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n\r\n" + body)
+    deadline = time.monotonic_ns() + 5_000_000_000 if timed else None
+    with pytest.raises(TransportError) as caught:
+        HttpsTransport(network_enabled=True).send(_token_request(), deadline_ns=deadline)
+    assert caught.value.kind is TransportFailure.READ
+    assert caught.value.delivery is DeliveryState.RESPONSE_RECEIVED
+    assert caught.value.__context__ is None
+    assert len(connections) == 1 and connections[0].closed
+
+
+def test_declared_oversize_is_rejected_before_reading(monkeypatch):
+    conn = MagicMock()
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.getheaders.return_value = [("Content-Length", str(MAX_RESPONSE_BYTES + 1))]
+    monkeypatch.setattr(http.client, "HTTPSConnection", MagicMock(return_value=conn))
+    with pytest.raises(TransportError) as caught:
+        HttpsTransport(network_enabled=True).send(_token_request())
+    assert caught.value.kind is TransportFailure.OVERSIZED
+    assert caught.value.delivery is DeliveryState.RESPONSE_RECEIVED
+    response.read.assert_not_called()
+
+
+def test_leading_zeroes_are_valid_and_repeated_unrelated_headers_are_ignored(monkeypatch):
+    raw = (b"HTTP/1.1 200 OK\r\nX-Example: a\r\nX-Example: b\r\n"
+           b"cOnTeNt-LeNgTh:\t000" + _SIZE + b" \r\n\r\n" + _COMPLETE_TOKEN)
+    _serve(monkeypatch, raw)
+    assert HttpsTransport(network_enabled=True).send(_token_request()).body == _COMPLETE_TOKEN
+
+
 def test_chunked_and_close_delimited_bodies_still_work(monkeypatch):
-    chunked = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-               + b"%x\r\n" % len(_COMPLETE_TOKEN) + _COMPLETE_TOKEN + b"\r\n0\r\n\r\n")
+    chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + _CHUNKED
     _serve(monkeypatch, chunked)
     assert HttpsTransport(network_enabled=True).send(_token_request()).body == _COMPLETE_TOKEN
     close_delimited = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + _COMPLETE_TOKEN
