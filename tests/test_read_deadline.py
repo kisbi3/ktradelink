@@ -193,3 +193,36 @@ def test_interrupt_closes_admission_and_releases_slot_once(monkeypatch, ticks, w
     assert token.request.call_count == int(when == "write")
     assert factory.call_count == int(when != "before_start")
     assert not c._reusable_token()
+
+
+@pytest.mark.parametrize("paced", [True, False])
+def test_late_db_issue_cannot_extend_a_token_on_the_next_call(monkeypatch, ticks, paced):
+    from tests.test_public_db_toss import DB_TOKEN
+    from tests.test_public_fetch_ticker import body
+
+    monkeypatch.setattr("ktradelink._pacing.monotonic_ns", ticks)
+    late = connection(data=body(DB_TOKEN))
+    late.close.side_effect = lambda: setattr(ticks, "now", ticks.now + 1_000_000_000)
+    factory = serve(monkeypatch, late, connection(data=body(DB_TOKEN)))
+    c = client("db", deadline_ms=1000, rate_limit=paced, db_production_key_acknowledged=True,
+               db_no_prior_token_acknowledged=True)
+    timed_out(c, "token", kt.DeliveryState.RESPONSE_RECEIVED)
+    ticks.now += 300_000_000_000
+    with pytest.raises(kt.AuthenticationError) as result:
+        c.fetch_ticker("005930")
+    assert result.value.reason == "db_prior_token_uncertain"
+    assert result.value.delivery is kt.DeliveryState.NOT_SENT
+    assert result.value.stage == "token"
+    assert_clean(result.value)
+    assert factory.call_count == 1 and not c._reusable_token()
+
+
+def test_pre_write_db_failure_does_not_consume_prior_token_confirmation(monkeypatch, ticks):
+    factory = serve(monkeypatch, connection(connect=OSError()), connection(connect=OSError()))
+    c = client("db", deadline_ms=1000, db_production_key_acknowledged=True,
+               db_no_prior_token_acknowledged=True)
+    for _ in range(2):
+        with pytest.raises(kt.TransportError) as result:
+            c.fetch_ticker("005930")
+        assert result.value.delivery is kt.DeliveryState.NOT_SENT
+    assert factory.call_count == 2

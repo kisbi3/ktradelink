@@ -793,9 +793,21 @@ class BrokerClient:
             failure = _from_transport(error, "token")
         if failure is not None:
             raise failure
+        # DB can return the same token with its original expiry. Consume the
+        # no-prior-token assertion under _token_lock before attempting I/O,
+        # including when the caller is interrupted or a late body is discarded.
+        prior_ack = self._db_no_prior_ack
+        if self._broker == "db":
+            if not self._transport.allows(request.source, "token"):
+                raise RateLimitExceeded("local_rate_limit", stage="token")
+            if not prior_ack:
+                raise AuthenticationError("db_prior_token_uncertain", stage="token")
+            self._db_no_prior_ack = False
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
+            if error.delivery is _transport.DeliveryState.NOT_SENT:
+                self._db_no_prior_ack = prior_ack
             failure = _from_transport(error, "token")
         if failure is not None:
             raise failure
@@ -808,12 +820,14 @@ class BrokerClient:
                 response, self._identity, self._provider, self._cache, now_ms=now,
                 kis_expiry_timezone=self._kis_tz,
                 db_production_key_acknowledged=self._db_prod_ack,
-                db_no_prior_token_acknowledged=self._db_no_prior_ack,
+                db_no_prior_token_acknowledged=prior_ack,
             )
         except TokenError as error:
             failure = _from_token(error)
         if failure is not None:
             raise failure
+        # Known leases have process-level duplicate-token tracking (ADR 0015).
+        self._db_no_prior_ack = prior_ack
 
     def _drop_token(self, rejected: object) -> None:
         """After a quote 401 or in-body token rejection, stop reusing that token."""

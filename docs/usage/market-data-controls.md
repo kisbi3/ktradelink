@@ -90,3 +90,12 @@ Its late response cannot initiate a quote or populate a cache. Local
 validation, decoding and OS scheduling are not preemptible. Budget checks
 cover the I/O waits and reject late decoded data, with no hard real-time
 guarantee for Python execution. Leaving the option unset starts no worker.
+
+Interrupting a timed call also closes write admission. A token request
+already admitted may still have reached the gateway. DB can return an
+existing token whose original expiry is unknown. If the client cannot
+establish a safe lease after a possible DB token write, it refuses another
+issue with `AuthenticationError("db_prior_token_uncertain")` after the
+pacing window. Stop all clients sharing that key. Only create another
+client after independently confirming no prior token is active. This
+precaution is per client. No process can establish that fact for another.
