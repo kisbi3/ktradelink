@@ -61,6 +61,27 @@ def test_explicit_empty_list_does_not_mean_a_complete_account():
     assert page.deposit is None
 
 
+@pytest.mark.parametrize("source,make_page,symbol,amount,available", [
+    (KIS, balance, {"pdno": "005930"}, "hldg_qty", "ord_psbl_qty"),
+    (KIWOOM, positions, {"stk_cd": "A005930"}, "rmnd_qty", "trde_able_qty"),
+])
+def test_late_bad_row_and_repeated_page_cannot_mutate_prior_projection(
+    source, make_page, symbol, amount, available,
+):
+    first = symbol | {amount: "8", available: "3"}
+    before = decode_account_page(source, make_page(first))
+    changed = symbol | {amount: "5", available: "0"}
+    with pytest.raises(kt.ResponseSchemaError):
+        decode_account_page(source, make_page(changed, symbol | {amount: "1.5"}))
+    after = decode_account_page(source, make_page(changed))
+    repeated = decode_account_page(source, make_page(first))
+    assert before == repeated and before != after
+    assert (before.holdings[0].quantity, before.holdings[0].available_quantity) == (8, 3)
+    assert (after.holdings[0].quantity, after.holdings[0].available_quantity) == (5, 0)
+    # No page aggregation or attribution of this difference to a fill.
+    assert len(before.holdings) == len(after.holdings) == 1
+
+
 @pytest.mark.parametrize("env,code", [("paper", "VTTC8908R"), ("live", "TTTC8908R")])
 def test_purchasing_power_keeps_distinct_fields_and_symbol_context(env, code):
     source = replace(BUY, environment=env, tr_id=code)
