@@ -8,12 +8,21 @@ quota, entitlement or gateway acceptance.
 
 | Broker | Data spacing | Token spacing | Basis and limitations |
 | --- | ---: | ---: | --- |
-| KIS | 50 ms live, 500 ms paper | 60 s | Publisher example pacing and README reissue note, not a quota contract. |
+| KIS | 56 ms live, 1,000 ms paper | 60 s | K27 notice for reads, README reissue note for tokens. |
 | Kiwoom REST | 334 ms across reads | 1 s | SDK-wide conservative choice from the [ka11081 check](daily-regular-ohlcv-2026-12-12.md), not evidence for other TRs or an overall quota. |
 | LS | 100 ms | 1 s | t1102 lists 10 TPS. No inferred app quota. |
 | DB | 200 ms for PRICE, 334 ms for HOGA | 60 s | Publisher SDK lists 5 TPS PRICE, 3 TPS HOGA and 1 TPM token issuance. Temporary reductions remain possible. |
 | Toss | 67 ms for MARKET_DATA | 200 ms | Client × group ceilings 15/s and 5/s. Limits can change. |
 | Meritz | blocked | blocked | No enabled public connection. |
+
+**KIS correction, 2026-12-19 KST.** The publisher helper sleeps 50/500 ms.
+The [portal record K27](paper-environment-evidence-2026-11-05.md#L229-L243)
+cites a newer policy than the older 20/2 figures, dated 2026-04-20 in the
+[notice title](https://apiportal.koreainvestment.com/api/forums/10000000-0000-0011-0000-000000000001/posts/d0d1a83f-6f8d-4437-9700-6d26702fd989).
+Use ceil(1000/18) and ceil(1000/1) ms respectively. The notice request
+returned HTTP 503 on recheck. These intervals use the archived observation
+and cannot confirm current limits. Keep token spacing separate. Account-wide
+traffic, new-customer and temporary restrictions may require more spacing.
 
 One-second token intervals for Kiwoom and LS are local backpressure
 choices only. Reusing a token costs no issuance slot. No automatic retry,
