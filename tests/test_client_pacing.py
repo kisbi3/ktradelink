@@ -1,11 +1,13 @@
 """Synthetic clocks and mocked HTTPS. No network or retries."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
 import ktradelink as kt
-from ktradelink._pacing import WritePacer
+from ktradelink import _https_transport as wire
+from ktradelink._pacing import SharedRequestBudget, WritePacer
 from tests.test_public_fetch_ticker import (
     NOW_MS,
     Clock,
@@ -124,6 +126,94 @@ def test_recheck_after_tls_detects_a_concurrent_write(ticks, monkeypatch):
     quote.close.assert_called_once()
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("deadline_ms", [None, 5_000])
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_close_while_reserving_a_write_stops_before_http(
+    ticks, monkeypatch, shared, deadline_ms, stage,
+):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    token, quote = connection(data=token_body("ls")), connection(data=quote_body("ls"))
+    factory = serve(monkeypatch, token, quote)
+    budget = SharedRequestBudget() if shared else None
+    c = client(rate_limit=True, request_budget=budget, deadline_ms=deadline_ms)
+    reserved, resume = Event(), Event()
+    original = wire.HttpsTransport._admit_write
+
+    def pause(transport, request, scope):
+        admitted = original(transport, request, scope)
+        if admitted and request.purpose == stage:
+            reserved.set()
+            assert resume.wait(5)
+        return admitted
+
+    monkeypatch.setattr(wire.HttpsTransport, "_admit_write", pause)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        read = worker.submit(c.fetch_ticker, "005930")
+        try:
+            assert reserved.wait(5)
+            c.close()
+        finally:
+            resume.set()
+        with pytest.raises(kt.ClientClosed) as caught:
+            read.result(timeout=5)
+    assert (caught.value.stage, caught.value.delivery) == (stage, kt.DeliveryState.NOT_SENT)
+    assert_clean(caught.value)
+    assert factory.call_count == (1 if stage == "token" else 2)
+    assert token.request.call_count == (0 if stage == "token" else 1)
+    quote.request.assert_not_called()
+    (token if stage == "token" else quote).close.assert_called_once()
+    assert not c._cache._entries
+    # Keep the reserved interval, but never leave the token slot locked.
+    pacer = c._transport._pacer
+    assert not pacer.allows("ls", "live", stage, "/")
+    ticks.now += 1_000_000_000
+    assert pacer.allows("ls", "live", stage, "/")
+
+
+@pytest.mark.parametrize("event", ["revoke", "replace", "wall_expiry", "elapsed_expiry"])
+def test_lease_must_still_match_after_quote_reservation(ticks, monkeypatch, event):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    wall = Clock(NOW_MS)
+    monkeypatch.setattr(wire, "_wall_clock_ms", wall)
+    quote = connection(data=quote_body("ls"))
+    factory = serve(monkeypatch, connection(data=token_body("ls")), quote)
+    c = client(rate_limit=True)
+    original = wire.HttpsTransport._admit_write
+    successor = None
+
+    def change_lease(transport, request, scope):
+        nonlocal successor
+        admitted = original(transport, request, scope)
+        if admitted and request.purpose == "quote":
+            old = request.bearer_lease
+            if event == "revoke":
+                c._drop_token(old)
+            elif event == "replace":
+                successor = c._cache.put(
+                    c._provider, old.snapshot, access_token=old.access_token,
+                    expires_at_ms=old.expires_at_ms, now_ms=wall.now,
+                    issue_sequence=old.issue_sequence + 1,
+                )
+            elif event == "wall_expiry":
+                wall.now = old.expires_at_ms
+            else:
+                ticks.now += (old.expires_at_ms - wall.now) * 1_000_000
+        return admitted
+
+    monkeypatch.setattr(wire.HttpsTransport, "_admit_write", change_lease)
+    with c:
+        with pytest.raises(kt.TransportError, match="token_invalid_before_send") as caught:
+            c.fetch_ticker("005930")
+        if event == "replace":
+            assert c._cache.get(c._provider, c._identity, now_ms=wall.now) is successor
+    assert (caught.value.stage, caught.value.delivery) == ("quote", kt.DeliveryState.NOT_SENT)
+    assert_clean(caught.value)
+    assert factory.call_count == 2
+    quote.request.assert_not_called()
+    quote.close.assert_called_once()
+
+
 def test_delayed_rejection_is_atomic_and_independent_of_wall_clock(ticks, monkeypatch):
     from ktradelink._credential_runtime import CredentialError
 
@@ -182,8 +272,6 @@ def test_elapsed_expiry_while_waiting_for_token_never_sends_quote(ticks, monkeyp
 
 
 def test_close_cannot_leave_a_lease_installed_by_an_in_flight_response(ticks, monkeypatch):
-    from threading import Event
-
     from ktradelink._credential_runtime import InMemoryTokenCache
 
     c = client()
