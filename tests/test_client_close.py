@@ -75,6 +75,42 @@ def test_close_during_credential_replacement_discards_the_new_snapshot(monkeypat
     check_empty(session)
 
 
+@pytest.mark.parametrize("target", ["credentials", "deadline", "lease", "markets"])
+def test_close_then_interrupt_the_resumed_write_leaves_no_entries(monkeypatch, target):
+    session = client("toss")
+
+    class InterruptedWrite(dict):
+        def __setitem__(self, key, value):
+            session.close()
+            super().__setitem__(key, value)
+            raise KeyboardInterrupt
+
+    def write():
+        if target == "credentials":
+            provider = session._provider
+            provider._entries = InterruptedWrite(provider._entries)
+            pair = provider.load(session._identity).pair
+            provider.put(session._identity, pair)
+        elif target == "markets":
+            session._market_cache = InterruptedWrite()
+            monkeypatch.setattr(_public_client, "markets_ready", lambda _: True)
+            monkeypatch.setattr(kt.BrokerClient, "_ensure_token", lambda *a: None)
+            monkeypatch.setattr(kt.BrokerClient, "_fetch_quote", lambda *a: ())
+            session.load_markets(market="KOSPI")
+        else:
+            if target == "deadline":
+                session._cache._deadlines = InterruptedWrite()
+            else:
+                session._cache._entries = InterruptedWrite()
+            save(session)
+
+    with pytest.raises(KeyboardInterrupt):
+        bounded(write)
+    check_empty(session)
+    session.close()
+    check_empty(session)
+
+
 @pytest.mark.parametrize("stage", ["lease", "clock"])
 def test_close_during_token_save_never_restores_a_lease(monkeypatch, stage):
     session = client()

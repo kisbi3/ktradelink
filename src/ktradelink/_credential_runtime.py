@@ -169,24 +169,33 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
         """Stop new use immediately, without waiting for credential cleanup."""
         self._retired = True
 
+    @property
+    def _active_lock(self):
+        # A late response must be able to fail while another thread is
+        # clearing this client. Recheck after locking to cover a racing close.
+        if self.retired:
+            raise CredentialError(CredentialFailure.STALE)
+        return self._lock
+
     def put(self, identity: CredentialIdentity, pair: CredentialPair) -> CredentialSnapshot:
         if type(identity) is not CredentialIdentity or type(pair) is not CredentialPair:
             raise CredentialError(CredentialFailure.INVALID)
-        with self._lock:
+        with self._active_lock:
+            entries = self._entries
             if self.retired:
                 raise CredentialError(CredentialFailure.STALE)
             self._revision += 1
             snapshot = CredentialSnapshot(identity, self._revision, pair, self)
-            self._entries[identity] = snapshot
+            entries[identity] = snapshot
             if self.retired:
-                self._entries.pop(identity, None)
+                entries.pop(identity, None)
                 raise CredentialError(CredentialFailure.STALE)
         return snapshot
 
     def load(self, identity: CredentialIdentity) -> CredentialSnapshot:
         if type(identity) is not CredentialIdentity:
             raise CredentialError(CredentialFailure.INVALID)
-        with self._lock:
+        with self._active_lock:
             snapshot = self._entries.get(identity)
         if self.retired:
             raise CredentialError(CredentialFailure.STALE)
@@ -197,7 +206,7 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
     def require_current(self, snapshot: CredentialSnapshot) -> None:
         if type(snapshot) is not CredentialSnapshot or snapshot.owner is not self:
             raise CredentialError(CredentialFailure.STALE)
-        with self._lock:
+        with self._active_lock:
             current = self._entries.get(snapshot.identity)
         if self.retired or current is not snapshot:
             raise CredentialError(CredentialFailure.STALE)
@@ -207,6 +216,10 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
             self._entries.pop(identity, None)
+            if self.retired:
+                # A suspended put may resume, then be interrupted before
+                # its final retirement check. Detach its target dictionary.
+                self._entries = self._entries.copy()
 
     def __repr__(self) -> str:
         return "InMemoryCredentialProvider(<redacted>)"
@@ -277,16 +290,19 @@ class InMemoryTokenCache(_ProcessLocalStore):
             raise CredentialError(CredentialFailure.INVALID)
         # Hold the provider lock so a rotation cannot land between the
         # currency check and the write.
-        with provider._lock:
+        with provider._active_lock:
             provider.require_current(snapshot)
             lease = BearerLease(snapshot, access_token, expires_at_ms, issue_sequence)
             cache_key = (provider, snapshot.identity)
             with self._lock:
+                entries, deadlines = self._entries, self._deadlines
+                if provider.retired:
+                    raise CredentialError(CredentialFailure.STALE)
                 same_live_lease = False
                 if issue_sequence is not None:
                     high_water = self._high_water.get(cache_key)
                     if high_water is not None:
-                        existing = self._entries.get(cache_key)
+                        existing = entries.get(cache_key)
                         same_live_lease = (
                             issue_sequence == high_water and existing is not None
                             and existing.issue_sequence == issue_sequence
@@ -295,21 +311,21 @@ class InMemoryTokenCache(_ProcessLocalStore):
                         if issue_sequence < high_water or (
                                 issue_sequence == high_water and not same_live_lease):
                             raise CredentialError(CredentialFailure.SUPERSEDED)
-                if self._deadlines is not None:
+                if deadlines is not None:
                     now_ns = monotonic_ns()
                     deadline = now_ns + (expires_at_ms - now_ms) * 1_000_000
                     if send_deadline_ns is not None:
                         deadline = min(deadline, send_deadline_ns)
                     if same_live_lease:
-                        deadline = min(deadline, self._deadlines.get(cache_key, 0))
+                        deadline = min(deadline, deadlines.get(cache_key, 0))
                     if provider.retired:
                         raise CredentialError(CredentialFailure.STALE)
                     if deadline <= now_ns:
                         raise CredentialError(CredentialFailure.INVALID)
-                    self._deadlines[cache_key] = deadline
+                    deadlines[cache_key] = deadline
                 if issue_sequence is not None:
                     self._high_water[cache_key] = issue_sequence
-                self._entries[cache_key] = lease
+                entries[cache_key] = lease
                 # A same-thread close can revoke the old value while this
                 # write is in progress. Never leave a lease behind it.
                 if provider.retired:
@@ -344,7 +360,7 @@ class InMemoryTokenCache(_ProcessLocalStore):
         cache_key = (provider, identity)
         # Match put's lock order. A rotation between load and eviction could
         # otherwise make a newly inserted lease look stale to an older reader.
-        with provider._lock, self._lock:
+        with provider._active_lock, self._lock:
             snapshot = provider.load(identity)
             lease = self._entries.get(cache_key)
             if (lease is not None and lease.snapshot is snapshot
@@ -381,6 +397,12 @@ class InMemoryTokenCache(_ProcessLocalStore):
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
             self._discard_locked((provider, identity))
+            if provider.retired:
+                # Keep unrelated providers and the high-water marks. A
+                # resumed save can only write into its old dictionaries.
+                self._entries = self._entries.copy()
+                if self._deadlines is not None:
+                    self._deadlines = self._deadlines.copy()
 
     def __repr__(self) -> str:
         return "InMemoryTokenCache(<redacted>)"

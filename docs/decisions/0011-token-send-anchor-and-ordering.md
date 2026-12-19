@@ -83,8 +83,10 @@ with mocked HTTPS only:
    - `put` holds the provider lock across the credential-currency check and
      the write, so a rotation cannot land in between.
    - Locks are always taken provider first, then cache.
-   - An interrupted save can resume after a nested close. Check retirement
-     after publishing the entry under the lock and discard any late value.
+   - A late response checks retirement before waiting on cleanup and again
+     under the lock. An interrupted save can resume after a nested close.
+     Detach the old dictionaries on retirement so even a second interruption
+     before the final retirement check cannot leave values in the client.
      A missing elapsed deadline cannot authorize token reuse. Revocation
      still preserves the send-order watermark.
 

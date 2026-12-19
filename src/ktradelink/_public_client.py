@@ -572,7 +572,7 @@ class BrokerClient:
                 return
             try:
                 self._clearing = True
-                self._market_cache.clear()
+                self._market_cache = {}
                 try:
                     self._provider.clear(self._identity)
                 finally:
@@ -619,9 +619,11 @@ class BrokerClient:
             self._ensure_token(plan, end)
             rows = self._fetch_quote(plan, end)
             with self._state_lock:
-                self._market_cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
+                cache = self._market_cache
+                if not self.closed:
+                    cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
                 if self.closed:
-                    self._market_cache.pop(market, None)
+                    cache.pop(market, None)
                     raise ClientClosed("client_closed", stage="quote",
                                        delivery=DeliveryState.RESPONSE_RECEIVED)
             return rows
