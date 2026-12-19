@@ -9,6 +9,7 @@ from dataclasses import FrozenInstanceError, replace
 import pytest
 
 import ktradelink as kt
+from ktradelink._stream_replay import ReplayCursor
 from ktradelink.streaming import SubscriptionState, Topic
 
 TRADE = Topic("005930", "KRX", "trades")
@@ -34,6 +35,46 @@ def start(s):
     session = s.begin(now_ms=0)
     s.ready(session)
     return session
+
+
+def test_replay_positions_are_local_to_the_continuous_tag():
+    s = state()
+    s.subscribe(TRADE)
+    s.subscribe(BOOK)
+    session = start(s)
+    change = s.propose(session)
+    s.acknowledge(change, accepted=True)
+    old = s.tag_event(change, TRADE)
+    other = s.tag_event(change, BOOK)
+    cursor = ReplayCursor(s, old)
+    assert cursor.observe(other, 1) == "stale"
+    assert [cursor.observe(old, n) for n in (1, 1, 3, 4, 2, 1, 3)] == [
+        "current", "duplicate", "gap", "gap", "current", "earlier", "current",
+    ]
+    for bad in (False, True, 0, -1, 4.0):
+        with pytest.raises(kt.InvalidParameter, match="invalid_replay_position"):
+            cursor.observe(old, bad)
+    assert cursor.observe(old, 4) == "current"
+    s.disconnect(session, now_ms=1)
+    assert cursor.observe(old, 5) == "stale"
+    resumed = s.begin(now_ms=11)
+    s.ready(resumed)
+    new = s.propose(resumed)
+    s.acknowledge(new, accepted=True)
+    tag = s.tag_event(new, TRADE)
+    with pytest.raises(kt.InvalidParameter, match="inactive_replay_tag"):
+        ReplayCursor(s, old)
+    second = ReplayCursor(s, tag)
+    assert second.observe(old, 1) == cursor.observe(tag, 1) == "stale"
+    assert second.observe(tag, 2) == "gap"
+    assert second.observe(tag, 1) == "current"
+    s.unsubscribe(TRADE)
+    s.subscribe(TRADE)
+    assert second.observe(tag, 2) == "stale"
+    fresh = s.tag_event(new, TRADE)
+    assert ReplayCursor(s, fresh).observe(fresh, 1) == "current"
+    s.close()
+    assert second.observe(tag, 2) == "stale"
 
 
 @pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss", "meritz"])
