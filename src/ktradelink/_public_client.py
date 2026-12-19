@@ -853,19 +853,21 @@ class BrokerClient:
             failure = _from_transport(error, "quote")
         if failure is not None:
             raise failure
-        unauthorized = False
+        receipt = _transport._ResponseReceipt()
         try:
-            response = self._transport.send(request, deadline_ns=end)
+            response = self._transport.send(request, deadline_ns=end, receipt=receipt)
         except _transport.TransportError as error:
-            unauthorized = error.rejects(request)
-            if error.unauthorized and not unauthorized:
+            if error.unauthorized and not error.rejects(request):
                 failure = ResponseSchemaError("quote_response_unbound", stage="quote",
                                               delivery=DeliveryState.UNKNOWN)
             else:
                 failure = _from_transport(error, "quote")
-        if failure is not None:
-            if unauthorized:
+        finally:
+            # A known rejection survives interruption during diagnostics or
+            # close. Only the caller can discard its own exact lease.
+            if receipt.rejects(request):
                 self._drop_token(request.bearer_lease)
+        if failure is not None:
             raise failure
         result = self._decode(plan, request, response)
         self._check_deadline(end, "quote", DeliveryState.RESPONSE_RECEIVED)

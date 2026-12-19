@@ -1,6 +1,8 @@
 """Bounded public reads with fake TLS and synthetic time or blocked I/O."""
 
+import copy
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -8,9 +10,12 @@ import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink import _pacing
 from ktradelink.engine import SharedRequestBudget
+from tests import test_meritz_client as meritz
+from tests.test_broker_engine import _misdirect
 from tests.test_public_fetch_ticker import (
     Clock,
     assert_clean,
+    body,
     client,
     connection,
     quote_body,
@@ -309,7 +314,10 @@ def test_start_failure_after_response_preserves_lease_rejection(monkeypatch, tic
 
 
 @pytest.mark.parametrize("status", [401, 429])
-def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, ticks, status):
+@pytest.mark.parametrize("duplicate", [None, replace, copy.copy])
+def test_interrupt_after_known_status_drops_only_a_rejected_lease(
+    monkeypatch, ticks, status, duplicate,
+):
     closed, resume = threading.Event(), threading.Event()
     token_attempt = wire._Attempt(ticks.now + 5_000_000_000)
     quote_attempt = wire._Attempt(ticks.now + 5_000_000_000)
@@ -325,6 +333,8 @@ def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, t
         raise KeyboardInterrupt
 
     monkeypatch.setattr(quote_attempt._done, "wait", interrupt)
+    if duplicate is not None:
+        _misdirect(monkeypatch, "quote", duplicate)
     rejected = connection(status=status)
     rejected.close.side_effect = close
     factory = serve(monkeypatch, connection(data=token_body("ls")), rejected)
@@ -332,8 +342,26 @@ def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, t
     try:
         with pytest.raises(KeyboardInterrupt):
             c.fetch_ticker("005930")
-        assert bool(c._reusable_token()) is (status != 401)
+        assert c._reusable_token() is (status != 401 or duplicate is not None)
         assert factory.call_count == 2
     finally:
         resume.set()
         assert threading.Event.wait(quote_attempt._done, 5)
+
+
+@pytest.mark.parametrize("status,code,rejected", [
+    (401, None, True), (403, None, False), (429, None, False),
+    (500, "EGW00121", True), (500, "EGW00123", True), (500, "EGW00200", False),
+])
+def test_direct_interrupt_during_close_preserves_known_rejection(
+    monkeypatch, ticks, status, code, rejected,
+):
+    token = token_body("ls") if code is None else body(meritz.TOKEN)
+    quote = connection(status, body({"rsp_cd": code}), close=KeyboardInterrupt)
+    factory = serve(monkeypatch, connection(data=token), quote)
+    with (client() if code is None else meritz.client()) as c:
+        with pytest.raises(KeyboardInterrupt):
+            c.fetch_ticker("005930")
+        assert c._reusable_token() is not rejected
+    quote.close.assert_called_once()
+    assert factory.call_count == 2
