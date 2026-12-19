@@ -13,7 +13,9 @@ versions and uncertainties are in the [evidence ledger](../brokers/market-data-c
   This avoids scheduling sleeps and automatic retries. Callers coordinating
   several clients or processes still own their combined quota.
 - Enforce the token lifetime and existing reuse margin with both wall and
-  elapsed time in public clients. Private deterministic replays retain their
+  elapsed time in public clients. Sample both clocks before the token write
+  so a delayed response or clock rollback cannot add lifetime on receipt.
+  Private deterministic replays retain their
   supplied clocks. Discard only the lease actually rejected, under one lock.
 - Expose a frozen Market per active listing via a tuple. Require one board
   because each board has a distinct request. No hidden second call. Scope

@@ -18,6 +18,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 from enum import Enum
+from time import monotonic_ns as _elapsed_ns
 from urllib.parse import urlencode, urlsplit
 
 from ktradelink._credential_runtime import (
@@ -466,6 +467,7 @@ class _TokenSendAttestation:
 
     sequence: int  # process-wide order in which token sends started
     send_start_ms: int  # real clock read after TLS, immediately before the write
+    send_start_ns: int  # monotonic sample paired with the wall clock above
 
 
 _TOKEN_STATE_LOCK = threading.Lock()
@@ -645,6 +647,7 @@ class HttpsTransport:
         response_status: int | None = None
         response_body: bytes | None = None
         before_write_ms: int | None = None
+        before_write_ns: int | None = None
         diagnostic: GatewayStatus | None = None
         failure: TransportFailure | None = None
         state = DeliveryState.NOT_SENT
@@ -670,6 +673,8 @@ class HttpsTransport:
 
             if failure is None:
                 # A slow handshake must not make a revoked/expired lease usable.
+                if sequence is not None:
+                    before_write_ns = _elapsed_ns()
                 before_write_ms = self._now_ms()
                 if before_write_ms is None:
                     failure = TransportFailure.INVALID_REQUEST
@@ -772,7 +777,9 @@ class HttpsTransport:
             daily_continuation=daily_continuation,
         )
         if sequence is not None:
-            assert before_write_ms is not None
+            assert before_write_ms is not None and before_write_ns is not None
             with _TOKEN_STATE_LOCK:
-                _TOKEN_ATTESTATIONS[received] = _TokenSendAttestation(sequence, before_write_ms)
+                _TOKEN_ATTESTATIONS[received] = _TokenSendAttestation(
+                    sequence, before_write_ms, before_write_ns
+                )
         return received

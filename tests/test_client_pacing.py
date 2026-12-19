@@ -22,6 +22,7 @@ from tests.test_public_fetch_ticker import (
 def ticks(monkeypatch):
     timer = Clock(0)
     monkeypatch.setattr("ktradelink._pacing.monotonic_ns", timer)
+    monkeypatch.setattr("ktradelink._https_transport._elapsed_ns", timer)
     monkeypatch.setattr("ktradelink._credential_runtime.monotonic_ns", timer)
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", Clock(NOW_MS))
     return timer
@@ -136,3 +137,37 @@ def test_delayed_rejection_is_atomic_and_independent_of_wall_clock(ticks, monkey
     assert not c._cache._deadlines
     with pytest.raises(CredentialError):
         issue(1)
+
+
+@pytest.mark.parametrize("delay_ms", [0, 15_000])
+def test_wall_rollback_during_token_issue_cannot_extend_elapsed_reuse(ticks, monkeypatch, delay_ms):
+    wall = Clock(NOW_MS)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", wall)
+    issued = connection(data=token_body("ls"))
+
+    def rollback(*args, **kwargs):
+        wall.now -= 3_600_000
+        ticks.now += delay_ms * 1_000_000
+
+    issued.request.side_effect = rollback
+    serve(monkeypatch, issued)
+    c = client("ls")
+    c._issue_token()
+    ticks.now = (86_400_000 - 60_000) * 1_000_000 - 1
+    assert c._reusable_token()
+    ticks.now += 1
+    assert not c._reusable_token()
+
+
+def test_elapsed_expiry_while_waiting_for_token_never_sends_quote(ticks, monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    issued = connection(data=token_body("ls"))
+    issued.request.side_effect = lambda *a, **kw: setattr(ticks, "now", 86_400_000_000_000)
+    factory = serve(monkeypatch, issued)
+    c = client("ls")
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        c.fetch_ticker("005930")
+    assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert caught.value.stage == "token"
+    assert factory.call_count == 1 and not c._reusable_token()
+    assert_clean(caught.value)

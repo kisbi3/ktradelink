@@ -318,9 +318,12 @@ def save_example_token_response(
         stale = False
     if stale:
         raise TokenError(TokenFailure.STALE_CREDENTIAL)
+    # Never credit response latency or wall-clock rollback to the token lifetime.
+    deadline_ns = attestation.send_start_ns + (expires_at_ms - attestation.send_start_ms) * 1_000_000
     try:
         lease = cache.put(provider, snap, access_token=access, expires_at_ms=expires_at_ms,
-                          now_ms=now_ms, issue_sequence=attestation.sequence)
+                          now_ms=now_ms, issue_sequence=attestation.sequence,
+                          send_deadline_ns=deadline_ns)
         refused = None
     except CredentialError as error:
         refused = error.kind

@@ -204,7 +204,7 @@ class InMemoryTokenCache:
     def put(
         self, provider: InMemoryCredentialProvider, snapshot: CredentialSnapshot,
         *, access_token: str, expires_at_ms: int, now_ms: int,
-        issue_sequence: int | None = None,
+        issue_sequence: int | None = None, send_deadline_ns: int | None = None,
     ) -> BearerLease:
         if type(provider) is not InMemoryCredentialProvider:
             raise CredentialError(CredentialFailure.INVALID)
@@ -231,12 +231,18 @@ class InMemoryTokenCache:
                         if issue_sequence < high_water or (
                                 issue_sequence == high_water and not same_live_lease):
                             raise CredentialError(CredentialFailure.SUPERSEDED)
-                    self._high_water[cache_key] = issue_sequence
                 if self._deadlines is not None:
-                    deadline = monotonic_ns() + (expires_at_ms - now_ms) * 1_000_000
+                    now_ns = monotonic_ns()
+                    deadline = now_ns + (expires_at_ms - now_ms) * 1_000_000
+                    if send_deadline_ns is not None:
+                        deadline = min(deadline, send_deadline_ns)
                     if same_live_lease:
                         deadline = min(deadline, self._deadlines[cache_key])
+                    if deadline <= now_ns:
+                        raise CredentialError(CredentialFailure.INVALID)
                     self._deadlines[cache_key] = deadline
+                if issue_sequence is not None:
+                    self._high_water[cache_key] = issue_sequence
                 self._entries[cache_key] = lease
         return lease
 
