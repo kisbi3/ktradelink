@@ -141,11 +141,41 @@ def test_event_tag_copies_and_foreign_handles_cannot_pass():
     a.acknowledge(change, accepted=True)
     tag = a.tag_event(change, TRADE)
     assert not b.is_current_event(tag)
-    for other in (None, change, TRADE, copy.copy(tag), replace(tag), replace(tag, topic=OTHER)):
+    incomplete = replace(tag)
+    object.__delattr__(incomplete, "topic")
+    for other in (None, change, TRADE, incomplete, copy.copy(tag), replace(tag), replace(tag, topic=OTHER)):
         assert not a.is_current_event(other)
     assert a.is_current_event(tag)
     with pytest.raises(FrozenInstanceError):
         tag.topic = BOOK
+
+
+@pytest.mark.parametrize("field,value", [
+    ("channel", "orders"), ("venue", "SYNTHETIC_PRIVATE"), ("symbol", []),
+    ("channel", []), ("venue", None),
+])
+def test_restored_topics_are_checked_before_hashing_or_admission(field, value):
+    s = state()
+    session = start(s)
+    s.subscribe(TRADE)
+    change = s.propose(session)
+    s.acknowledge(change, accepted=True)
+    tag = s.tag_event(change, TRADE)
+    broken = replace(TRADE)
+    if value is None:
+        object.__delattr__(broken, field)
+    else:
+        object.__setattr__(broken, field, value)
+    for action in (s.subscribe, s.unsubscribe):
+        with pytest.raises(kt.KTradeLinkError) as caught:
+            action(broken)
+        assert "SYNTHETIC_PRIVATE" not in repr(caught.value)
+        assert caught.value.__context__ is None
+    assert not s.is_current(change, broken)
+    assert s.tag_event(change, broken) is None
+    assert not s.is_current_event(replace(tag, topic=broken))
+    assert s.is_current_event(tag)
+    assert s.desired == s.active == (TRADE,) and s.propose(session) is None
 
 
 def test_change_in_flight_cannot_overwrite_later_intent():

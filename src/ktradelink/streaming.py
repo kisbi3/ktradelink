@@ -31,12 +31,30 @@ class Topic:
     channel: Literal["trades", "order_book"]
 
     def __post_init__(self) -> None:
+        self._validate()
+
+    def _validate(self) -> None:
         if not _is_public_symbol(self.symbol):
             raise InvalidSymbol("symbol_must_be_six_uppercase_alphanumerics")
         if type(self.venue) is not str or self.venue not in ("KRX", "NXT", "BROKER_COMPOSITE"):
             raise InvalidVenue("unknown_venue")
         if type(self.channel) is not str or self.channel not in ("trades", "order_book"):
             raise InvalidParameter("unknown_market_data_channel")
+
+
+def _is_topic_key(topic: object) -> bool:
+    # Only plain strings can be hashed or compared against validated members.
+    return (
+        type(topic) is Topic and type(getattr(topic, "symbol", None)) is str
+        and type(getattr(topic, "venue", None)) is str
+        and type(getattr(topic, "channel", None)) is str
+    )
+
+
+def _check_topic(topic: Topic) -> None:
+    if not _is_topic_key(topic):
+        raise InvalidParameter("invalid_stream_topic")
+    topic._validate()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -155,16 +173,14 @@ class SubscriptionState:
 
     def subscribe(self, topic: Topic) -> None:
         self._open()
-        if type(topic) is not Topic:
-            raise InvalidParameter("invalid_stream_topic")
+        _check_topic(topic)
         if topic not in self._desired and len(self._desired) >= self._capacity:
             raise RateLimitExceeded("local_subscription_capacity")
         self._desired.add(topic)
 
     def unsubscribe(self, topic: Topic) -> None:
         self._open()
-        if type(topic) is not Topic:
-            raise InvalidParameter("invalid_stream_topic")
+        _check_topic(topic)
         self._desired.discard(topic)
         # Reselecting a topic can leave the confirmed change unchanged.
         self._event_tags.pop(topic, None)
@@ -228,7 +244,7 @@ class SubscriptionState:
     def is_current(self, change: SubscriptionChange, topic: Topic) -> bool:
         """Check membership now. For queued events, pair tag_event with is_current_event."""
         return (
-            self._confirmed is not None and change is self._confirmed and type(topic) is Topic
+            self._confirmed is not None and change is self._confirmed and _is_topic_key(topic)
             and topic in self._desired and topic in change._members
             and (self._pending is None or topic in self._pending._members)
         )
@@ -246,7 +262,9 @@ class SubscriptionState:
     def is_current_event(self, tag: StreamEventTag | None) -> bool:
         """At dequeue time, require continuous selection and the original tag object."""
         return (
-            type(tag) is StreamEventTag and self.is_current(tag.change, tag.topic)
+            type(tag) is StreamEventTag and self._confirmed is not None
+            and getattr(tag, "change", None) is self._confirmed
+            and _is_topic_key(getattr(tag, "topic", None))
             and self._event_tags.get(tag.topic) is tag
         )
 
