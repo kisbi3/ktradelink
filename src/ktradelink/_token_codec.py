@@ -61,27 +61,35 @@ class TokenFailure(Enum):
     REISSUED = "token_reissued_with_unverifiable_expiry"
 
 
-# DB re-issues the SAME token, with its ORIGINAL expiry, when a token is
-# requested before the previous one expired, and the response cannot say which
-# happened. Every DB token this process has received is remembered by digest
-# (never the token itself) with the send that produced it, so a token returned
-# again by a later send is recognised as re-issued (ADR 0015). The local
-# lease is a lower bound on expiry. Only a complete lifetime after observing
-# the response supplies an upper bound, independent of wall-clock changes.
-_DB_ISSUE_LOCK = threading.Lock()
-_DB_ISSUED: dict[bytes, tuple[int, int]] = {}  # digest -> (send sequence, retain_until_ns)
+class _DbIssueHistory:
+    """Detect same-token responses with the original expiry across clients (ADR 0015)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Digest -> (original send, retention deadline). None marks an ambiguous send.
+        self._seen: dict[bytes, tuple[int | None, int]] = {}
+        self._pruned_through_ns = -1
+
+    def reissued(self, access: str, sequence: int, send_start_ns: int) -> bool:
+        digest = hashlib.sha256(access.encode("ascii")).digest()
+        with self._lock:
+            # Response processing order may differ from send order. A delayed
+            # response cannot claim a fresh lifetime against incomplete history.
+            for key in [k for k, (_, until) in self._seen.items() if until < send_start_ns]:
+                _, until = self._seen.pop(key)
+                self._pruned_through_ns = max(self._pruned_through_ns, until)
+            seen = self._seen.get(digest)
+            if seen is not None:
+                return seen[0] != sequence
+            ambiguous = send_start_ns <= self._pruned_through_ns
+            # Local cache expiry is only a lower bound. Retain even a refused
+            # response for a full lifetime after observation, using elapsed time.
+            until = monotonic_ns() + DB_MAX_LIFETIME_S * 1_000_000_000
+            self._seen[digest] = (None if ambiguous else sequence, until)
+            return ambiguous
 
 
-def _db_reissued(access: str, sequence: int, send_start_ns: int) -> bool:
-    digest = hashlib.sha256(access.encode("utf-8", "surrogatepass")).digest()
-    with _DB_ISSUE_LOCK:
-        for key in [k for k, (_, until) in _DB_ISSUED.items() if until < send_start_ns]:
-            del _DB_ISSUED[key]
-        seen = _DB_ISSUED.get(digest)
-        if seen is not None:
-            return seen[0] != sequence
-        _DB_ISSUED[digest] = (sequence, monotonic_ns() + DB_MAX_LIFETIME_S * 1_000_000_000)
-        return False
+_DB_ISSUED = _DbIssueHistory()
 
 
 def _header_safe_token(value: object) -> str:
@@ -321,7 +329,7 @@ def save_example_token_response(
     if identity.broker == "db":
         # Recorded before any refusal below: the gateway issued this token
         # whether or not this call caches it.
-        if _db_reissued(access, attestation.sequence, attestation.send_start_ns):
+        if _DB_ISSUED.reissued(access, attestation.sequence, attestation.send_start_ns):
             raise TokenError(TokenFailure.REISSUED)
         if not all(db_acks):
             raise TokenError(TokenFailure.UNACKNOWLEDGED)

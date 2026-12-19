@@ -83,6 +83,10 @@ responses were not copied. Page hashes identify only the copy retrieved.
      observation, measured on the monotonic clock. Local reuse ends earlier
      because it counts from the request write and can use a shorter lifetime.
      Neither that deadline nor a wall-clock jump proves broker expiry.
+     Remember the latest discarded retention deadline. Reject an unknown
+     digest if its send began at or before that point, even if it arrives
+     on a different client. This can refuse a fresh but delayed response.
+     Retain its digest as ambiguous so a replay cannot establish a lifetime.
    - Both acknowledgements must be exact booleans. Passing either one for
      another broker is refused (`INVALID_RESPONSE`), as is
      `kis_expiry_timezone` for DB.

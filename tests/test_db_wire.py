@@ -416,6 +416,7 @@ def db_clock(monkeypatch):
     clock = MagicMock(return_value=1_000_000_000)
     monkeypatch.setattr("ktradelink._https_transport._elapsed_ns", clock)
     monkeypatch.setattr("ktradelink._token_codec.monotonic_ns", clock)
+    monkeypatch.setattr("ktradelink._credential_runtime.monotonic_ns", clock)
     return clock
 
 
@@ -443,6 +444,33 @@ def test_db_lease_expiry_cannot_erase_reissue_evidence(
         save_example_token_response(later, other, other_provider, cache, now_ms=wall_ms, **ACKS)
     assert caught.value.kind is TokenFailure.REISSUED
     _assert_cache_empty(cache, other_provider, other)
+
+
+@pytest.mark.parametrize("start", [86_400_900, 86_401_000])
+def test_db_delayed_response_cannot_bypass_pruning(db_clock, receive_token_response, start):
+    def send(profile, at, payload=GOOD):
+        db_clock.return_value = at * 1_000_000
+        key, provider = _setup(profile)
+        request = build_token_request(key, provider)
+        return receive_token_response(request, _body(payload), clock=(at, at)), key, provider
+
+    first = send("first", 1_000)
+    save_example_token_response(*first, InMemoryTokenCache(), now_ms=1_000, **ACKS)
+    delayed = send("delayed", start)
+    # The later request prunes the first record before the delayed save.
+    fresh = send("other", 86_401_100, GOOD | {"access_token": "SYNTHETIC_OTHER"})
+    save_example_token_response(*fresh, InMemoryTokenCache(), now_ms=86_401_100, **ACKS)
+    db_clock.return_value = 86_401_200 * 1_000_000
+    cache = InMemoryTokenCache(bound_elapsed=True)
+    for _ in range(2):
+        with pytest.raises(TokenError) as caught:
+            save_example_token_response(*delayed, cache, now_ms=86_401_200, **ACKS)
+        assert caught.value.kind is TokenFailure.REISSUED
+    _assert_cache_empty(cache, delayed[2], delayed[1])
+    again = send("again", 86_401_300)
+    with pytest.raises(TokenError) as caught:
+        save_example_token_response(*again, cache, now_ms=86_401_300, **ACKS)
+    assert caught.value.kind is TokenFailure.REISSUED
 
 
 def test_db_record_expires_after_full_observation_window(db_clock, receive_token_response):
