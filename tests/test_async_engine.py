@@ -1,0 +1,340 @@
+"""Async lifecycle and scheduling with synthetic responses only."""
+
+import asyncio
+import copy
+import http.client
+import pickle
+from decimal import Decimal
+from threading import Event, Thread, get_ident
+from unittest.mock import Mock
+
+import pytest
+
+import ktradelink as kt
+from ktradelink import async_engine
+from ktradelink.async_engine import AsyncBrokerEngine
+from ktradelink.engine import BrokerEngine
+from ktradelink.models import Candle, Market, OrderBook, Ticker
+from tests import test_load_markets as listings
+from tests import test_public_fetch_ohlcv as daily
+from tests import test_public_fetch_order_book as books
+from tests.test_broker_engine import QUOTES, SYMBOL, TOKENS, add, response
+from tests.test_public_fetch_ticker import HOSTS, NOW_MS, Clock, connection, serve
+
+MARKER = "SYNTHETIC_PRIVATE_TEXT"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    # asyncio may create a local socket pair for its own wakeups.
+    monkeypatch.setattr(http.client, "HTTPSConnection", Mock(side_effect=AssertionError))
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: NOW_MS)
+    clock = Clock(0)
+    monkeypatch.setattr("ktradelink._pacing.monotonic_ns", clock)
+    return clock
+
+
+@pytest.mark.parametrize("invalid", [True, 0, -1, 7, None, 1.0])
+def test_bounds_and_explicit_environment(invalid):
+    with pytest.raises(kt.InvalidParameter):
+        AsyncBrokerEngine(environment="paper", max_concurrency=invalid)
+    with pytest.raises(TypeError):
+        AsyncBrokerEngine()
+    with pytest.raises(kt.InvalidParameter):
+        AsyncBrokerEngine(environment="simulation")
+    with pytest.raises(kt.InvalidParameter):
+        AsyncBrokerEngine(environment="paper", deadline_ms=None)
+
+
+def test_context_and_synchronous_gates():
+    async def scenario():
+        engine = AsyncBrokerEngine(environment="paper")
+        with pytest.raises(kt.InvalidParameter, match="context"):
+            await engine.fetch_ticker("kis", SYMBOL)
+        async with engine:
+            with pytest.raises(kt.InvalidParameter):
+                await engine.__aenter__()
+            for op in (copy.copy, copy.deepcopy, pickle.dumps):
+                with pytest.raises(TypeError):
+                    op(engine)
+            with pytest.raises(kt.UnsupportedCapability):
+                add(engine, "db")
+            with pytest.raises(kt.UnsupportedCapability):
+                engine.add_broker("kiwoom", credentials=kt.Credentials("TEST", MARKER),
+                                  allow_network=True)
+            engine.add_broker("kiwoom", credentials=kt.Credentials("TEST", MARKER))
+            assert MARKER not in repr(engine)
+            assert engine.environment == "paper" and engine.brokers == ("kiwoom",)
+            with pytest.raises(kt.NetworkDisabled):
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            with pytest.raises(kt.UnsupportedCapability):
+                await engine.load_markets("kiwoom", market="KOSPI")
+        assert engine.closed and not engine.brokers
+        await engine.aclose()
+        with pytest.raises(kt.ClientClosed):
+            await engine.__aenter__()
+        with pytest.raises(kt.ClientClosed):
+            add(engine, "kiwoom")
+        with pytest.raises(kt.ClientClosed):
+            await engine.fetch_ticker("kiwoom", SYMBOL)
+        http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+def test_another_loop_cannot_dispatch_or_close():
+    async def attempt(engine):
+        with pytest.raises(kt.InvalidParameter, match="loop_mismatch"):
+            add(engine, "kiwoom")
+        with pytest.raises(kt.InvalidParameter, match="loop_mismatch"):
+            await engine.fetch_ticker("kiwoom", SYMBOL)
+        with pytest.raises(kt.InvalidParameter, match="loop_mismatch"):
+            await engine.aclose()
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            await asyncio.to_thread(asyncio.run, attempt(engine))
+            assert not engine.closed
+
+    asyncio.run(scenario())
+
+
+def test_inherited_engine_never_touches_an_inherited_pool(monkeypatch):
+    async def scenario():
+        engine = AsyncBrokerEngine(environment="paper")
+        async with engine:
+            with monkeypatch.context() as patch:
+                patch.setattr(async_engine, "getpid", lambda: -1)
+                patch.setattr("ktradelink.engine.getpid", lambda: -1)
+                patch.setattr(engine._pool, "shutdown", Mock(side_effect=AssertionError))
+                with pytest.raises(kt.ClientClosed):
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                await engine.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_reads_overlap_off_loop_and_do_not_exceed_capacity(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        gate = Event()
+        started = {broker: asyncio.Event() for broker in ("kis", "kiwoom")}
+        threads = set()
+
+        def read(self, broker, symbol, **kwargs):
+            threads.add(get_ident())
+            loop.call_soon_threadsafe(started[broker].set)
+            if not gate.wait(5):
+                raise AssertionError("event loop was blocked")
+            return Ticker(symbol, "KRX", broker, Decimal("12.000"))
+
+        monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+            tasks = [asyncio.create_task(engine.fetch_ticker(b, SYMBOL)) for b in started]
+            try:
+                for event in started.values():
+                    await asyncio.wait_for(event.wait(), timeout=3)
+                assert get_ident() not in threads and len(threads) == 2
+                with pytest.raises(kt.RateLimitExceeded) as rejected:
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                assert rejected.value.delivery is kt.DeliveryState.NOT_SENT
+            finally:
+                gate.set()
+            assert [row.broker for row in await asyncio.gather(*tasks)] == list(started)
+            assert (await engine.fetch_ticker("kis", SYMBOL)).broker == "kis"
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_waiter_retains_capacity_and_close_drains_late_error(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        unhandled = []
+        loop.set_exception_handler(lambda loop, context: unhandled.append(context))
+        started, release, finished = asyncio.Event(), Event(), Event()
+        calls = []
+
+        def delayed(self, broker, *args, **kwargs):
+            calls.append(broker)
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise AssertionError
+            finished.set()
+            raise RuntimeError(MARKER)
+
+        monkeypatch.setattr(BrokerEngine, "fetch_ticker", delayed)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            add(engine, "kiwoom", False)
+            task = asyncio.create_task(engine.fetch_ticker("kiwoom", SYMBOL))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                with pytest.raises(kt.RateLimitExceeded):
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                closing = asyncio.create_task(engine.aclose())
+                await asyncio.sleep(0)
+                assert engine.closed and not engine.brokers and not closing.done()
+                closing.cancel()
+                await asyncio.sleep(0)
+                assert not closing.done()
+            finally:
+                release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+            assert finished.is_set() and not engine._pending
+        assert calls == ["kiwoom"] and not unhandled
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [
+    ValueError(MARKER), kt.TransportError(MARKER, stage="token", detail=MARKER,
+                                         delivery=kt.DeliveryState.UNKNOWN),
+])
+def test_worker_error_is_sanitised_with_no_chain(monkeypatch, failure):
+    read = Mock(side_effect=failure)
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            with pytest.raises(kt.TransportError) as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            error = caught.value
+            assert error.__cause__ is error.__context__ is None
+            assert error.delivery is kt.DeliveryState.UNKNOWN
+            assert MARKER not in repr((error, vars(error)))
+            read.assert_called_once()
+
+    asyncio.run(scenario())
+
+
+def test_typed_batch_prevalidation_and_partial_outcome(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    factory = serve(monkeypatch, connection(401, MARKER.encode()),
+                    response(TOKENS["kis"]), response(QUOTES["kis"]))
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            add(engine, "kis")
+            add(engine, "kiwoom")
+            with pytest.raises(kt.InvalidParameter):
+                await engine.fetch_tickers(SYMBOL, brokers=("kis", "kis"))
+            factory.assert_not_called()
+            failed, ok = await engine.fetch_tickers(SYMBOL, brokers=("kiwoom", "kis"))
+            assert failed.error.category == "authentication" and failed.ticker is None
+            assert MARKER not in repr(failed)
+            assert ok.ticker.broker == "kis" and ok.error is None
+            assert [c.args[0] for c in factory.call_args_list] == [
+                HOSTS[b, "paper"][0] for b in ("kiwoom", "kis", "kis")
+            ]
+
+    asyncio.run(scenario())
+
+
+def test_typed_reads_share_the_existing_client_pacing_and_token(monkeypatch, offline):
+    pytest.importorskip("_ktradelink_native")
+    factory = serve(
+        monkeypatch, response(TOKENS["kiwoom"]), response(QUOTES["kiwoom"]),
+        books.connection(books.payload("kiwoom")),
+        daily.connection(daily.page("20261103", "20261102")),
+        listings.token(), listings.response(listings.ROW),
+    )
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            add(engine, "kiwoom")
+            assert type(await engine.fetch_ticker("kiwoom", SYMBOL)) is Ticker
+            with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit"):
+                await engine.fetch_order_book("kiwoom", SYMBOL)
+            offline.now += 1_000_000_000
+            book = await engine.fetch_order_book("kiwoom", SYMBOL, limit=1)
+            assert type(book) is OrderBook and len(book.bids) == 1
+            offline.now += 1_000_000_000
+            candles = await engine.fetch_ohlcv("kiwoom", **daily.QUERY)
+            assert len(candles) == 2 and type(candles[0]) is Candle
+        async with AsyncBrokerEngine(environment="live") as engine:
+            add(engine, "toss")
+            markets = await engine.load_markets("toss", market="KOSPI")
+            assert type(markets[0]) is Market
+        assert factory.call_count == 6
+
+    asyncio.run(scenario())
+
+
+def test_executor_start_failure_closes_admission_without_raw_exception(monkeypatch):
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            add(engine, "kiwoom")
+            rejected = Mock(side_effect=RuntimeError(MARKER))
+            monkeypatch.setattr(engine._pool, "submit", rejected)
+            with pytest.raises(kt.TransportError, match="async_worker_unavailable") as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            assert caught.value.__context__ is None
+            assert caught.value.delivery is kt.DeliveryState.UNKNOWN
+            assert engine.closed and not engine.brokers
+            with pytest.raises(kt.ClientClosed):
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            rejected.assert_called_once()
+
+    asyncio.run(scenario())
+
+
+def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+
+        def complete_now(pool, fn, read):
+            job = loop.create_future()
+            job.set_exception(kt.InvalidParameter("invalid_symbol"))
+            return job
+
+        monkeypatch.setattr(loop, "run_in_executor", complete_now)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            for _ in range(3):
+                with pytest.raises(kt.InvalidParameter):
+                    await engine.fetch_ticker("kis", "")
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_abort_job_dequeued_before_submit_fails(monkeypatch, failure):
+    # ThreadPoolExecutor can queue an item before starting an additional
+    # worker. Model an existing worker taking it, then submit raising.
+    entered = Event()
+    finished = Event()
+    read = Mock(return_value=None)
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+    threads = []
+
+    def enqueue_then_fail(fn, *args):
+        def already_running():
+            entered.set()
+            try:
+                fn(*args)
+            except kt.ClientClosed:
+                pass
+            finally:
+                finished.set()
+
+        thread = Thread(target=already_running, daemon=True)
+        threads.append(thread)
+        thread.start()
+        assert entered.wait(3)
+        raise failure(MARKER)
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+            monkeypatch.setattr(engine._pool, "submit", enqueue_then_fail)
+            expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
+            with pytest.raises(expected):
+                await engine.fetch_ticker("kis", SYMBOL)
+            assert finished.wait(3)
+            read.assert_not_called()
+            assert engine.closed and not engine._pending
+
+    asyncio.run(scenario())
+    threads[0].join(3)
+    assert not threads[0].is_alive()

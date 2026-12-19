@@ -1,0 +1,220 @@
+"""Bounded asyncio access to the existing, explicitly configured BrokerEngine."""
+
+import asyncio
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
+from functools import partial
+from os import getpid
+from threading import Event
+from typing import Any, Never, Self, SupportsIndex, TypeVar
+
+import ktradelink as kt
+from ktradelink._public_client import KNOWN_BROKERS
+from ktradelink.diagnostics import diagnose
+from ktradelink.engine import BrokerEngine, TickerResult
+from ktradelink.models import Candle, Market, OrderBook, Ticker
+
+__all__ = ["AsyncBrokerEngine"]
+
+_T = TypeVar("_T")
+
+
+def _invoke(read: Callable[[], _T]) -> _T:
+    """Do not transfer arbitrary exception text, details or chains across threads."""
+    try:
+        return read()
+    except kt.KTradeLinkError as error:
+        report = diagnose(error)
+        if report.category != "unexpected" and report.delivery != "unknown":
+            # diagnose only recognizes exact SDK classes. Preserve delivery even
+            # if the particular static reason is outside its public allowlist.
+            failure = type(error)(
+                report.code or report.category,
+                stage=None if report.stage == "request" else report.stage,
+                delivery=kt.DeliveryState(report.delivery),
+            )
+        else:
+            failure = kt.TransportError("async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
+    except Exception:
+        failure = kt.TransportError("async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
+    raise failure
+
+
+class AsyncBrokerEngine:
+    """One loop and one environment per async context, with no retry or backlog.
+
+    Each admitted call runs the corresponding synchronous SDK operation in a
+    dedicated pool. Cancelling the await does not undo or interrupt that operation.
+    Its slot remains occupied until completion, including all reads of a batch.
+    """
+
+    __slots__ = ("_engine", "_limit", "_loop", "_pending", "_pid", "_pool")
+
+    def __init__(self, *, environment: str, deadline_ms: int = 10_000,
+                 max_concurrency: int = len(KNOWN_BROKERS)):
+        if type(max_concurrency) is not int or not 1 <= max_concurrency <= len(KNOWN_BROKERS):
+            raise kt.InvalidParameter("invalid_async_concurrency")
+        self._engine = BrokerEngine(environment=environment, deadline_ms=deadline_ms)
+        self._pid = getpid()
+        self._limit = max_concurrency
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._pool: ThreadPoolExecutor | None = None
+        self._pending: set[asyncio.Future[Any]] = set()
+
+    @property
+    def environment(self) -> str:
+        return self._engine.environment
+
+    @property
+    def brokers(self) -> tuple[str, ...]:
+        return self._engine.brokers
+
+    @property
+    def closed(self) -> bool:
+        return self._engine.closed
+
+    def __reduce_ex__(self, protocol: SupportsIndex) -> Never:
+        raise TypeError("AsyncBrokerEngine cannot be pickled or copied")
+
+    async def __aenter__(self) -> Self:
+        if self.closed:
+            raise kt.ClientClosed("engine_closed")
+        if self._loop is not None:
+            raise kt.InvalidParameter("async_engine_already_active")
+        self._loop = asyncio.get_running_loop()
+        self._pool = ThreadPoolExecutor(max_workers=self._limit, thread_name_prefix="ktradelink")
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.aclose()
+
+    def _active_loop(self) -> asyncio.AbstractEventLoop:
+        if self.closed:
+            raise kt.ClientClosed("engine_closed")
+        if self._loop is None:
+            raise kt.InvalidParameter("async_context_required")
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not self._loop:
+            raise kt.InvalidParameter("async_loop_mismatch")
+        return self._loop
+
+    def add_broker(
+        self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
+        accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
+        db_production_key_acknowledged: bool = False,
+        db_no_prior_token_acknowledged: bool = False,
+    ) -> None:
+        """Local registration only. Network access remains off by default."""
+        self._active_loop()
+        self._engine.add_broker(
+            broker, credentials=credentials, allow_network=allow_network,
+            accept_unverified=accept_unverified, kis_expiry_timezone=kis_expiry_timezone,
+            db_production_key_acknowledged=db_production_key_acknowledged,
+            db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
+        )
+
+    def _retire(self, job: asyncio.Future[Any]) -> None:
+        self._pending.discard(job)
+        if not job.cancelled():
+            job.exception()  # An abandoned await must not produce an unhandled exception log.
+
+    async def _read(self, read: Callable[[], _T]) -> _T:
+        loop = self._active_loop()
+        if len(self._pending) >= self._limit:
+            # shield() can return an already-completed future inline, before
+            # its done callbacks get a loop turn. Count only unfinished jobs.
+            for job in tuple(self._pending):
+                if job.done():
+                    self._retire(job)
+            if len(self._pending) >= self._limit:
+                raise kt.RateLimitExceeded("async_read_capacity")
+        assert self._pool is not None
+        # submit() can fail after a worker has already dequeued the call.
+        # No worker may enter the SDK until the loop owns its completion.
+        registered = Event()
+        admitted = False
+
+        def gated(operation: Callable[[], _T]) -> _T:
+            registered.wait()
+            if not admitted:
+                raise kt.ClientClosed("async_submission_aborted")
+            return _invoke(operation)
+
+        try:
+            job = loop.run_in_executor(self._pool, gated, read)
+            self._pending.add(job)
+            job.add_done_callback(self._retire)
+            admitted = True
+        except BaseException as exc:
+            self._engine.close()
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+            if not isinstance(exc, Exception):
+                raise
+        finally:
+            registered.set()
+        if not admitted:
+            raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.UNKNOWN)
+        return await asyncio.shield(job)
+
+    async def aclose(self) -> None:
+        """Stop admission, close registered clients, then drain even cancelled awaits."""
+        if self._pid != getpid():
+            self._engine.close()  # No inherited executor or loop locks in the child.
+            return
+        if self._loop is not None and asyncio.get_running_loop() is not self._loop:
+            raise kt.InvalidParameter("async_loop_mismatch")
+        self._engine.close()
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
+            self._pool = None
+        if self._pending:
+            drain = asyncio.gather(*self._pending, return_exceptions=True)
+            interrupted = False
+            while not drain.done():
+                try:
+                    await asyncio.shield(drain)
+                except asyncio.CancelledError:
+                    interrupted = True
+            if interrupted:
+                raise asyncio.CancelledError
+
+    async def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
+                           params: Mapping[str, object] | None = None) -> Ticker:
+        return await self._read(partial(
+            self._engine.fetch_ticker, broker, symbol, venue=venue, params=params,
+        ))
+
+    async def fetch_tickers(self, symbol: str, *, brokers: tuple[str, ...],
+                            venue: str = "KRX") -> tuple[TickerResult, ...]:
+        """Run the SDK's ordered, prevalidated batch as one admitted operation."""
+        return await self._read(partial(
+            self._engine.fetch_tickers, symbol, brokers=brokers, venue=venue,
+        ))
+
+    async def fetch_order_book(self, broker: str, symbol: str, *, venue: str = "KRX",
+                               limit: int | None = None,
+                               params: Mapping[str, object] | None = None) -> OrderBook:
+        return await self._read(partial(
+            self._engine.fetch_order_book, broker, symbol, venue=venue, limit=limit, params=params,
+        ))
+
+    async def fetch_ohlcv(
+        self, broker: str, symbol: str, timeframe: str = "1d", since: int | None = None,
+        limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
+        adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
+    ) -> tuple[Candle, ...]:
+        return await self._read(partial(
+            self._engine.fetch_ohlcv, broker, symbol, timeframe, since, limit,
+            until=until, venue=venue, adjustment=adjustment, session=session, params=params,
+        ))
+
+    async def load_markets(self, broker: str, *, market: str,
+                           reload: bool = False) -> tuple[Market, ...]:
+        return await self._read(partial(
+            self._engine.load_markets, broker, market=market, reload=reload,
+        ))

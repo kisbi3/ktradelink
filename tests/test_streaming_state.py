@@ -1,0 +1,249 @@
+"""Serialized local events only. There are no WebSocket fixtures or connections."""
+
+import copy
+import pickle
+import random
+import socket
+from dataclasses import FrozenInstanceError, replace
+
+import pytest
+
+import ktradelink as kt
+from ktradelink.streaming import SubscriptionState, Topic
+
+TRADE = Topic("005930", "KRX", "trades")
+BOOK = Topic("005930", "KRX", "order_book")
+OTHER = Topic("000660", "KRX", "trades")
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def blocked(*args, **kwargs):
+        pytest.fail("unexpected network operation")
+
+    monkeypatch.setattr(socket, "socket", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    monkeypatch.setattr(kt, "connect", blocked)
+
+
+def state():
+    return SubscriptionState("kiwoom", environment="paper", capacity=3, backoff_ms=(10, 20))
+
+
+def start(s):
+    session = s.begin(now_ms=0)
+    s.ready(session)
+    return session
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss", "meritz"])
+def test_local_labels_never_enable_a_broker_connection(broker):
+    original = kt.capabilities(broker)
+    s = SubscriptionState(broker, environment="live", capacity=1)
+    s.subscribe(TRADE)
+    s.subscribe(TRADE)
+    with pytest.raises(kt.RateLimitExceeded):
+        s.subscribe(OTHER)
+    session = start(s)
+    assert (session.broker, session.environment) == (broker, "live")
+    request = s.propose(session)
+    assert request.added == request.desired == (TRADE,) and request.removed == ()
+    assert s.active == () and s.pending is request and not s.is_current(request, TRADE)
+    s.acknowledge(request, accepted=True)
+    assert s.pending is None and s.is_current(request, TRADE)
+    assert s.propose(session) is None and kt.capabilities(broker) == original
+    assert not s.is_current(request, OTHER)
+    assert s.disconnect(session, now_ms=5).retry_at_ms is None
+    assert not s.is_current(request, TRADE)
+
+
+def test_venues_and_channels_do_not_collapse():
+    s = SubscriptionState("ls", environment="live", capacity=4)
+    topics = (TRADE, BOOK, replace(TRADE, venue="NXT"), replace(TRADE, venue="BROKER_COMPOSITE"))
+    for topic in topics:
+        s.subscribe(topic)
+    session = start(s)
+    change = s.propose(session)
+    s.acknowledge(change, accepted=True)
+    s.unsubscribe(TRADE)
+    s.unsubscribe(TRADE)
+    remove = s.propose(session)
+    assert remove.removed == (TRADE,) and remove.added == ()
+    assert not s.is_current(change, TRADE)
+    assert all(s.is_current(change, topic) for topic in topics[1:])
+    s.acknowledge(remove, accepted=True)
+    assert set(s.active) == set(topics[1:])
+    assert not s.is_current(change, BOOK) and s.is_current(remove, BOOK)
+
+
+def test_change_in_flight_cannot_overwrite_later_intent():
+    s = state()
+    session = start(s)
+    s.subscribe(TRADE)
+    first = s.propose(session)
+    s.unsubscribe(TRADE)
+    s.subscribe(BOOK)
+    with pytest.raises(kt.InvalidParameter, match="pending"):
+        s.propose(session)
+    s.acknowledge(first, accepted=True)
+    assert s.active == (TRADE,) and s.desired == (BOOK,)
+    assert not s.is_current(first, TRADE)
+    second = s.propose(session)
+    assert second.added == (BOOK,) and second.removed == (TRADE,)
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        s.acknowledge(first, accepted=True)
+    assert s.pending is second
+    s.acknowledge(second, accepted=False)
+    assert s.active == (TRADE,) and s.desired == (BOOK,) and s.pending is None
+    third = s.propose(session)
+    assert third.revision > second.revision
+    s.acknowledge(third, accepted=True)
+    assert s.active == (BOOK,)
+    s.unsubscribe(BOOK)
+    removal = s.propose(session)
+    s.subscribe(BOOK)
+    assert not s.is_current(third, BOOK)
+    s.acknowledge(removal, accepted=True)
+    assert s.active == ()
+    assert s.propose(session).added == (BOOK,)
+
+
+def test_reconnect_invalidates_active_and_pending_and_resumes_latest_only():
+    s = state()
+    previous = start(s)
+    s.subscribe(TRADE)
+    first = s.propose(previous)
+    s.acknowledge(first, accepted=True)
+    s.subscribe(BOOK)
+    pending = s.propose(previous)
+    gap = s.disconnect(previous, now_ms=30)
+    assert gap.previously_active == (TRADE,) and gap.pending is pending and gap.retry_at_ms == 40
+    assert s.active == () and s.pending is None and not s.is_current(first, TRADE)
+    s.unsubscribe(TRADE)
+    s.subscribe(OTHER)
+    with pytest.raises(kt.RateLimitExceeded, match="backoff"):
+        s.begin(now_ms=39)
+    current = s.begin(now_ms=40)
+    assert current.generation == 2
+    with pytest.raises(kt.InvalidParameter, match="not_ready"):
+        s.propose(current)
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        s.ready(previous)
+    s.ready(current)
+    resumed = s.propose(current)
+    assert set(resumed.added) == {BOOK, OTHER} and resumed.removed == ()
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        s.acknowledge(pending, accepted=True)
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        s.disconnect(previous, now_ms=100)
+    assert s.last_gap is gap and s.pending is resumed
+    s.acknowledge(resumed, accepted=True)
+    assert set(s.active) == {BOOK, OTHER}
+    assert s.disconnect(current, now_ms=41).retry_at_ms == 61
+    failed = s.begin(now_ms=61)
+    assert s.disconnect(failed, now_ms=61).retry_at_ms is None
+    with pytest.raises(kt.RateLimitExceeded, match="budget"):
+        s.begin(now_ms=10**9)
+
+
+def test_identical_labels_never_share_sessions_or_revisions():
+    a, b = state(), state()
+    sa, sb = start(a), start(b)
+    a.subscribe(TRADE)
+    b.subscribe(TRADE)
+    ca, cb = a.propose(sa), b.propose(sb)
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        b.disconnect(sa, now_ms=1)
+    for stale in (ca, replace(cb), None):
+        with pytest.raises(kt.InvalidParameter, match="stale"):
+            b.acknowledge(stale, accepted=True)
+    for unknown in (1, 0, "", None):
+        with pytest.raises(kt.InvalidParameter, match="invalid_subscription_ack"):
+            b.acknowledge(cb, accepted=unknown)
+    assert b.pending is cb
+    b.acknowledge(cb, accepted=True)
+    assert not b.is_current(ca, TRADE)
+    with pytest.raises(kt.InvalidParameter, match="stale"):
+        b.acknowledge(cb, accepted=True)
+
+
+def test_immutable_snapshots_and_final_close():
+    s = state()
+    s.subscribe(BOOK)
+    session = start(s)
+    change = s.propose(session)
+    with pytest.raises(FrozenInstanceError):
+        change.revision = 99
+    for action in (copy.copy, copy.deepcopy, pickle.dumps):
+        with pytest.raises(TypeError):
+            action(s)
+    s.close()
+    s.close()
+    assert s.closed and s.active == s.desired == () and s.pending is s.last_gap is None
+    for action in (
+        lambda: s.begin(now_ms=0), lambda: s.ready(session), lambda: s.subscribe(BOOK),
+        lambda: s.unsubscribe(BOOK), lambda: s.acknowledge(change, accepted=True),
+        lambda: s.propose(session), lambda: s.disconnect(session, now_ms=0),
+    ):
+        with pytest.raises(kt.ClientClosed):
+            action()
+
+
+def test_bad_inputs_and_unknown_channels_do_not_echo_or_change_state():
+    marker = "SYNTHETIC_PRIVATE"
+    for field in ("channel", "symbol", "venue"):
+        for value in (marker, None, True, [], "positions", "fills", "orders"):
+            with pytest.raises(kt.KTradeLinkError) as caught:
+                replace(TRADE, **{field: value})
+            assert marker not in repr(caught.value)
+    for field, values in (
+        ("broker", (None, marker)), ("environment", (marker, None, "simulation")),
+        ("capacity", (True, 0, -1, 2.5)), ("backoff_ms", ([1], (False,), (-1,), (0,))),
+    ):
+        for value in values:
+            args = dict(broker="kis", environment="live", capacity=1)
+            with pytest.raises(kt.InvalidParameter) as caught:
+                SubscriptionState(**{**args, field: value})
+            assert marker not in repr(caught.value)
+    s = state()
+    for action in (s.subscribe, s.unsubscribe):
+        with pytest.raises(kt.InvalidParameter):
+            action(marker)
+    session = s.begin(now_ms=12)
+    with pytest.raises(kt.InvalidParameter):
+        s.begin(now_ms=12)
+    for t in (None, 11, 12.0, False):
+        with pytest.raises(kt.InvalidParameter):
+            s.disconnect(session, now_ms=t)
+    s.ready(session)
+    with pytest.raises(kt.InvalidParameter):
+        s.ready(session)
+    assert s.pending is s.last_gap is None and s.active == s.desired == ()
+
+
+def test_seeded_membership_transitions():
+    rng = random.Random(58)
+    s = state()
+    session = start(s)
+    desired, active = set(), set()
+    pending = None
+    for _ in range(400):
+        topic = rng.choice((TRADE, OTHER, BOOK))
+        if rng.choice((True, False)):
+            desired.add(topic)
+            s.subscribe(topic)
+        else:
+            desired.discard(topic)
+            s.unsubscribe(topic)
+        if pending is None:
+            pending = s.propose(session)
+            if pending is not None:
+                assert set(pending.added) == desired - active
+                assert set(pending.removed) == active - desired
+        elif rng.choice((True, False)):
+            accepted = rng.choice((True, False))
+            if accepted:
+                active = set(pending.desired)
+            s.acknowledge(pending, accepted=accepted)
+            pending = None
+        assert set(s.active) == active and set(s.desired) == desired
