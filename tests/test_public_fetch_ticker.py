@@ -63,7 +63,7 @@ HOSTS = {
 }
 QUOTE_TARGETS = {
     "kis": ("GET", "/uapi/domestic-stock/v1/quotations/inquire-price"
-                   "?fid_cond_mrkt_div_code=J&fid_input_iscd=005930"),
+                   "?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=005930"),
     "kiwoom": ("POST", "/api/dostk/stkinfo"),
     "ls": ("POST", "/stock/market-data"),
 }
@@ -405,7 +405,7 @@ def test_kis_sends_an_alphanumeric_symbol_verbatim(symbol, clock, monkeypatch, n
     assert (ticker.symbol, ticker.venue, ticker.broker) == (symbol, "KRX", "kis")
     assert quote_conn.request.call_args.args == (
         "GET", "/uapi/domestic-stock/v1/quotations/inquire-price"
-               f"?fid_cond_mrkt_div_code=J&fid_input_iscd={symbol}")
+               f"?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD={symbol}")
 
 
 @pytest.mark.parametrize("venue,error", [
@@ -502,6 +502,9 @@ def test_success_sends_one_token_and_one_quote(broker, environment, clock, monke
     assert headers["authorization"] == f"Bearer {TOKEN}"
     if broker == "kis":
         assert (headers["appkey"], headers["appsecret"]) == (KEY, SECRET)
+        assert (headers["tr_id"], headers["custtype"], headers["tr_cont"]) == (
+            "FHKST01010100", "P", "",
+        )
     for secret in SECRETS:
         assert secret not in repr(ticker) and secret not in caplog.text
 

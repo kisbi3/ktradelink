@@ -32,6 +32,8 @@ from ktradelink._request_plan import AuthRequirements
 KST = timezone(timedelta(hours=9))
 # Library sanity bound, NOT a publisher limit: the LS example shows 86400 s.
 MAX_RELATIVE_LIFETIME_S = 7 * 24 * 60 * 60
+# KIS portal documents 24 hours and possible reuse of an earlier token.
+KIS_MAX_LIFETIME_S = 24 * 60 * 60
 # DB API guide token detail: valid for 24 hours from issue (개인/법인).
 DB_MAX_LIFETIME_S = 24 * 60 * 60
 # DB token response keys: the API guide example (`access_token`, `scope`,
@@ -131,7 +133,8 @@ def save_example_token_response(
 
     Uses publisher example expiration fields, not an inferred TTL. KIS's
     sample has a naive timestamp: a caller must explicitly supply its fixed
-    timezone interpretation; synthetic fixture context is not live evidence.
+    timezone interpretation. When KIS also supplies seconds, use those
+    only to shorten the lease. Never use them to infer a fresh issue.
     Only a response that ``HttpsTransport`` itself received is cached
     (``UNATTESTED`` otherwise). LS returns a relative lifetime in seconds; the
     lease expires that long after the transport's own clock reading taken
@@ -199,6 +202,7 @@ def save_example_token_response(
 
     expires = None
     lifetime_s = None
+    kis_cap_s = None
     date_format = None
     expiry_text = None
     try:
@@ -265,6 +269,8 @@ def save_example_token_response(
             expiry_text = payload["access_token_token_expired"]
             if type(expiry_text) is not str:
                 raise ValueError("invalid token expiry")
+            if "expires_in" in payload:
+                kis_cap_s = _json_int_seconds(payload["expires_in"], KIS_MAX_LIFETIME_S)
             date_format = "%Y-%m-%d %H:%M:%S"
             expires = datetime.strptime(expiry_text, date_format)
         elif identity.broker == "kiwoom":
@@ -319,6 +325,10 @@ def save_example_token_response(
             expires_at_ms = int(expires.replace(tzinfo=expiry_timezone).timestamp() * 1000)
         except (ValueError, OverflowError, OSError):
             expires_at_ms = -1
+        if kis_cap_s is not None:
+            # A reissued KIS token can be older than this request. Neither
+            # its relative field nor response latency can extend the date.
+            expires_at_ms = min(expires_at_ms, attestation.send_start_ms + kis_cap_s * 1000)
     if identity.broker == "db":
         # Recorded before any refusal below: the gateway issued this token
         # whether or not this call caches it.

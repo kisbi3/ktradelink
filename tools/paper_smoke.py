@@ -19,7 +19,7 @@ from ktradelink._request_plan import (
     authentication_requirements,
     plan_ticker_request,
 )
-from ktradelink.diagnostics import diagnose
+from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import OrderBook, Ticker
 
@@ -99,24 +99,15 @@ def _route_ready(broker: str, book: bool) -> bool:
         != (broker, "paper", origin, "json")
     ):
         return False
-    if broker == "kis" and book:
-        return (
-            auth.token_path == "/oauth2/tokenP"
-            and plan.method == "GET"
-            and plan.path == "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn"
-            and plan.query == (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", "005930"))
-            and plan.public_headers == (
-                ("tr_id", "FHKST01010200"), ("custtype", "P"), ("tr_cont", ""),
-            )
-            and plan.json_body is None
-        )
     if broker == "kis":
+        route = "inquire-asking-price-exp-ccn" if book else "inquire-price"
+        tr_id = "FHKST01010200" if book else "FHKST01010100"
         return (
             auth.token_path == "/oauth2/tokenP"
             and plan.method == "GET"
-            and plan.path == "/uapi/domestic-stock/v1/quotations/inquire-price"
-            and plan.query == (("fid_cond_mrkt_div_code", "J"), ("fid_input_iscd", "005930"))
-            and plan.public_headers == (("tr_id", "FHKST01010100"),)
+            and plan.path == f"/uapi/domestic-stock/v1/quotations/{route}"
+            and plan.query == (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", "005930"))
+            and plan.public_headers == (("tr_id", tr_id), ("custtype", "P"), ("tr_cont", ""))
             and plan.json_body is None
         )
     return (
@@ -213,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         report = diagnose(error)
         print(f"failed category={report.category} stage={report.stage} "
-              f"delivery={report.delivery} code={report.code or 'unknown'}")
+              f"delivery={report.delivery} code={report.code or 'unknown'} next={recovery_hint(report)}")
         return 1
 
 

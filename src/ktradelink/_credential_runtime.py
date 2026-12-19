@@ -261,6 +261,22 @@ class InMemoryTokenCache:
         self, provider: InMemoryCredentialProvider, identity: CredentialIdentity,
         *, now_ms: int, min_remaining_ms: int = 0,
     ) -> BearerLease:
+        return self._lookup(provider, identity, now_ms, min_remaining_ms, evict=True)
+
+    def peek(
+        self, provider: InMemoryCredentialProvider, identity: CredentialIdentity,
+        *, now_ms: int, min_remaining_ms: int,
+    ) -> BearerLease | None:
+        """Check the lease without evicting it during a local status read."""
+        try:
+            return self._lookup(provider, identity, now_ms, min_remaining_ms, evict=False)
+        except CredentialError:
+            return None
+
+    def _lookup(
+        self, provider: InMemoryCredentialProvider, identity: CredentialIdentity,
+        now_ms: int, min_remaining_ms: int, *, evict: bool,
+    ) -> BearerLease:
         if type(provider) is not InMemoryCredentialProvider:
             raise CredentialError(CredentialFailure.INVALID)
         _nonnegative(now_ms)
@@ -275,9 +291,10 @@ class InMemoryTokenCache:
                     or now_ms + min_remaining_ms >= lease.expires_at_ms
                     or (self._deadlines is not None and monotonic_ns()
                         + min_remaining_ms * 1_000_000 >= self._deadlines[cache_key])):
-                del self._entries[cache_key]  # same lock: this is the judged lease
-                if self._deadlines is not None:
-                    del self._deadlines[cache_key]
+                if evict:
+                    del self._entries[cache_key]  # same lock: this is the judged lease
+                    if self._deadlines is not None:
+                        del self._deadlines[cache_key]
                 missing = True
             else:
                 missing = False

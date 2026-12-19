@@ -12,6 +12,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import engine
+from ktradelink.catalog import Listing
 from ktradelink.engine import BrokerEngine, TickerResult
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 from tests import test_load_markets as listings
@@ -20,6 +21,7 @@ from tests import test_public_fetch_ohlcv as daily
 from tests import test_public_fetch_order_book as books
 from tests.test_public_db_toss import DB_QUOTE, DB_TOKEN, TOSS_QUOTE, TOSS_TOKEN
 from tests.test_public_fetch_ticker import (
+    ABS_EXPIRY_MS,
     HOSTS,
     KST_TEST_OFFSET,
     NOW_MS,
@@ -298,3 +300,82 @@ def test_live_and_paper_instances_do_not_share_tokens_or_pacing(monkeypatch, nat
     assert [c.args[0] for c in factory.call_args_list] == [
         HOSTS["kiwoom", env][0] for env in ("paper", "paper", "live", "live")
     ]
+
+
+def test_session_status_is_local_immutable_and_scoped():
+    with BrokerEngine(environment="paper") as scope:
+        with pytest.raises(kt.InvalidParameter):
+            scope.status("kiwoom")
+        add(scope, "kiwoom", enabled=False)
+        snapshot = scope.status("kiwoom")
+        assert snapshot == engine.SessionStatus("kiwoom", "paper", False, False)
+        with pytest.raises(FrozenInstanceError):
+            snapshot.network_enabled = True
+        with pytest.raises(kt.NetworkDisabled):
+            scope.fetch_listing_ticker(Listing("kiwoom", "paper", "KOSPI", SYMBOL, "KRX"))
+    with pytest.raises(kt.ClientClosed):
+        scope.status("kiwoom")
+
+
+@pytest.mark.parametrize(("row", "error"), [
+    (None, kt.InvalidParameter),
+    (Listing("kiwoom", "live", "KOSPI", SYMBOL, "KRX"), kt.UnsupportedCapability),
+    (Listing("kiwoom", "paper", "KOSPI", SYMBOL), kt.InvalidVenue),
+    (Listing("kiwoom", "paper", "KOSDAQ", SYMBOL, "NXT"), kt.UnsupportedCapability),
+    (Listing("kiwoom", "paper", "KOSPI", SYMBOL, "BROKER_COMPOSITE"), kt.UnsupportedCapability),
+    (Listing("kis", "paper", "KOSPI", SYMBOL, "KRX"), kt.InvalidParameter),
+])
+def test_listing_preserves_venue_environment_and_registration(row, error):
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kiwoom")
+        with pytest.raises(error):
+            scope.fetch_listing_ticker(row)
+
+
+def test_session_snapshot_never_issues_refreshes_or_evicts(monkeypatch, native, offline):
+    clock = Clock(NOW_MS)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", clock)
+    factory = serve(monkeypatch, response(TOKENS["kiwoom"]), response(QUOTES["kiwoom"]),
+                    response(QUOTES["kiwoom"]))
+    row = Listing("kiwoom", "paper", "KOSPI", SYMBOL, "KRX")
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kiwoom")
+        assert scope.status("kiwoom") == engine.SessionStatus("kiwoom", "paper", True, False)
+        factory.assert_not_called()
+        assert scope.fetch_listing_ticker(row).symbol == SYMBOL
+        snapshot = scope.status("kiwoom")
+        assert snapshot.token_reusable and "SYNTHETIC" not in repr(snapshot)
+        offline.now += 400_000_000
+        scope.fetch_listing_ticker(row)
+        cache = scope._clients["kiwoom"]._cache
+        entries = cache._entries.copy()
+        assert len(entries) == 1
+        clock.now = ABS_EXPIRY_MS - 60_000
+        assert not scope.status("kiwoom").token_reusable
+        assert cache._entries == entries
+        assert factory.call_count == 3
+
+
+def test_toss_session_status_checks_latest_issuance_without_mutation(monkeypatch, native, offline):
+    budget = engine.SharedRequestBudget()
+    replacement = dict(TOSS_TOKEN, access_token="SYNTHETIC_REPLACEMENT")
+    factory = serve(monkeypatch, response(TOSS_TOKEN), response(TOSS_QUOTE),
+                    response(replacement), response(TOSS_QUOTE))
+    with (BrokerEngine(environment="live", request_budget=budget) as first,
+          BrokerEngine(environment="live", request_budget=budget) as second):
+        for scope in (first, second):
+            add(scope, "toss")
+            scope.fetch_ticker("toss", SYMBOL)
+            assert scope.status("toss").token_reusable
+            offline.now += 1_000_000_000
+        cache = first._clients["toss"]._cache
+        entries = cache._entries.copy()
+        assert len(entries) == 1
+        assert not first.status("toss").token_reusable
+        assert cache._entries == entries
+        assert second.status("toss").token_reusable
+        assert factory.call_count == 4
+        with pytest.raises(kt.TransportError, match="token_invalid_before_send") as exc:
+            first.fetch_ticker("toss", SYMBOL)
+        assert exc.value.delivery is kt.DeliveryState.NOT_SENT
+        assert factory.call_count == 4

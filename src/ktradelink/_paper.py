@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from ktradelink._candle_plan import _checked_iso_date
-from ktradelink._public_client import DOCUMENTED_CANDIDATE, KNOWN_BROKERS, capabilities
+from ktradelink._public_client import DOCUMENTED_CANDIDATE, KNOWN_BROKERS, _capability
 from ktradelink._request_plan import (
     QuotePlanUnavailable,
     _checked_symbol,
@@ -60,10 +60,9 @@ def paper_profile(broker: str, method: str = "fetch_ticker") -> PaperProfile:
         return PaperProfile(broker, method, "blocked", "paper_method_not_reviewed")
 
     expected, _ = _CANDIDATES[broker]
-    if not any(
-        (item.broker, item.environment, item.method, item.venue, item.state)
-        == (broker, "paper", method, "KRX", DOCUMENTED_CANDIDATE)
-        for item in capabilities(broker)
+    item = _capability(broker, "paper", method)
+    if (item.broker, item.environment, item.method, item.venue, item.state) != (
+        broker, "paper", method, "KRX", DOCUMENTED_CANDIDATE
     ):
         return PaperProfile(broker, method, "blocked", "paper_capability_unavailable")
     auth = authentication_requirements(broker, environment="paper")

@@ -62,3 +62,37 @@ def diagnose(error: Exception) -> Diagnostic:
         delivery.value if type(delivery) is errors.DeliveryState else "unknown",
         reason if type(reason) is str and reason in _REASONS else None,
     )
+
+
+_ACTIONS = {
+    "broker_ip_mismatch": "check_registered_ip",
+    "broker_credentials_rejected": "check_credentials_and_environment",
+    "broker_environment_mismatch": "check_environment",
+    "broker_paper_route_unsupported": "check_paper_support",
+    "broker_device_authentication_failed": "check_device_registration",
+    "meritz_explicit_device_required": "check_device_registration",
+    "broker_token_expired": "check_session",
+    "broker_token_rejected": "check_session",
+    "token_response_invalid_or_unverified": "check_token_contract",
+    "token_reissued_with_unverifiable_expiry": "check_token_contract",
+    "quote_signed_price": "verify_price_sign",
+    "quote_signed_zero": "verify_zero_price",
+    "quote_provenance_mismatch": "check_response_source",
+    "quote_symbol_unverified": "check_response_source",
+    "quote_api_id_mismatch": "check_response_source",
+    "local_rate_limit": "check_request_budget",
+    "http_rate_limited": "check_request_budget",
+    "broker_rate_limit_exceeded": "check_request_budget",
+    "native_decoder_unavailable": "check_native_install",
+}
+
+
+def recovery_hint(report: Diagnostic) -> str:
+    """A fixed action code for an operator. Never retry or echo upstream text."""
+    if type(report) is not Diagnostic:
+        return "review_failure"
+    if type(report.delivery) is not str or report.delivery not in ("not_sent", "response_received"):
+        return "verify_delivery_before_retry"
+    if type(report.code) is str and report.code in _ACTIONS:
+        return _ACTIONS[report.code]
+    return "review_failure"

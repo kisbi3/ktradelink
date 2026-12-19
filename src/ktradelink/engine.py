@@ -8,18 +8,31 @@ from threading import Lock
 from typing import Never, Self, SupportsIndex
 
 import ktradelink as kt
+from ktradelink._pacing import SharedRequestBudget
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import (
     DOCUMENTED_CANDIDATE,
     ENVIRONMENTS,
     KNOWN_BROKERS,
+    _capability,
     _check_symbol,
     _check_venue,
 )
+from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 
-__all__ = ["BrokerEngine", "TickerResult"]
+__all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionStatus:
+    """Local indicators only. No connectivity, expiry time or credential data."""
+
+    broker: str
+    environment: str
+    network_enabled: bool
+    token_reusable: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +67,12 @@ def _check_route(broker: str, environment: str, method: str) -> None:
             broker, "paper", method, DOCUMENTED_CANDIDATE
         ):
             raise kt.UnsupportedCapability("broker_paper_route_unsupported")
-    elif not any(row.environment == environment and row.method == method
-                 and row.state == DOCUMENTED_CANDIDATE for row in kt.capabilities(broker)):
-        raise kt.UnsupportedCapability("broker_method_not_enabled")
+    else:
+        row = _capability(broker, environment, method)
+        if (row.broker, row.environment, row.method, row.state) != (
+            broker, environment, method, DOCUMENTED_CANDIDATE
+        ):
+            raise kt.UnsupportedCapability("broker_method_not_enabled")
 
 
 class BrokerEngine:
@@ -67,13 +83,18 @@ class BrokerEngine:
     select another broker implicitly. Use as a context manager.
     """
 
-    __slots__ = ("_clients", "_closed", "_deadline_ms", "_environment", "_lock", "_pid")
+    __slots__ = ("_clients", "_closed", "_deadline_ms", "_environment", "_lock", "_pid",
+                 "_budget")
 
-    def __init__(self, *, environment: str, deadline_ms: int = 10_000):
+    def __init__(self, *, environment: str, deadline_ms: int = 10_000,
+                 request_budget: SharedRequestBudget | None = None):
         if type(environment) is not str or environment not in ENVIRONMENTS:
             raise kt.InvalidParameter("unknown_environment")
         if type(deadline_ms) is not int or not 1 <= deadline_ms <= 60_000:
             raise kt.InvalidParameter("invalid_deadline_ms")
+        if request_budget is not None and type(request_budget) is not SharedRequestBudget:
+            raise kt.InvalidParameter("invalid_shared_request_budget")
+        self._budget = request_budget
         self._environment = environment
         self._deadline_ms = deadline_ms
         self._clients: dict[str, kt.BrokerClient] = {}
@@ -144,7 +165,7 @@ class BrokerEngine:
                 broker, environment=self.environment, credentials=credentials,
                 allow_network=allow_network, accept_unverified=accept_unverified,
                 kis_expiry_timezone=kis_expiry_timezone, rate_limit=True,
-                deadline_ms=self._deadline_ms,
+                deadline_ms=self._deadline_ms, request_budget=self._budget,
                 db_production_key_acknowledged=db_production_key_acknowledged,
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
             )
@@ -166,6 +187,21 @@ class BrokerEngine:
             if client.broker != broker or client.environment != self.environment:
                 raise kt.UnsupportedCapability("broker_environment_mismatch")
             return client
+
+    def status(self, broker: str) -> SessionStatus:
+        """Inspect one local session without authenticating or testing the gateway."""
+        client = self._client(broker, "fetch_ticker")
+        return SessionStatus(broker, self.environment, client.network_enabled, client._token_ready())
+
+    def fetch_listing_ticker(self, listing: Listing) -> Ticker:
+        """Require the caller's exact environment and independently specified venue."""
+        if type(listing) is not Listing:
+            raise kt.InvalidParameter("listing_required")
+        if listing.environment != self.environment:
+            raise kt.UnsupportedCapability("broker_environment_mismatch")
+        if listing.venue is None:
+            raise kt.InvalidVenue("listing_venue_required")
+        return self.fetch_ticker(listing.broker, listing.symbol, venue=listing.venue)
 
     def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:

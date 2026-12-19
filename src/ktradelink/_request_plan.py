@@ -130,7 +130,7 @@ def authentication_requirements(broker: str, *, environment: str) -> AuthRequire
         token_path = "/oauth2/tokenP"
         request_format = "json"
         names = ("appkey", "appsecret")
-        header_names = ("authorization", "appkey", "appsecret")
+        header_names: tuple[str, ...] = ("authorization", "appkey", "appsecret")
         scope = None
     elif broker == "kiwoom":
         token_path = "/oauth2/token"
@@ -200,8 +200,9 @@ def plan_ticker_request(
 
     if broker == "kis":
         path = "/uapi/domestic-stock/v1/quotations/inquire-price"
-        query = (("fid_cond_mrkt_div_code", "J"), ("fid_input_iscd", code))
-        public_headers = (("tr_id", "FHKST01010100"),)
+        query = (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", code))
+        # KIS open-trading-api f098dc73: customer request, first page.
+        public_headers = (("tr_id", "FHKST01010100"), ("custtype", "P"), ("tr_cont", ""))
     elif broker == "kiwoom":
         method = "POST"
         path = "/api/dostk/stkinfo"

@@ -37,3 +37,45 @@ class WritePacer:
             if reserve:
                 self._next_ns[group] = now + interval * 1_000_000
             return True
+
+
+class SharedRequestBudget:
+    """Optional admission clock shared by cooperating engines on the same host.
+
+    Create once in the parent and pass it when starting child processes. Only
+    monotonic deadlines and locks are shared, never a client, key or token.
+    One budget covers all participating keys per broker/environment/group.
+    """
+
+    __slots__ = ("_slots",)
+
+    def __init__(self) -> None:
+        # Spawn-context locks also work with fork. Creating a default engine
+        # allocates no IPC objects and does not choose a global start method.
+        from multiprocessing import get_context
+
+        context = get_context("spawn")
+        extra_groups: dict[str, tuple[str, ...]] = {"db": ("hoga",), "toss": ("stocks",)}
+        self._slots = {
+            (broker, environment, group): (context.Lock(), context.RawValue("q", 0))
+            for broker in _QUOTE_MS
+            for environment in ("live", "paper")
+            for group in ("token", "quote", *extra_groups.get(broker, ()))
+        }
+
+    def allows(self, broker: str, environment: str, purpose: str, path: str,
+               *, reserve: bool = False) -> bool:
+        group, interval = _policy(broker, environment, purpose, path)
+        lock, deadline = self._slots[broker, environment, group]
+        # Fail closed even if another process exits while owning a slot.
+        if not lock.acquire(False):
+            return False
+        try:
+            now = monotonic_ns()
+            if now < deadline.value:
+                return False
+            if reserve:
+                deadline.value = now + interval * 1_000_000
+            return True
+        finally:
+            lock.release()

@@ -169,7 +169,7 @@ def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, of
     runner.kt.connect.assert_called_once_with(
         broker, environment="paper", credentials=credentials,
         kis_expiry_timezone=None if offset is None else timezone(timedelta(minutes=offset)),
-        allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
+        allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000, request_budget=None,
         db_production_key_acknowledged=False, db_no_prior_token_acknowledged=False,
     )
     client.fetch_ticker.assert_called_once_with("005930", venue="KRX", params=None)
@@ -211,6 +211,7 @@ def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):
     output = _output(capsys)
     if isinstance(error, kt.TransportError):
         assert "stage=token delivery=may_have_been_sent" in output
+        assert "next=verify_delivery_before_retry" in output
     if isinstance(error, kt.ResponseSchemaError):
         assert "stage=quote delivery=response_received" in output
     fetch.assert_called_once()
@@ -344,3 +345,20 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
         ("kis", False): "/uapi/domestic-stock/v1/quotations/inquire-price",
         ("kis", True): "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn",
     }[broker, book]
+
+
+@pytest.mark.parametrize("drift", ["legacy_query", "missing_headers", "wrong_customer"])
+def test_kis_smoke_rejects_outdated_or_unreviewed_ticker_shape(runner, capsys, drift):
+    plan = runner.plan_ticker_request("kis", "005930", environment="paper", venue="KRX")
+    if drift == "legacy_query":
+        plan = replace(plan, query=tuple((field.lower(), value) for field, value in plan.query))
+    elif drift == "missing_headers":
+        plan = replace(plan, public_headers=(("tr_id", "FHKST01010100"),))
+    else:
+        plan = replace(plan, public_headers=(
+            ("tr_id", "FHKST01010100"), ("custtype", "B"), ("tr_cont", ""),
+        ))
+    runner.plan_ticker_request = Mock(return_value=plan)
+    assert runner.main([*_KIS, "--kis-expiry-offset=+00:00"]) == 1
+    assert "paper_route_mismatch" in _output(capsys)
+    _not_prompted(runner)

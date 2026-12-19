@@ -49,6 +49,7 @@ from ktradelink._order_book_plan import (
     decode_offline_order_book_response,
     plan_order_book_request,
 )
+from ktradelink._pacing import SharedRequestBudget
 from ktradelink._request_plan import (
     QuotePlanUnavailable,
     QuoteRequestPlan,
@@ -89,6 +90,14 @@ TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
 _SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE")
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
+_KIWOOM_TICKER_PRICES = ("cur_prc", "open_pric", "high_pric", "low_pric")
+_KIWOOM_BOOK_PRICES = ("sel_fpr_bid", "buy_fpr_bid") + tuple(
+    f"{side}_{rank}th_pre_bid"
+    for rank in range(2, ORDER_BOOK_DEPTH + 1)
+    for side in ("sel", "buy")
+)
+_SIGNED_PRICE = re.compile(r"[+-][0-9]+(?:[.][0-9]+)?")
+_SIGNED_ZERO = re.compile(r"[+-]0+(?:[.]0+)?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,7 +338,8 @@ def _no_constant(_value: str) -> None:
 
 
 def _status_failure(
-    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None = None,
+    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None,
+    quote_api_matched: bool,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -383,16 +393,23 @@ def _status_failure(
         if type(echo) is not str or echo != ticker_symbol:
             return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
                                         stage="quote"), False)
-        if broker == "kiwoom":
-            # Preserve the distinction for offline diagnosis. Do not infer
-            # whether the sign denotes a move, a negative value or a sentinel.
-            for field in ("cur_prc", "open_pric", "high_pric", "low_pric"):
-                price = root.get(field)
-                if type(price) is str and re.fullmatch(r"[+-][0-9]+(?:[.][0-9]+)?", price):
-                    zero = re.fullmatch(r"[+-]0+(?:[.]0+)?", price)
-                    reason = "quote_signed_zero" if zero else "quote_signed_price"
-                    return (ResponseSchemaError(reason, delivery=received, stage="quote",
-                                                detail=f"{field}: InvalidPrice"), False)
+    if broker == "kiwoom" and quote_api_matched is True:
+        # The field tables allow signed text but do not define its meaning.
+        # Check the entire source depth, including levels beyond the output cap.
+        fields: tuple[str, ...]
+        if ticker_symbol is not None:
+            fields = _KIWOOM_TICKER_PRICES
+        elif profile is _FETCH_ORDER_BOOK["kiwoom"]:
+            fields = _KIWOOM_BOOK_PRICES
+        else:
+            return None
+        for field in fields:
+            price = root.get(field)
+            if (type(price) is str and price.startswith(("+", "-"))
+                    and _SIGNED_PRICE.fullmatch(price)):
+                reason = "quote_signed_zero" if _SIGNED_ZERO.fullmatch(price) else "quote_signed_price"
+                return (ResponseSchemaError(reason, delivery=received, stage="quote",
+                                            detail=f"{field}: InvalidPrice"), False)
     return None
 
 
@@ -563,7 +580,8 @@ class BrokerClient:
                  *, allow_network: bool, timeout_ms: int,
                  kis_expiry_timezone: timezone | None, deadline_ms: int | None = None,
                  db_production_key_acknowledged: bool = False,
-                 db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False):
+                 db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
+                 request_budget: SharedRequestBudget | None = None):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -573,7 +591,7 @@ class BrokerClient:
         self._provider.put(self._identity, pair)
         self._cache = InMemoryTokenCache(bound_elapsed=True)
         self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms,
-                                         rate_limit=rate_limit)
+                                         rate_limit=rate_limit, request_budget=request_budget)
         self._deadline_ms = deadline_ms
         self._network = allow_network
         self._kis_tz = kis_expiry_timezone
@@ -806,6 +824,20 @@ class BrokerClient:
         if not self._network:
             raise NetworkDisabled("network_not_enabled")
 
+    def _token_ready(self) -> bool:
+        """Local status snapshot. Never refresh or mutate a lease here."""
+        if self._closed or not self._network or self._token_owner_pid != getpid():
+            return False
+        lease = self._cache.peek(
+            self._provider, self._identity, now_ms=_now_ms("token"),
+            min_remaining_ms=TOKEN_REUSE_MARGIN_MS,
+        )
+        if lease is None:
+            return False
+        return self._broker != "toss" or _transport._toss_token_write_is_latest(
+            lease.snapshot.pair, lease.issue_sequence,
+        )
+
     def _reusable_token(self) -> bool:
         now = _now_ms("token")
         try:
@@ -952,6 +984,7 @@ class BrokerClient:
         status_result = _status_failure(
             self._broker, profile, text,
             ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+            quote_api_matched=response.quote_api_matched,
         )
         if status_result is not None:
             failure, drop_token = status_result
@@ -1019,6 +1052,7 @@ def connect(
     deadline_ms: int | None = None,
     db_production_key_acknowledged: bool = False,
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
+    request_budget: SharedRequestBudget | None = None,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -1033,6 +1067,8 @@ def connect(
     - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
       before network opt-in. No device information is collected by the SDK.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
+    - Optional ``request_budget`` coordinates paced writes with other clients
+      that explicitly use the same budget. Requires ``rate_limit=True``.
     - ``timeout_ms`` is a per-socket-operation timeout (1-60000), not a
       deadline for the whole call.
     - Optional ``deadline_ms`` (1-60000) shares one elapsed budget across
@@ -1051,6 +1087,10 @@ def connect(
             or type(db_production_key_acknowledged) is not bool
             or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool):
         raise InvalidParameter("flags_must_be_bool")
+    if request_budget is not None and (
+        type(request_budget) is not SharedRequestBudget or not rate_limit
+    ):
+        raise InvalidParameter("invalid_shared_request_budget")
     if credentials._pair.meritz_mac_address is not None and broker != "meritz":
         raise InvalidParameter("device_only_for_meritz")
     if allow_network and broker == "meritz" and credentials._pair.meritz_mac_address is None:
@@ -1078,4 +1118,5 @@ def connect(
         timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone, deadline_ms=deadline_ms,
         db_production_key_acknowledged=db_production_key_acknowledged,
         db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
+        request_budget=request_budget,
     )
