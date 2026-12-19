@@ -30,6 +30,9 @@ class OrderRef:
     local_id: UUID = field(repr=False)
 
     def __post_init__(self) -> None:
+        self._validate()
+
+    def _validate(self) -> None:
         if type(self.broker) is not str or self.broker not in KNOWN_BROKERS:
             raise InvalidParameter("unknown_broker")
         if type(self.environment) is not str or self.environment not in ENVIRONMENTS:
@@ -43,6 +46,16 @@ class OrderRef:
         if (type(self.local_id) is not UUID or type(getattr(self.local_id, "int", None)) is not int
                 or not 0 < self.local_id.int < (1 << 128)):
             raise InvalidParameter("invalid_local_order_reference")
+
+
+def _checked_ref(value: object, error: str, *, broker: str | None = None) -> OrderRef:
+    """Validate even restored references before comparing fields or looking up a venue."""
+    if type(value) is not OrderRef or not all(hasattr(value, key) for key in OrderRef.__slots__):
+        raise InvalidParameter(error)
+    value._validate()
+    if broker is not None and value.broker != broker:
+        raise InvalidParameter(error)
+    return value
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -61,17 +74,16 @@ class OrderIntent:
     target: OrderRef | None = None
 
     def __post_init__(self) -> None:
-        if type(self.ref) is not OrderRef:
-            raise InvalidParameter("invalid_order_reference")
+        ref = _checked_ref(self.ref, "invalid_order_reference")
         if type(self.action) is not str or self.action not in ("buy", "sell", "amend", "cancel"):
             raise InvalidParameter("invalid_order_action")
         if type(self.quantity) is not int or self.quantity <= 0:
             raise InvalidParameter("explicit_share_count_required")
         if self.action in ("amend", "cancel"):
-            target = self.target
-            if (type(target) is not OrderRef or target.local_id == self.ref.local_id
-                    or target.broker != self.ref.broker or target.environment != self.ref.environment
-                    or target.symbol != self.ref.symbol or target.venue != self.ref.venue):
+            target = _checked_ref(self.target, "invalid_order_target")
+            if (target.local_id == ref.local_id
+                    or target.broker != ref.broker or target.environment != ref.environment
+                    or target.symbol != ref.symbol or target.venue != ref.venue):
                 raise InvalidParameter("invalid_order_target")
         elif self.target is not None:
             raise InvalidParameter("new_order_cannot_target_prior_order")
@@ -118,7 +130,8 @@ class OrderReport:
     remaining: int | None = None
 
     def __post_init__(self) -> None:
-        if type(self.ref) is not OrderRef or type(self.status) is not OrderStatus:
+        _checked_ref(self.ref, "invalid_order_report")
+        if type(self.status) is not OrderStatus:
             raise InvalidParameter("invalid_order_report")
         total, filled, left = self.ordered, self.cumulative_filled, self.remaining
         for value in (total, filled, left):
@@ -162,8 +175,7 @@ def kis_daily_report(
     Caller must verify order identity, scope and venue independently. A
     successful query and even a zero remainder do not establish order status.
     """
-    if type(ref) is not OrderRef or ref.broker != "kis":
-        raise InvalidParameter("wrong_order_report_broker")
+    _checked_ref(ref, "wrong_order_report_broker", broker="kis")
     if type(rt_cd) is not str or rt_cd != "0":
         raise InvalidParameter("order_query_success_unconfirmed")
     if type(pdno) is not str or pdno != ref.symbol:
@@ -183,8 +195,7 @@ def kiwoom_unfilled_report(
     Only the documented receipt label is mapped. Never subtract the
     unfilled quantity from the original or treat cntr_qty as cumulative.
     """
-    if type(ref) is not OrderRef or ref.broker != "kiwoom":
-        raise InvalidParameter("wrong_order_report_broker")
+    _checked_ref(ref, "wrong_order_report_broker", broker="kiwoom")
     if type(return_code) is not int or return_code != 0:
         raise InvalidParameter("order_query_success_unconfirmed")
     if type(stk_cd) is not str or stk_cd != ref.symbol:
