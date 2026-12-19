@@ -31,11 +31,22 @@ assert request is not None and request.added == (trade,)
 state.acknowledge(request, accepted=True)
 assert state.is_current(request, trade)
 
+queued = state.tag_event(request, trade)
+assert queued is not None and state.is_current_event(queued)
+state.unsubscribe(trade)
+state.subscribe(trade)
+assert state.propose(first) is None
+assert state.is_current(request, trade)
+assert not state.is_current_event(queued)
+fresh = state.tag_event(request, trade)
+assert fresh is not None and state.is_current_event(fresh)
+
 state.subscribe(book)
 pending = state.propose(first)
 gap = state.disconnect(first, now_ms=500)
 assert gap.pending is pending and gap.previously_active == (trade,)
 assert gap.retry_at_ms == 10_500 and not state.is_current(request, trade)
+assert not state.is_current_event(fresh)
 
 state.unsubscribe(trade)
 second = state.begin(now_ms=10_500)
@@ -46,6 +57,29 @@ state.acknowledge(change, accepted=True)
 assert state.active == (book,)
 state.close()
 ```
+
+## 큐에서 오래된 이벤트 거르기
+
+`is_current(change, topic)`은 지금 유효한 구독인지 검사합니다. 예제처럼
+변경을 제안하기 전에 취소했다가 다시 선택하면 구독 목록에 차이가 없어
+이전 `change`가 여전히 유효합니다. 이때 취소 전에 쌓인 이벤트와 다시
+선택한 뒤 들어온 이벤트를 구분하려면 다음 두 단계를 사용하세요.
+
+1. 큐에 넣을 때 `tag_event(change, topic)`을 호출합니다. 반환값이
+   `None`이면 이벤트를 버립니다. 그 외에는 반환된 `StreamEventTag`
+   객체를 이벤트와 함께 보관합니다.
+2. 꺼낼 때 보관한 객체로 `is_current_event(tag)`를 호출합니다.
+   `False`이면 이벤트를 버립니다. 이 시점에 새 태그를 발급받으면
+   대기 중 일어난 구독 취소를 알아낼 수 없습니다.
+
+구독을 취소하면 해당 종목·시장·채널의 태그가 즉시 만료됩니다. 변경을
+거절한 뒤 다시 선택해도 만료된 태그가 되살아나지 않습니다. 다른 항목의
+태그는 유지되며, 전체 변경이 승인되거나 연결이 끊기거나 종료되면
+기존 태그가 모두 만료됩니다. 같은 항목의 연속된 이벤트는 태그 하나를
+공유합니다. 복사한 태그나 다른 상태 객체가 발급한 태그는 거절합니다.
+
+이 검사는 한 실행 흐름의 로컬 큐에만 적용됩니다. 큐에 넣기 전에
+지연된 데이터의 원래 시점이나 서버의 누락·중복은 판별할 수 없습니다.
 
 ## 상태를 해석하는 방법
 
@@ -65,9 +99,7 @@ state.close()
   불명확하면 `disconnect`로 현재 연결을 무효화합니다. 이 함수는 실제
   소켓을 닫거나 증권사의 세션을 초기화하지 않습니다.
 - 확인 응답에는 발급받은 변경 객체 자체를 전달합니다. 다른 연결의 응답,
-  복사본이나 중복 응답을 거절합니다. `is_current`는 로컬 큐에 넣을 때 붙인
-  변경 객체가 여전히 유효한지 검사합니다. 새 변경이 승인되면 기존 객체로
-  표시한 이벤트는 모두 만료됩니다. 서버에서의 누락·중복은 판별할 수 없습니다.
+  복사본이나 중복 응답을 거절합니다.
 - `disconnect`는 연속성 단절을 `StreamGap`으로 알립니다. 재연결 후 처음부터
   최신 희망 목록의 확인을 다시 받아야 합니다. 누락 데이터를 보간하거나
   REST 응답으로 대체하지 않습니다. `close`는 희망 목록까지 지우고 종료합니다.
