@@ -82,6 +82,14 @@ def classify_quote_body_error(
         if type(code) is int:  # excludes bool
             return _KIWOOM_BODY_CODES.get(code, _DEFAULT_REJECTION)
         return _DEFAULT_REJECTION
+    if broker == "meritz" and root.keys() <= {"rsp_cd", "rsp_msg"}:
+        code = root.get("rsp_cd")
+        if type(code) is str and type(root.get("rsp_msg", "")) is str:
+            if code in ("EGW00121", "EGW00123"):
+                reason = "broker_token_expired" if code == "EGW00123" else "broker_token_rejected"
+                return BodyErrorDecision(AuthenticationError, reason, drop_token=True)
+            if code == "EGW00200":
+                return BodyErrorDecision(RateLimitExceeded, "broker_rate_limit_exceeded")
     # LS has no documented REST throttle or token-invalid body code (G-E16).
     return _DEFAULT_REJECTION
 

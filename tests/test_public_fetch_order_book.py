@@ -87,8 +87,7 @@ def test_capabilities_by_method_and_environment():
             assert row.state == ("documented_candidate" if broker in FILES or (
                 broker in ("db", "toss") and row.environment == "live"
             ) else "unsupported")
-        if broker != "meritz":
-            assert client(broker, enabled=False).capabilities == (rows[0], rows[2], rows[4], rows[6])
+        assert client(broker, enabled=False).capabilities == (rows[0], rows[2], rows[4], rows[6])
 
 
 @pytest.mark.parametrize("broker", ["ls", "toss", "meritz"])

@@ -32,7 +32,9 @@ def test_complete_matrix():
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     assert len(rows) == 12 and all(r["mode"] == "offline" for r in rows)
     assert len({(r["broker"], r["environment"]) for r in rows}) == 12
-    assert sum(r["status"] == "blocked" for r in rows) == 5
+    assert {(r["broker"], r["environment"]) for r in rows if r["status"] == "blocked"} == {
+        (b, "paper") for b in ("ls", "db", "toss", "meritz")
+    }
     enabled = [r for r in rows if r["status"] != "blocked"]
     if importlib.util.find_spec("_ktradelink_native") is None:
         assert result.returncode == 1

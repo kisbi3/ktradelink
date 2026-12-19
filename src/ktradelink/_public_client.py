@@ -124,6 +124,11 @@ _FETCH_TICKER = {
         preflight_volume=None,
         negative_preflight='{"Out":{"Prpr":"72000"}}',
     ),
+    "meritz": _FetchTickerProfile(
+        "rsp_cd", "0000",
+        '{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":72000,"acml_vol":0}}',
+        negative_preflight='{"rsp_cd":"0000","data":{"shrn_iscd":"","stck_prpr":0}}',
+    ),
     "toss": _FetchTickerProfile(
         None, None,
         '{"result":[{"symbol":"005930","lastPrice":"72000","currency":"KRW"}]}',
@@ -158,6 +163,10 @@ _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.LOCAL_LIMIT: RateLimitExceeded,
     TransportFailure.RATE_LIMITED: RateLimitExceeded,
     TransportFailure.SERVER: BrokerUnavailable,
+    TransportFailure.MERITZ_INVALID: AuthenticationError,
+    TransportFailure.MERITZ_EXPIRED: AuthenticationError,
+    TransportFailure.MERITZ_THROTTLED: RateLimitExceeded,
+    TransportFailure.MERITZ_REJECTED: BrokerRejected,
     TransportFailure.NOT_ENABLED: NetworkDisabled,
     TransportFailure.EVIDENCE_MISSING: UnsupportedCapability,
     # Only close() changes this client's credentials.
@@ -218,9 +227,10 @@ class Credentials:
 
     __slots__ = ("_pair",)
 
-    def __init__(self, app_key: str, app_secret: str):
+    def __init__(self, app_key: str, app_secret: str, *,
+                 meritz_mac_address: str | None = None):
         try:
-            pair = CredentialPair(app_key, app_secret)
+            pair = CredentialPair(app_key, app_secret, meritz_mac_address=meritz_mac_address)
         except CredentialError:
             pair = None
         if pair is None:  # raised outside the handler: no chained context
@@ -1020,6 +1030,8 @@ def connect(
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
+    - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
+      before network opt-in. No device information is collected by the SDK.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - ``timeout_ms`` is a per-socket-operation timeout (1-60000), not a
       deadline for the whole call.
@@ -1039,6 +1051,10 @@ def connect(
             or type(db_production_key_acknowledged) is not bool
             or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool):
         raise InvalidParameter("flags_must_be_bool")
+    if credentials._pair.meritz_mac_address is not None and broker != "meritz":
+        raise InvalidParameter("device_only_for_meritz")
+    if allow_network and broker == "meritz" and credentials._pair.meritz_mac_address is None:
+        raise UnsupportedCapability("meritz_explicit_device_required")
     if broker != "db" and (db_production_key_acknowledged or db_no_prior_token_acknowledged):
         raise InvalidParameter("db_acknowledgements_only_for_db")
     if allow_network and not accept_unverified:

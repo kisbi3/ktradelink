@@ -83,6 +83,10 @@ class TransportFailure(Enum):
     LOCAL_LIMIT = "local_rate_limit"
     RATE_LIMITED = "http_rate_limited"
     SERVER = "http_server_error"
+    MERITZ_INVALID = "broker_token_rejected"
+    MERITZ_EXPIRED = "broker_token_expired"
+    MERITZ_THROTTLED = "broker_rate_limit_exceeded"
+    MERITZ_REJECTED = "broker_request_rejected"
     HTTP = "http_status_rejected"
 
 
@@ -97,7 +101,10 @@ class TransportError(RuntimeError):
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
                  diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
-        self.unauthorized = unauthorized or kind is TransportFailure.UNAUTHORIZED
+        self.unauthorized = unauthorized or kind in (
+            TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
+            TransportFailure.MERITZ_EXPIRED,
+        )
         self.kind = kind
         self.delivery = delivery
         self.diagnostic = diagnostic
@@ -520,6 +527,37 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
         return _TOKEN_ATTESTATIONS.get(response)
 
 
+def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
+    """Read a bounded HTTP 500 envelope. Preserve no message, device or unknown code."""
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("ambiguous response")
+        return result
+
+    try:
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+        remaining = getattr(response, "length", None)
+        if (type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES
+                or (remaining is not None and (type(remaining) is not int or remaining != 0))):
+            return TransportFailure.SERVER
+        root = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+        if (type(root) is not dict or not root.keys() <= {"rsp_cd", "rsp_msg"}
+                or type(root.get("rsp_msg", "")) is not str):
+            return TransportFailure.SERVER
+        code = root.get("rsp_cd")
+        if (type(code) is not str or not 1 <= len(code) <= 8
+                or not code.isascii() or not code.isalnum() or code == "0000"):
+            return TransportFailure.SERVER
+        return {
+            "EGW00121": TransportFailure.MERITZ_INVALID,
+            "EGW00123": TransportFailure.MERITZ_EXPIRED,
+            "EGW00200": TransportFailure.MERITZ_THROTTLED,
+        }.get(code, TransportFailure.MERITZ_REJECTED)
+    except Exception:
+        return TransportFailure.SERVER
+
+
 def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
     """Redacted status envelope of an HTTP error body; the body is discarded."""
     try:
@@ -612,6 +650,11 @@ class _Attempt:
                 return
             self._unauthorized = type(status) is int and status == 401
             self._state = DeliveryState.RESPONSE_RECEIVED
+
+    def reject_lease(self) -> None:
+        with self._lock:
+            if not self._cancelled:
+                self._unauthorized = True
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
         # An interrupted Thread.start() may have launched a worker. Exactly
@@ -918,7 +961,13 @@ class HttpsTransport:
                     failure = TransportFailure.RESPONSE
                 else:
                     failure = _http_kind(response_status)
-                    if failure is not None and self._diagnostics:
+                    if request.source.broker == "meritz" and response_status == 500:
+                        failure = _meritz_failure(response)
+                        if attempt is not None and failure in (
+                            TransportFailure.MERITZ_INVALID, TransportFailure.MERITZ_EXPIRED
+                        ):
+                            attempt.reject_lease()
+                    elif failure is not None and self._diagnostics:
                         diagnostic = _error_diagnostic(response, request)
 
             if failure is None:
