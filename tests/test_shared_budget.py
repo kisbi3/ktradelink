@@ -1,6 +1,7 @@
 """No credential data, sessions or payloads are sent between processes."""
 
 import multiprocessing
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -80,6 +81,9 @@ def test_interrupt_before_deadline_check_leaves_slot_free(monkeypatch, reserve, 
             budget.allows("kis", "paper", "token", "/token", reserve=reserve)
     assert _reserve(budget)
     assert caught.value.__traceback__ is not None
+    # Break pytest's exception -> frame -> ExceptionInfo cycle before the
+    # next test registers another set of multiprocessing semaphores.
+    del caught
 
 
 @pytest.mark.parametrize("broker,path", [
@@ -279,3 +283,6 @@ def test_interrupt_releases_token_even_with_retained_traceback(monkeypatch, boun
         assert not wire._TOKENS_IN_FLIGHT
         assert interrupted.value.__traceback__ is not None
         token.close.assert_called_once()
+        # ExitStack can retain its own frame when close() is interrupted.
+        traceback.clear_frames(interrupted.value.__traceback__)
+        del interrupted
