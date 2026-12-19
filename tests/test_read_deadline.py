@@ -147,3 +147,49 @@ def test_late_decoded_quote_is_discarded_and_next_call_has_fresh_budget(monkeypa
         timed_out(c, "quote", kt.DeliveryState.RESPONSE_RECEIVED)
     assert c.fetch_ticker("005930").symbol == "005930"
     assert factory.call_count == 3
+
+
+@pytest.mark.parametrize("when", ["before_start", "after_start", "wait", "write"])
+def test_interrupt_closes_admission_and_releases_slot_once(monkeypatch, ticks, when):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(wire, "_TIMED_SLOTS", slots)
+    entered, release = threading.Event(), threading.Event()
+    attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    token = connection(data=token_body("ls"))
+
+    def block(*args, **kwargs):
+        entered.set()
+        release.wait(5)
+
+    getattr(token, "request" if when == "write" else "connect").side_effect = block
+    factory = serve(monkeypatch, token)
+    c = client(deadline_ms=5000)
+    monkeypatch.setattr(wire, "_Attempt", lambda _: attempt)
+    original = threading.Thread.start
+
+    def interrupt(*args):
+        assert entered.wait(5)
+        raise KeyboardInterrupt
+
+    def start(thread):
+        if when == "before_start":
+            raise KeyboardInterrupt
+        original(thread)
+        if when == "after_start":
+            interrupt()
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    if when in ("wait", "write"):
+        monkeypatch.setattr(attempt._done, "wait", interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            c.fetch_ticker("005930")
+        if when == "write":
+            token.sock.shutdown.assert_called_once()
+    finally:
+        release.set()
+        assert slots.acquire(timeout=5)
+        slots.release()
+    assert token.request.call_count == int(when == "write")
+    assert factory.call_count == int(when != "before_start")
+    assert not c._reusable_token()

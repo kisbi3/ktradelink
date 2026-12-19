@@ -562,6 +562,7 @@ class _Attempt:
         self._lock = threading.Lock()
         self._done = threading.Event()
         self._cancelled = False
+        self._worker_owns_slot = False
         self._socket: socket.socket | None = None
         self._state = DeliveryState.NOT_SENT
         self._result: WireResponse | TransportError | None = None
@@ -586,6 +587,12 @@ class _Attempt:
             self._state = DeliveryState.RESPONSE_RECEIVED
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
+        # An interrupted Thread.start() may have launched a worker. Exactly
+        # one side takes responsibility for releasing the slot.
+        with self._lock:
+            if self._cancelled:
+                return
+            self._worker_owns_slot = True
         # No decoder or cache mutation in the worker. Never propagate its
         # traceback or exception context back to the caller.
         result: WireResponse | TransportError | None = None
@@ -609,23 +616,37 @@ class _Attempt:
         if not _TIMED_SLOTS.acquire(blocking=False):
             _reject(TransportFailure.CAPACITY)
         try:
-            threading.Thread(target=self._run, args=(sender, request), daemon=True).start()
-        except Exception:
-            _TIMED_SLOTS.release()
-            started = False
-        else:
-            started = True
-        if not started:
-            _reject(TransportFailure.CAPACITY)
-        finished = self._done.wait(self.remaining())
+            try:
+                threading.Thread(target=self._run, args=(sender, request), daemon=True).start()
+            except Exception:
+                started = False
+            else:
+                started = True
+            if not started:
+                state = self._cancel()
+                _reject(TransportFailure.CAPACITY, state)
+            finished = self._done.wait(self.remaining())
+            with self._lock:
+                if finished and self.remaining():
+                    if isinstance(self._result, TransportError):
+                        raise self._result
+                    if self._result is None:
+                        _reject(TransportFailure.RESPONSE, self._state)
+                    return self._result
+        except BaseException:
+            # Also cover Ctrl-C, caller timeouts, and cancellation while
+            # starting the thread. Do not convert them to successful sends.
+            self._cancel()
+            raise
+        _reject(TransportFailure.DEADLINE, self._cancel())
+
+    def _cancel(self) -> DeliveryState:
         with self._lock:
-            if finished and self.remaining():
-                if isinstance(self._result, TransportError):
-                    raise self._result
-                if self._result is None:
-                    _reject(TransportFailure.RESPONSE, self._state)
-                return self._result
+            if self._cancelled:
+                return self._state
             self._cancelled = True
+            if not self._worker_owns_slot:
+                _TIMED_SLOTS.release()
             state, sock = self._state, self._socket
         # Interrupt a slow write/header/body. A resolver may still unwind
         # later, but cannot pass admit() or cause another request.
@@ -634,7 +655,7 @@ class _Attempt:
                 sock.shutdown(socket.SHUT_RDWR)
             except Exception:
                 pass
-        _reject(TransportFailure.DEADLINE, state)
+        return state
 
 
 class HttpsTransport:
