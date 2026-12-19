@@ -521,13 +521,13 @@ class BrokerClient:
     """
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
-                 "_transport", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
+                 "_transport", "_deadline_ms", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_lock", "_state_lock", "_closed", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
-                 kis_expiry_timezone: timezone | None,
+                 kis_expiry_timezone: timezone | None, deadline_ms: int | None = None,
                  db_production_key_acknowledged: bool = False,
                  db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False):
         if key is not _CONSTRUCT:
@@ -540,6 +540,7 @@ class BrokerClient:
         self._cache = InMemoryTokenCache(bound_elapsed=True)
         self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms,
                                          rate_limit=rate_limit)
+        self._deadline_ms = deadline_ms
         self._network = allow_network
         self._kis_tz = kis_expiry_timezone
         self._db_prod_ack = db_production_key_acknowledged
@@ -606,12 +607,23 @@ class BrokerClient:
             self._provider.clear(self._identity)
             self._cache.revoke(self._provider, self._identity)
 
+    def _deadline(self) -> int | None:
+        if self._deadline_ms is None:
+            return None
+        return _transport._elapsed_ns() + self._deadline_ms * 1_000_000
+
+    @staticmethod
+    def _check_deadline(end: int | None, stage: str, delivery: DeliveryState) -> None:
+        if end is not None and _transport._elapsed_ns() >= end:
+            raise TransportError("deadline_exceeded", stage=stage, delivery=delivery)
+
     def load_markets(self, *, market: str, reload: bool = False) -> tuple[Market, ...]:
         """Active Toss listings for one explicit board. Cache for at most 24 hours.
 
         Supply market="KOSPI" or "KOSDAQ". A failed reload never replaces the
         previous snapshot. A concurrent miss fails without a second request.
         """
+        end = self._deadline()
         if type(market) is not str or market not in ("KOSPI", "KOSDAQ") or type(reload) is not bool:
             raise InvalidParameter("invalid_market_options")
         if self._broker not in _METHODS["load_markets"]:
@@ -629,8 +641,8 @@ class BrokerClient:
             plan = plan_markets(self._broker, self._environment, market)
             if not markets_ready(plan):
                 raise UnsupportedCapability("native_decoder_unavailable")
-            self._ensure_token(plan)
-            rows = self._fetch_quote(plan)
+            self._ensure_token(plan, end)
+            rows = self._fetch_quote(plan, end)
             with self._state_lock:
                 if self._closed:
                     raise ClientClosed("client_closed", stage="quote",
@@ -648,6 +660,7 @@ class BrokerClient:
         cached) and one quote request. Never retries. ``params`` must be
         ``None`` or empty. ``retrieved_at``/``timestamp`` are ``None``.
         """
+        end = self._deadline()
         _check_symbol(symbol, self._broker)
         _check_venue(venue)
         _check_params(params)
@@ -658,8 +671,8 @@ class BrokerClient:
             self._decoder_ready = True
         plan = plan_ticker_request(self._broker, symbol, venue=venue,
                                    environment=self._environment)
-        self._ensure_token(plan)
-        return self._fetch_quote(plan)
+        self._ensure_token(plan, end)
+        return self._fetch_quote(plan, end)
 
     def fetch_order_book(self, symbol: str, *, venue: str = "KRX", limit: int | None = None,
                          params: Mapping[str, object] | None = None) -> OrderBook:
@@ -668,6 +681,7 @@ class BrokerClient:
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
         """
+        end = self._deadline()
         _check_symbol(symbol, self._broker)
         if self._broker == "toss":
             if type(venue) is not str or venue not in _SPEC_VENUES:
@@ -688,8 +702,8 @@ class BrokerClient:
             self._book_decoder_ready = True
         plan = plan_order_book_request(self._broker, symbol, venue=venue,
                                        environment=self._environment, limit=limit)
-        self._ensure_token(plan)
-        return self._fetch_quote(plan)
+        self._ensure_token(plan, end)
+        return self._fetch_quote(plan, end)
 
     def fetch_ohlcv(
         self, symbol: str, timeframe: str = "1d", since: int | None = None,
@@ -705,6 +719,7 @@ class BrokerClient:
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
         """
+        end = self._deadline()
         _check_symbol(symbol, self._broker)
         _check_venue(venue)
         _check_params(params)
@@ -734,8 +749,8 @@ class BrokerClient:
             if not _daily_decoder_preflight():
                 raise UnsupportedCapability("native_decoder_unavailable")
             self._daily_decoder_ready = True
-        self._ensure_token(plan)
-        return self._fetch_quote(plan)
+        self._ensure_token(plan, end)
+        return self._fetch_quote(plan, end)
 
     def _require_network(self) -> None:
         if self._closed:
@@ -752,7 +767,8 @@ class BrokerClient:
             return False
         return True
 
-    def _ensure_token(self, plan) -> None:
+    def _ensure_token(self, plan, end: int | None) -> None:
+        self._check_deadline(end, "quote", DeliveryState.NOT_SENT)
         if not self._transport.allows(plan, "quote"):
             raise RateLimitExceeded("local_rate_limit", stage="quote")
         if self._reusable_token():
@@ -763,11 +779,11 @@ class BrokerClient:
             raise TransportError("token_request_in_flight", stage="token")
         try:
             if not self._reusable_token():
-                self._issue_token()
+                self._issue_token(end)
         finally:
             self._token_lock.release()
 
-    def _issue_token(self) -> None:
+    def _issue_token(self, end: int | None = None) -> None:
         failure: KTradeLinkError | None = None
         try:
             request = build_token_request(self._identity, self._provider)
@@ -778,11 +794,12 @@ class BrokerClient:
         if failure is not None:
             raise failure
         try:
-            response = self._transport.send(request)
+            response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
             failure = _from_transport(error, "token")
         if failure is not None:
             raise failure
+        self._check_deadline(end, "token", DeliveryState.RESPONSE_RECEIVED)
         # The token response has arrived: a clock failure here must not claim
         # the token request was never sent (ChatGPT review of PR #28, M1).
         now = _now_ms("token", DeliveryState.RESPONSE_RECEIVED)
@@ -806,19 +823,20 @@ class BrokerClient:
         self._cache.revoke_if_current(self._provider, self._identity, rejected)
 
     @overload
-    def _fetch_quote(self, plan: QuoteRequestPlan) -> Ticker: ...
+    def _fetch_quote(self, plan: QuoteRequestPlan, end: int | None = None) -> Ticker: ...
 
     @overload
-    def _fetch_quote(self, plan: OrderBookRequestPlan) -> OrderBook: ...
+    def _fetch_quote(self, plan: OrderBookRequestPlan, end: int | None = None) -> OrderBook: ...
 
     @overload
-    def _fetch_quote(self, plan: RegularDailyPlan) -> tuple[Candle, ...]: ...
+    def _fetch_quote(self, plan: RegularDailyPlan, end: int | None = None) -> tuple[Candle, ...]: ...
 
     @overload
-    def _fetch_quote(self, plan: MarketPlan) -> tuple[Market, ...]: ...
+    def _fetch_quote(self, plan: MarketPlan, end: int | None = None) -> tuple[Market, ...]: ...
 
     def _fetch_quote(
         self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
+        end: int | None = None,
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         failure: KTradeLinkError | None = None
         now = _now_ms("quote")
@@ -836,7 +854,7 @@ class BrokerClient:
             raise failure
         unauthorized = False
         try:
-            response = self._transport.send(request)
+            response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
             failure = _from_transport(error, "quote")
             unauthorized = error.kind is TransportFailure.UNAUTHORIZED
@@ -844,7 +862,9 @@ class BrokerClient:
             if unauthorized:
                 self._drop_token(request.bearer_lease)
             raise failure
-        return self._decode(plan, request, response)
+        result = self._decode(plan, request, response)
+        self._check_deadline(end, "quote", DeliveryState.RESPONSE_RECEIVED)
+        return result
 
     def _decode(
         self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
@@ -928,6 +948,7 @@ def connect(
     broker: str, *, environment: str, credentials: Credentials,
     allow_network: bool = False, accept_unverified: bool = False,
     kis_expiry_timezone: timezone | None = None, timeout_ms: int = 5_000,
+    deadline_ms: int | None = None,
     db_production_key_acknowledged: bool = False,
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
 ) -> BrokerClient:
@@ -944,6 +965,9 @@ def connect(
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - ``timeout_ms`` is a per-socket-operation timeout (1-60000), not a
       deadline for the whole call.
+    - Optional ``deadline_ms`` (1-60000) shares one elapsed budget across
+      token and data I/O. Late results are rejected. Local CPU work is
+      checked at boundaries and cannot be interrupted.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -964,6 +988,8 @@ def connect(
     if broker == "db" and allow_network and not (
             db_production_key_acknowledged and db_no_prior_token_acknowledged):
         raise UnsupportedCapability("db_acknowledgements_required")
+    if deadline_ms is not None and (type(deadline_ms) is not int or not 1 <= deadline_ms <= 60_000):
+        raise InvalidParameter("invalid_deadline_ms")
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise InvalidParameter("invalid_timeout_ms")
     if broker == "kis":
@@ -975,7 +1001,7 @@ def connect(
         raise InvalidParameter("kis_expiry_timezone_only_for_kis")
     return BrokerClient(
         _CONSTRUCT, broker, environment, credentials._pair, allow_network=allow_network,
-        timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone,
+        timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone, deadline_ms=deadline_ms,
         db_production_key_acknowledged=db_production_key_acknowledged,
         db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
     )

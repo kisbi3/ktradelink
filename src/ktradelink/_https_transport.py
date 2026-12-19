@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import itertools
 import json
+import socket
 import ssl
 import threading
 import time
@@ -19,6 +20,7 @@ import weakref
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns as _elapsed_ns
+from typing import Never
 from urllib.parse import urlencode, urlsplit
 
 from ktradelink._credential_runtime import (
@@ -67,6 +69,8 @@ class TransportFailure(Enum):
     TOKEN_IN_FLIGHT = "token_exchange_already_in_flight"
     QUOTE_IN_FLIGHT = "toss_quote_write_in_flight"
     EVIDENCE_MISSING = "broker_wire_contract_not_verified"
+    DEADLINE = "deadline_exceeded"
+    CAPACITY = "deadline_worker_unavailable"
     CONNECT = "https_connect_failed"
     TLS = "tls_handshake_failed"
     WRITE = "request_write_failed_or_unknown"
@@ -99,7 +103,7 @@ class TransportError(RuntimeError):
         super().__init__(kind.value)
 
 
-def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> None:
+def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
     raise TransportError(kind, delivery)
 
 
@@ -536,6 +540,93 @@ def _binding_failure(request: WireRequest, now_ms: int) -> TransportFailure | No
     return None
 
 
+# Limit even orphaned DNS calls. No queue or automatic retry on exhaustion.
+_TIMED_SLOTS = threading.BoundedSemaphore(32)
+
+
+class _Attempt:
+    """One bounded send. Cancellation and write admission share one lock."""
+
+    def __init__(self, end_ns: int):
+        self.end_ns = end_ns
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._cancelled = False
+        self._socket: socket.socket | None = None
+        self._state = DeliveryState.NOT_SENT
+        self._result: WireResponse | TransportError | None = None
+
+    def remaining(self) -> float:
+        return max(0, self.end_ns - _elapsed_ns()) / 1_000_000_000
+
+    def expired(self) -> bool:
+        with self._lock:
+            return self._cancelled or not self.remaining()
+
+    def admit(self, sock: socket.socket | None) -> bool:
+        with self._lock:
+            if self._cancelled or not self.remaining():
+                return False
+            self._socket = sock
+            self._state = DeliveryState.UNKNOWN
+            return True
+
+    def received(self) -> None:
+        with self._lock:
+            self._state = DeliveryState.RESPONSE_RECEIVED
+
+    def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
+        # No decoder or cache mutation in the worker. Never propagate its
+        # traceback or exception context back to the caller.
+        result: WireResponse | TransportError | None = None
+        try:
+            result = sender._send_once(request, self)
+        except TransportError as exc:
+            result = TransportError(exc.kind, exc.delivery, exc.diagnostic)
+        except Exception:
+            result = TransportError(TransportFailure.RESPONSE, self._state)
+        finally:
+            with self._lock:
+                self._socket = None
+                if not self._cancelled:
+                    self._result = result
+            _TIMED_SLOTS.release()
+            self._done.set()
+
+    def send(self, sender: "HttpsTransport", request: WireRequest) -> WireResponse:
+        if not self.remaining():
+            _reject(TransportFailure.DEADLINE)
+        if not _TIMED_SLOTS.acquire(blocking=False):
+            _reject(TransportFailure.CAPACITY)
+        try:
+            threading.Thread(target=self._run, args=(sender, request), daemon=True).start()
+        except Exception:
+            _TIMED_SLOTS.release()
+            started = False
+        else:
+            started = True
+        if not started:
+            _reject(TransportFailure.CAPACITY)
+        finished = self._done.wait(self.remaining())
+        with self._lock:
+            if finished and self.remaining():
+                if isinstance(self._result, TransportError):
+                    raise self._result
+                if self._result is None:
+                    _reject(TransportFailure.RESPONSE, self._state)
+                return self._result
+            self._cancelled = True
+            state, sock = self._state, self._socket
+        # Interrupt a slow write/header/body. A resolver may still unwind
+        # later, but cannot pass admit() or cause another request.
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+        _reject(TransportFailure.DEADLINE, state)
+
+
 class HttpsTransport:
     """Zero-retry TLS-verified sender; disabled until explicitly opted in.
 
@@ -596,8 +687,13 @@ class HttpsTransport:
     def __repr__(self) -> str:
         return "HttpsTransport(<redacted>)"
 
-    def send(self, request: WireRequest) -> WireResponse:
-        """One HTTPS attempt; no reconnect, refresh, retry, or downstream decode."""
+    def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
+        """One attempt. An optional absolute monotonic deadline spans multiple sends."""
+        if deadline_ns is None:
+            return self._send_once(request, None)
+        return _Attempt(deadline_ns).send(self, request)
+
+    def _send_once(self, request: WireRequest, attempt: _Attempt | None) -> WireResponse:
         if type(request) is not WireRequest:
             _reject(TransportFailure.INVALID_REQUEST)
         # Defend against mutated/fabricated request objects, not hostile Python.
@@ -661,11 +757,18 @@ class HttpsTransport:
                 if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
                     failure = TransportFailure.TLS
                 else:
+                    timeout = self._timeout_ms / 1_000
+                    if attempt is not None:
+                        timeout = min(timeout, attempt.remaining())
+                        if not timeout:
+                            _reject(TransportFailure.DEADLINE)
                     conn = http.client.HTTPSConnection(
-                        parsed.hostname, port=parsed.port, timeout=self._timeout_ms / 1_000,
+                        parsed.hostname, port=parsed.port, timeout=timeout,
                         context=context,
                     )
                     conn.connect()  # handshake completed BEFORE request write
+            except TransportError:
+                raise
             except ssl.SSLError:
                 failure = TransportFailure.TLS
             except Exception:
@@ -680,6 +783,8 @@ class HttpsTransport:
                     failure = TransportFailure.INVALID_REQUEST
                 else:
                     failure = _binding_failure(request, before_write_ms)
+            if failure is None and attempt is not None and attempt.expired():
+                failure = TransportFailure.DEADLINE
             if failure is None and not self.allows(request.source, request.purpose, reserve=True):
                 failure = TransportFailure.LOCAL_LIMIT
             if failure is None and toss_client is not None:
@@ -689,6 +794,8 @@ class HttpsTransport:
                 with _TOKEN_STATE_LOCK:
                     if _TOSS_QUOTE_WRITES.get(toss_client, 0) > 0:
                         failure = TransportFailure.QUOTE_IN_FLIGHT
+                    elif attempt is not None and not attempt.admit(conn.sock):
+                        failure = TransportFailure.DEADLINE
                     else:
                         _TOSS_TOKEN_WRITES[toss_client] = sequence
             if failure is None and toss_quote_client is not None:
@@ -697,6 +804,10 @@ class HttpsTransport:
                     quote_claimed = True
                 else:
                     failure = TransportFailure.TOKEN_UNAVAILABLE
+            # Toss token admission is atomic with retirement above.
+            if (failure is None and attempt is not None and toss_client is None
+                    and not attempt.admit(conn.sock)):
+                failure = TransportFailure.DEADLINE
             if failure is None:
                 state = DeliveryState.UNKNOWN  # any write failure may be partial
                 try:
@@ -716,6 +827,8 @@ class HttpsTransport:
                     response = conn.getresponse()
                     response_status = response.status
                     state = DeliveryState.RESPONSE_RECEIVED
+                    if attempt is not None:
+                        attempt.received()
                 except Exception:
                     failure = TransportFailure.RESPONSE
 

@@ -66,3 +66,27 @@ session inference, cursor following or guarantee of complete history.
 | meritz | KRX | "0" or "1" | J includes the after-market |
 
 The public [regular daily method](public-fetch-ohlcv.md) remains Kiwoom only.
+
+## One budget across token and data requests
+
+Pass `deadline_ms=8000` to `connect` to give each market-data call a fresh
+eight-second elapsed budget. The default is `None`. Integers 1–60000 are
+accepted. The independent `timeout_ms` still caps each socket operation.
+The smaller remaining budget applies when connecting. Token reuse does
+not reset the budget. The same rule covers listings, quotes, depth and
+daily prices.
+
+On `TransportError` inspect `reason`, `stage` and `delivery`. A
+`deadline_exceeded` error names the affected request. A quote marked
+`NOT_SENT` can follow a successful token exchange. `UNKNOWN` means the
+write may have reached the gateway. Even a received response may have
+missed the deadline. Never retry automatically.
+
+Timed I/O uses a short-lived worker per send, up to 32 outstanding in the
+process. Saturation fails immediately with `deadline_worker_unavailable`.
+Expiry closes write admission and asks an active socket to shut down.
+A resolver or already admitted operation can finish in the background.
+Its late response cannot initiate a quote or populate a cache. Local
+validation, decoding and OS scheduling are not preemptible. Budget checks
+cover the I/O waits and reject late decoded data, with no hard real-time
+guarantee for Python execution. Leaving the option unset starts no worker.
