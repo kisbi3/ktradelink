@@ -130,7 +130,7 @@ def authentication_requirements(broker: str, *, environment: str) -> AuthRequire
         token_path = "/oauth2/tokenP"
         request_format = "json"
         names = ("appkey", "appsecret")
-        header_names = ("authorization", "appkey", "appsecret")
+        header_names: tuple[str, ...] = ("authorization", "appkey", "appsecret")
         scope = None
     elif broker == "kiwoom":
         token_path = "/oauth2/token"
