@@ -195,3 +195,54 @@ p50 fell in 46 of 48. The fixtures contain one price each. Payloads with
 more fields can benefit less. Individual p95 values varied between runs
 and the Decimal samples are close to timer resolution. These measurements
 exclude transport and broker latency and impose no CI timing thresholds.
+
+## Synthetic book bursts on Windows
+
+Build the release extension and run the following at the repository root
+three times in independent CPython processes after building the Rust example.
+The script rejects arguments and blocks socket audit events.
+
+```sh
+cargo build --locked --release -p ktradelink-decoders --example benchmark_book
+python tools/benchmark_order_book.py
+```
+
+Windows x64, CPython 3.12.10 with the GIL, Rust 1.90.0 release, contract 6,
+base `06d1d2f`. Each row repeats one synthetic Toss composite snapshot
+with 1, 5 or 10 levels per side. Zero volume is intentional. The longer
+variant adds 4096 trailing JSON spaces to isolate byte count. It says
+nothing about vendor message frequency or the cost of extra fields.
+
+Each cell is the median of three runs. Timing pairs are nearest-rank
+per-event p50/p95 in microseconds after ten warmups. Rust excludes IPC.
+Python constructs Decimal levels and a book from pre-parsed strings.
+Mock HTTP parses a complete in-memory frame and checks its body length.
+Native runs the Python wrapper, Rust decoder and typed PyO3 conversion.
+These independent paths overlap, so do not add or subtract the timings.
+Peaks are Python/model, mock HTTP and native-path tracemalloc bytes for
+one additional call with its result alive. Rust heap allocations and
+process RSS are outside the measurement.
+
+| Events | Depth | Bytes | Rust | Python | Mock HTTP | Native | Peaks (B) | 1 thread/s | 2 threads/s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 1 | 127 | 1.4/1.5 | 5.4/7.1 | 8.9/13.2 | 8.3/9.6 | 1336/4597/1879 | 108844 | 102780 |
+| 200 | 1 | 4223 | 2.7/3.2 | 5.4/6.2 | 9.0/13.7 | 9.5/15.3 | 1336/5355/1879 | 85558 | 92102 |
+| 200 | 5 | 375 | 4.2/4.5 | 10.3/16.0 | 9.1/14.5 | 14.9/21.8 | 2616/4597/3145 | 52899 | 56974 |
+| 200 | 5 | 4471 | 5.6/7.9 | 10.3/11.8 | 9.2/11.7 | 16.1/24.9 | 2616/5603/3145 | 50399 | 59067 |
+| 200 | 10 | 685 | 6.4/8.5 | 16.0/33.6 | 13.3/16.1 | 23.5/37.4 | 3976/4597/4720 | 36746 | 39238 |
+| 200 | 10 | 4781 | 10.1/11.6 | 15.9/18.0 | 9.0/12.5 | 24.7/38.1 | 3976/5913/4665 | 36751 | 35075 |
+| 2000 | 1 | 127 | 1.2/1.6 | 5.4/8.5 | 8.9/14.3 | 8.2/13.0 | 1336/4597/1929 | 109080 | 106425 |
+| 2000 | 1 | 4223 | 2.5/3.7 | 5.4/8.5 | 9.1/14.6 | 9.4/14.1 | 1336/5355/1929 | 93130 | 90708 |
+| 2000 | 5 | 375 | 3.6/5.6 | 10.2/16.4 | 8.9/10.8 | 14.7/24.7 | 2616/4597/3145 | 63020 | 55426 |
+| 2000 | 5 | 4471 | 4.9/7.3 | 10.2/14.5 | 9.0/14.7 | 16.0/25.2 | 2616/5603/3152 | 55194 | 53730 |
+| 2000 | 10 | 685 | 6.3/9.1 | 16.2/26.3 | 9.0/14.6 | 23.1/38.2 | 3976/4597/4720 | 39711 | 38823 |
+| 2000 | 10 | 4781 | 7.5/10.7 | 16.0/25.6 | 9.2/15.2 | 24.4/38.8 | 3976/5913/4665 | 35275 | 35789 |
+
+The last two columns are aggregate native-path events per second. Workers
+start at a barrier and split the same event count. The interval spans
+the first start to the last finish. This measures contention on a GIL build
+including scheduling, allocation and CPU effects. It cannot attribute wait
+time to the GIL alone. At 2000 events the second thread gave no consistent
+gain. At 10 levels and 685 bytes the Python construction p50 (16.2 µs)
+exceeded Rust decoding (6.3 µs). This alone does not justify a transport
+rewrite. No socket, TLS, exchange timing, streaming feed or order was used.

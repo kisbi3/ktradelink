@@ -37,3 +37,12 @@ It requires a Python with tar extraction filters (3.11.4 or newer on 3.11).
 3. Re-run all affected matrices and inspect the standalone source rebuild,
    Python-only install and native checks before independent review. Use only
    synthetic fixtures. Keep personal credentials out of runners and artifacts.
+
+## Engine parity
+
+`tests/test_engine_parity.py` gives both engines fresh synthetic process
+registries and the same reply sequence. It compares typed results and
+checks error class, stage, delivery and selected safe reason codes. A
+cancelled async waiter receives `CancelledError`. A worker already inside
+a send still owns its slot until it exits. Closing waits for cleanup.
+Unexpected worker exceptions and unlisted reasons remain sanitized.

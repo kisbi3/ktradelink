@@ -35,6 +35,7 @@ on:
       - "tools/paper_smoke.py"
       - "tools/simulate_quotes.py"
       - "tools/benchmark_market_data.py"
+      - "tools/benchmark_order_book.py"
       - "docs/decisions/0025*"
       - "docs/usage/paper-smoke.md"
       - "docs/usage/simulator.md"
@@ -79,6 +80,7 @@ on:
       - "tools/paper_smoke.py"
       - "tools/simulate_quotes.py"
       - "tools/benchmark_market_data.py"
+      - "tools/benchmark_order_book.py"
       - "docs/decisions/0025*"
       - "docs/usage/paper-smoke.md"
       - "docs/usage/simulator.md"
@@ -110,6 +112,7 @@ jobs:
           cargo test --locked -p ktradelink-core
           cargo test --locked -p ktradelink-decoders
           cargo test --locked -p ktradelink-decoders --example benchmark_ticker
+          cargo test --locked -p ktradelink-decoders --example benchmark_book
           cargo clippy --locked -p ktradelink-core --all-targets -- -D warnings
           cargo clippy --locked -p ktradelink-decoders --all-targets -- -D warnings
           cargo tree --locked -p ktradelink-core
@@ -169,6 +172,8 @@ jobs:
           python tools/simulate_quotes.py --scenario all --template paper --json
           cargo build --locked --release -p ktradelink-decoders --example benchmark_ticker
           python tools/benchmark_market_data.py --decoder-layers --samples 20 --warmup 1
+          cargo build --locked --release -p ktradelink-decoders --example benchmark_book
+          python tools/benchmark_order_book.py
       - name: Build Python package and verify isolated installation
         run: |
           python -m build --outdir "$RUNNER_TEMP/python-wheel"
