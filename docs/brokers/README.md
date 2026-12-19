@@ -23,3 +23,11 @@ No live or paper gateway has been verified.
 The next step is to verify exact response schema/field-level semantics with
 the current official specification and sanitized authorized responses. See
 [Issue #2](https://github.com/kisbi3/ktradelink/issues/2).
+
+## Offline account and order interfaces
+
+- [Single-page account projections and evidence](prepaper-accounts-2026-12-19.md)
+- [Cash-equity intent and external status evidence](prepaper-orders-2026-12-19.md)
+
+These contracts use synthetic inputs. They do not grant account access
+or introduce an order transport.

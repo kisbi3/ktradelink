@@ -1,0 +1,180 @@
+"""Handwritten fragments only. No identifiers, secrets, account access or transport."""
+
+import copy
+import socket
+from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal, localcontext
+
+import pytest
+
+import ktradelink as kt
+from ktradelink.accounts import AccountPage, AccountSource, Holding, decode_account_page
+
+KIS = AccountSource("kis", "paper", "VTTC8434R", "02")
+BUY = AccountSource("kis", "paper", "VTTC8908R", "01", requested_symbol="005930")
+KIWOOM = AccountSource("kiwoom", "paper", "kt00018", "1", requested_venue="KRX")
+CASH = AccountSource("kiwoom", "paper", "kt00001", "2")
+MARKER = "SYNTHETIC_PRIVATE_TEXT"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def fail(*args, **kwargs):
+        pytest.fail("an account projection attempted network access")
+    monkeypatch.setattr(kt, "connect", fail)
+    monkeypatch.setattr(socket, "socket", fail)
+
+
+def balance(*rows):
+    return {"rt_cd": "0", "output1": list(rows), "output2": [{"dnca_tot_amt": "0.00"}]}
+
+
+def positions(*rows):
+    return {"return_code": 0, "acnt_evlt_remn_indv_tot": list(rows)}
+
+
+@pytest.mark.parametrize("env,code", [("paper", "VTTC8434R"), ("live", "TTTC8434R")])
+def test_kis_preserves_zero_separate_rows_and_optional_fields(env, code):
+    source = AccountSource("kis", env, code, "01")
+    raw = balance({"pdno": "0101N0", "hldg_qty": "0"},
+                  {"pdno": "0101N0", "hldg_qty": "5", "ord_psbl_qty": "0"})
+    page = decode_account_page(source, raw)
+    assert page.source == source
+    assert page.holdings == (Holding("0101N0", 0, None),
+                             Holding("0101N0", 5, 0))
+    assert page.deposit.as_tuple() == Decimal("0.00").as_tuple()
+    assert page.orderable_cash is page.orderable_amount is None
+    raw["output1"].clear()
+    assert len(page.holdings) == 2
+    with pytest.raises(FrozenInstanceError):
+        page.holdings = ()
+    with pytest.raises(FrozenInstanceError):
+        page.holdings[0].quantity = 2
+    assert not hasattr(page, "__dict__") and not hasattr(page.holdings[0], "__dict__")
+    assert "0101N0" not in repr(page.holdings[0]) + repr(page)
+
+
+def test_explicit_empty_list_does_not_mean_a_complete_account():
+    assert decode_account_page(KIS, balance()).holdings == ()
+    assert decode_account_page(KIWOOM, positions()).holdings == ()
+    page = decode_account_page(KIS, dict(balance(), output2=[{"tot_evlu_amt": "77"}]))
+    assert page.deposit is None
+
+
+@pytest.mark.parametrize("env,code", [("paper", "VTTC8908R"), ("live", "TTTC8908R")])
+def test_purchasing_power_keeps_distinct_fields_and_symbol_context(env, code):
+    source = replace(BUY, environment=env, tr_id=code)
+    page = decode_account_page(source, {
+        "rt_cd": "0", "output": {"ord_psbl_cash": "0", "nrcvb_buy_amt": "1.20",
+                                "max_buy_amt": "25"},
+    })
+    assert page.source.requested_symbol == "005930"
+    assert page.orderable_cash == Decimal(0)
+    assert page.non_receivable_buy_amount.as_tuple() == Decimal("1.20").as_tuple()
+    assert page.deposit is page.holdings is page.orderable_amount is None
+
+
+@pytest.mark.parametrize("env", ["paper", "live"])
+def test_kiwoom_explicit_prefix_preserved(env):
+    source = replace(KIWOOM, environment=env)
+    row = {"stk_cd": "A005930", "rmnd_qty": "000000000000003", "trde_able_qty": "+00001"}
+    raw = positions(row)
+    raw.update({"next-key": MARKER, "return_msg": MARKER})
+    page = decode_account_page(source, raw)
+    assert page.source.requested_venue == "KRX"
+    assert page.holdings == (Holding("A005930", 3, 1),)
+    assert page.deposit is None
+    assert MARKER not in repr(page)
+    assert not hasattr(page, "info")
+
+
+@pytest.mark.parametrize("env", ["paper", "live"])
+def test_deposit_is_neither_an_estimate_field_nor_the_orderable_amount(env):
+    amount = "-000012345678.0123400"
+    data = {"return_code": 0, "entr": amount, "ord_alow_amt": "0000", "d2_entra": "123"}
+    before = copy.deepcopy(data)
+    with localcontext() as ctx:
+        ctx.prec = 2
+        page = decode_account_page(replace(CASH, environment=env), data)
+    assert data == before and page.deposit.as_tuple() == Decimal(amount).as_tuple()
+    assert page.orderable_amount == Decimal(0)
+    assert page.holdings is page.orderable_cash is None
+    assert amount not in repr(page)
+    assert decode_account_page(CASH, {"return_code": 0, "entr": "0"}).orderable_amount is None
+
+
+@pytest.mark.parametrize("broker", ["ls", "db", "toss", "meritz", "other"])
+@pytest.mark.parametrize("env", ["paper", "live"])
+def test_no_unevidenced_broker_fallback(broker, env):
+    with pytest.raises(kt.UnsupportedCapability):
+        AccountSource(broker, env, "kt00001", "2")
+
+
+@pytest.mark.parametrize("source,changes", [
+    (KIS, {"tr_id": "TTTC8434R"}), (BUY, {"environment": "live"}),
+    (KIS, {"environment": "simulation"}), (KIS, {"query_type": "1"}),
+    (KIWOOM, {"requested_venue": "NXT"}), (KIWOOM, {"requested_venue": None}),
+    (CASH, {"requested_symbol": "005930"}), (BUY, {"requested_symbol": None}),
+    (BUY, {"requested_symbol": "005930_NX"}), (BUY, {"query_type": "00"}),
+    (KIS, {"requested_venue": "KRX"}), (CASH, {"query_type": True}),
+])
+def test_environment_tr_and_request_context_must_match(source, changes):
+    with pytest.raises((kt.InvalidParameter, kt.UnsupportedCapability)):
+        replace(source, **changes)
+
+
+@pytest.mark.parametrize("source,body", [
+    (KIS, {}), (KIWOOM, {}), (KIWOOM, {"return_code": False}),
+    (KIWOOM, {"return_code": "0"}), (KIS, {"rt_cd": 0}),
+    (KIS, dict(balance(), return_code=0)), (CASH, {"return_code": 0}),
+    (BUY, {"rt_cd": "0", "output": {"max_buy_amt": "6"}}),
+    (KIS, {"rt_cd": "0", "output1": []}), (KIS, dict(balance(), output2=[{}, {}])),
+    (KIS, dict(balance(), output1=None)), (KIS, dict(balance(), output1=(1,))),
+    (KIWOOM, {"return_code": 0}), (KIWOOM, positions(None)),
+    (KIWOOM, positions({"stk_cd": "A005930", "rmnd_qty": "-1"})),
+    (KIWOOM, positions({"stk_cd": "A005930", "rmnd_qty": "3", "trde_able_qty": None})),
+    (KIS, balance({"pdno": "005930", "hldg_qty": "5"},
+                  {"pdno": "000660", "hldg_qty": "4.0"})),
+])
+def test_bad_or_incomplete_envelope_never_produces_partial_result(source, body):
+    with pytest.raises(kt.ResponseSchemaError):
+        decode_account_page(source, body)
+
+
+@pytest.mark.parametrize("value", [None, "", True, 1.2, 0, "1e3", "NaN", "Infinity",
+                                   " 1", "1 ", "１２", "1,000", "0"*33, "2.4.5", MARKER])
+def test_bad_amount_never_coerced_or_echoed(value):
+    with pytest.raises(kt.ResponseSchemaError) as error:
+        decode_account_page(CASH, {"return_code": 0, "entr": value, "ord_alow_amt": "0"})
+    assert MARKER not in repr(error.value) and error.value.__context__ is None
+
+
+@pytest.mark.parametrize("symbol", ["005930", "J005930", "Q005930", "A0101N0", "A005930_NX",
+                                    "A００５９３０", " A005930", MARKER, None])
+def test_no_prefix_guess_or_suffix_rewrite(symbol):
+    with pytest.raises(kt.ResponseSchemaError):
+        decode_account_page(KIWOOM, positions({"stk_cd": symbol, "rmnd_qty": "3"}))
+
+
+@pytest.mark.parametrize("source,data", [
+    (KIS, dict(balance(), rt_cd="1", msg1=MARKER)),
+    (CASH, {"return_code": -1, "return_msg": MARKER, "entr": "77"}),
+])
+def test_broker_refusal_has_no_raw_data(source, data):
+    with pytest.raises(kt.BrokerRejected) as error:
+        decode_account_page(source, data)
+    assert MARKER not in repr(error.value)
+    assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+def test_invalid_public_value_objects_rejected():
+    with pytest.raises(kt.InvalidParameter):
+        Holding("A000660_NX", 1, None)
+    with pytest.raises(kt.InvalidParameter):
+        Holding("005930", True, None)
+    with pytest.raises(kt.InvalidParameter):
+        AccountPage(CASH, deposit=Decimal("NaN"))
+    with pytest.raises(kt.InvalidParameter):
+        AccountPage(KIS, holdings=(Holding("A005930", 4, 1),))
+    with pytest.raises(kt.InvalidParameter):
+        AccountPage(CASH, deposit=Decimal(4), orderable_cash=Decimal(4))
