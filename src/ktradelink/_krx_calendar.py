@@ -1,4 +1,4 @@
-"""Known full-day closures of the KRX equity regular session, 2020–2026.
+"""Known full-day closures of the KRX equity regular session, 2020–2027.
 
 See docs/brokers/krx-regular-closures-2026-12-12.md for dates and scope.
 Absence from this table does not establish that any stock traded that day.
@@ -35,12 +35,16 @@ _WEEKDAY_CLOSURES = frozenset(date.fromisoformat(day) for day in """
     2026-01-01 2026-02-16 2026-02-17 2026-02-18 2026-03-02 2026-05-01 2026-05-05
     2026-05-25 2026-06-03 2026-07-17 2026-08-17 2026-09-24 2026-09-25 2026-10-05
     2026-10-09 2026-12-25 2026-12-31
+
+    2027-01-01 2027-02-08 2027-02-09 2027-03-01 2027-05-03 2027-05-05 2027-05-13
+    2027-07-19 2027-08-16 2027-09-14 2027-09-15 2027-09-16 2027-10-04 2027-10-11
+    2027-12-27 2027-12-31
 """.split())
 
 
 def known_closure(day: date) -> bool:
     """True only for a documented full-day closure within the snapshot."""
-    return 2020 <= day.year <= 2026 and (day.weekday() >= 5 or day in _WEEKDAY_CLOSURES)
+    return 2020 <= day.year <= 2027 and (day.weekday() >= 5 or day in _WEEKDAY_CLOSURES)
 
 
 def required_dates(first: date, last: date, limit: int | None) -> Iterator[date]:

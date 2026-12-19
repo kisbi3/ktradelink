@@ -2,7 +2,7 @@
 
 ## Scope and evidence quality
 
-The SDK uses a bounded exclusion list for 2020–2026. It can establish a
+The SDK uses a bounded exclusion list for 2020–2027. It can establish a
 scheduled full-day closure. It cannot establish that a particular security
 traded, that its bar is final, or that the exchange actually opened on every
 other date. Additional market-wide closures, suspensions and listing dates
@@ -50,6 +50,19 @@ entries in the SDK snapshot. Weekends are handled separately.
 | 2024 | 18 | [MSIT release 29633](https://www.kasi.re.kr/publication/post/newsMaterial/29633), [April 10 election](https://www.korea.kr/news/policyNewsView.do?newsId=148927233), [October 1 temporary holiday](https://m.korea.kr/news/policyNewsView.do?newsId=148933400). |
 | 2025 | 19 | [KASA release 30071](https://www.kasi.re.kr/kor/publication/post/newsMaterial/30071), [January 27 temporary holiday](https://www.korea.kr/briefing/pressReleaseView.do?newsId=156670135), [June 3 election](https://www.korea.kr/news/policyNewsView.do?newsId=148941443). |
 | 2026 | 17 | [KASA annual release 202](https://www.kasa.go.kr/prog/plcyBrf/brief/kor/sub01_01_04/view.do?plcyBrfNo=202), [July 17 change](https://www.korea.kr/news/policyNewsView.do?newsId=148959009), [KOSPI market notice via MK](https://stock.mk.co.kr/news/disclosure/template/1028611) and [KONEX notice](https://kind.krx.co.kr/external/2026/05/20/000110/20260520000197/32154.htm) for June 3 and July 17. |
+
+## Extension for 2027 · 2026-12-19 KST
+
+The [KASA almanac notice 2026-0078](https://www.kasa.go.kr/bbs/BBSMSTR_000000000018/B000000003234Li6nD2.do),
+[annual release 431](https://www.kasa.go.kr/prog/plcyBrf/brief/kor/sub01_01_04/view.do?plcyBrfNo=431)
+and [KASI calendar table](https://astro.kasi.re.kr/kor/life/post/calendarData?search_year=2027)
+give 119 days off including weekends. The 15 weekdays are Jan 1, Feb 8–9,
+Mar 1, May 3, 5 and 13, Jul 19, Aug 16, Sep 14–16, Oct 4 and 11, Dec 27.
+These include the Labor Day and Constitution Day substitutes. The indexed
+[KRX equity rule](https://regulation.krx.co.kr/contents/RGL/03/03010100/RGL03010100T1.jsp)
+also excludes Friday Dec 31. This yields 16 weekday exclusions and 245
+remaining labels. This is a forward schedule derived from the rules.
+Additional KRX designations remain possible. No 2028 dates were inferred.
 
 ## Update policy
 

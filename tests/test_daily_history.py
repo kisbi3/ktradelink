@@ -123,6 +123,8 @@ def test_bounds_with_closed_dates_use_first_required_label_and_original_base():
     ("2023-12-28", "2024-01-02"), ("2024-09-13", "2024-09-19"),
     ("2025-01-24", "2025-01-31"), ("2025-10-02", "2025-10-10"),
     ("2026-07-16", "2026-07-20"), ("2026-09-23", "2026-09-28"),
+    ("2026-12-30", "2027-01-04"), ("2027-02-05", "2027-02-10"),
+    ("2027-09-13", "2027-09-17"), ("2027-12-24", "2027-12-28"),
 ])
 def test_closed_gap_not_a_missing_session(first, last):
     start, end = _session_anchor(first), _session_anchor(last)
@@ -134,7 +136,7 @@ def test_closed_gap_not_a_missing_session(first, last):
         select_daily(request, pair[1:])
 
 
-@pytest.mark.parametrize("missing", ["2019-12-28", "2025-07-17", "2026-09-28", "2027-01-02"])
+@pytest.mark.parametrize("missing", ["2019-12-28", "2025-07-17", "2026-09-28", "2027-01-04", "2028-01-02"])
 def test_no_extrapolation_and_no_assumption_about_suspensions(missing):
     start = _session_anchor(missing)
     request = plan(since_ms=start, until_ms=start + 1)

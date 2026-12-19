@@ -700,7 +700,7 @@ class BrokerClient:
 
         Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
         A label is Seoul midnight. The last label is the adjustment base date.
-        Skip known KRX closures in 2020–2026. A window containing no
+        Skip known KRX closures in 2020–2027. A window containing no
         required labels returns () without any network access. One page
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
