@@ -17,6 +17,7 @@ MARKER = "SYNTHETIC_PRIVATE_BENCHMARK_INPUT"
 @pytest.fixture(scope="module")
 def bench():
     spec = importlib.util.spec_from_file_location("benchmark_market_data", TOOL)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
