@@ -36,6 +36,27 @@ def test_contract_mismatch_rejected(monkeypatch, contract: object) -> None:
         _native.core_version()
 
 
+@pytest.mark.parametrize("metadata", [
+    {}, {"CORE_VERSION": ""}, {"CORE_VERSION": None}, {"CORE_VERSION": 1},
+    {"CORE_VERSION": b"1.0"},
+])
+def test_missing_or_invalid_version_has_loader_error(monkeypatch, metadata) -> None:
+    module = ModuleType("fake_native")
+    module.CONTRACT_VERSION = _native._CONTRACT_VERSION
+    vars(module).update(metadata)
+    monkeypatch.setattr(_native, "import_module", lambda name: module)
+    with pytest.raises(_native.NativeCoreUnavailable, match="CORE_VERSION"):
+        _native.core_version()
+
+
+def test_version_metadata_is_returned_unchanged(monkeypatch) -> None:
+    module = ModuleType("fake_native")
+    module.CONTRACT_VERSION = _native._CONTRACT_VERSION
+    module.CORE_VERSION = "1.2.3+local"
+    monkeypatch.setattr(_native, "import_module", lambda name: module)
+    assert _native.core_version() == "1.2.3+local"
+
+
 def test_wrong_return_type_is_not_a_dictionary_api(monkeypatch) -> None:
     module = ModuleType("fake_native")
     module.CONTRACT_VERSION = _native._CONTRACT_VERSION

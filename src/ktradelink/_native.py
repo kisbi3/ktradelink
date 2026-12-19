@@ -30,9 +30,9 @@ def _load_native() -> ModuleType:
 
 
 def core_version() -> str:
-    value = _load_native().CORE_VERSION
-    if not isinstance(value, str):
-        raise NativeCoreUnavailable("Invalid native core version metadata.")
+    value = getattr(_load_native(), "CORE_VERSION", None)
+    if not isinstance(value, str) or not value:
+        raise NativeCoreUnavailable("Native CORE_VERSION must be a nonempty string.")
     return value
 
 
