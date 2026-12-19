@@ -291,6 +291,8 @@ def _from_credential(error: CredentialError, stage: str) -> KTradeLinkError:
 
 def _from_token(error: TokenError) -> KTradeLinkError:
     received = DeliveryState.RESPONSE_RECEIVED
+    if error.kind is TokenFailure.BROKER_REJECTED and error.decision is not None:
+        return error.decision.error_cls(error.decision.reason, delivery=received, stage="token")
     if error.kind is TokenFailure.STALE_CREDENTIAL:
         return ClientClosed("client_closed", delivery=received, stage="token")
     if error.kind is TokenFailure.EVIDENCE_MISSING:

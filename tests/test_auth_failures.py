@@ -1,0 +1,103 @@
+"""Synthetic HTTP only. Broker errors must not leak values, retry or switch origins."""
+
+import pytest
+
+import ktradelink as kt
+from ktradelink import _public_client
+from ktradelink.diagnostics import diagnose
+from tests.test_public_fetch_ticker import (
+    HOSTS,
+    NOW_MS,
+    SECRET,
+    SECRETS,
+    TOKEN,
+    TOKEN_BODIES,
+    UPSTREAM,
+    Clock,
+    assert_clean,
+    body,
+    client,
+    connection,
+    serve,
+)
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", Clock(NOW_MS))
+    monkeypatch.setattr(_public_client, "_decoder_preflight", lambda _broker: True)
+    serve(monkeypatch)
+
+
+def _assert_failure(monkeypatch, broker, data, cls, reason, category):
+    environment = "live" if broker == "ls" else "paper"
+    factory = serve(monkeypatch, connection(data=data))
+    session = client(broker, environment)
+    with pytest.raises(cls) as caught:
+        session.fetch_ticker("005930")
+    error = caught.value
+    assert error.stage == "token"
+    assert error.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert error.reason == reason
+    assert error.detail is None
+    assert_clean(error)
+    diagnostic = diagnose(error)
+    assert diagnostic.code == reason and diagnostic.category == category
+    assert all(value not in repr(diagnostic) for value in SECRETS)
+    assert not session._reusable_token()
+    assert factory.call_count == 1
+    assert factory.call_args.args[0] == HOSTS[broker, environment][0]
+
+
+@pytest.mark.parametrize("code,cls,reason,category", [
+    *[(code, kt.AuthenticationError, "broker_environment_mismatch", "authentication")
+      for code in (8030, 8031)],
+    *[(code, kt.AuthenticationError, "broker_credentials_rejected", "authentication")
+      for code in (8001, 8002, 8020)],
+    *[(code, kt.AuthenticationError, "broker_device_authentication_failed", "authentication")
+      for code in (8040, 8050)],
+    *[(code, kt.RateLimitExceeded, "broker_rate_limit_exceeded", "throttled")
+      for code in (1700, 1701, 1702)],
+    (8010, kt.PermissionDenied, "broker_ip_mismatch", "permission"),
+    (8104, kt.UnsupportedCapability, "broker_paper_route_unsupported", "unsupported"),
+])
+def test_kiwoom_token_failure(monkeypatch, code, cls, reason, category):
+    data = body({"return_code": code, "return_msg": " ".join(SECRETS)})
+    _assert_failure(monkeypatch, "kiwoom", data, cls, reason, category)
+
+
+def test_kis_environment_failure(monkeypatch):
+    data = body({"rt_cd": "1", "msg_cd": "MCA00124", "msg1": " ".join(SECRETS)})
+    _assert_failure(monkeypatch, "kis", data, kt.AuthenticationError,
+                    "broker_environment_mismatch", "authentication")
+
+
+@pytest.mark.parametrize("broker,data", [
+    ("kiwoom", body({"return_code": code, "return_msg": "[8030] " + SECRET}))
+    for code in (3, True, "8030", 8030.0, -8030, 9999, None)
+] + [
+    ("kiwoom", b'{"return_code":0,"return_code":8030}'),
+    ("kiwoom", body({**TOKEN_BODIES["kiwoom"], "return_code": 8030})),
+    ("kiwoom", body({"rt_cd": "1", "msg_cd": "MCA00124"})),
+    ("kis", body({"rt_cd": 1, "msg_cd": "MCA00124"})),
+    ("kis", body({"rt_cd": "0", "msg_cd": "MCA00124"})),
+    ("kis", body({"rt_cd": "1", "msg1": "MCA00124 " + SECRET})),
+    ("kis", body({"error_code": "MCA00124", "error_description": UPSTREAM})),
+    ("kis", body({**TOKEN_BODIES["kis"], "rt_cd": "1", "msg_cd": "MCA00124"})),
+    ("kis", body({**TOKEN_BODIES["kis"], "msg_cd": "MCA00124"})),
+    ("kis", body({"return_code": 8030})),
+    ("ls", body({"return_code": 8030})),
+    ("ls", body({"rt_cd": "1", "msg_cd": "MCA00124"})),
+])
+def test_ambiguous_or_foreign_envelopes_fail_closed(monkeypatch, broker, data):
+    _assert_failure(monkeypatch, broker, data, kt.ResponseSchemaError,
+                    "token_response_invalid_or_unverified", "schema")
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls"])
+@pytest.mark.parametrize("bad", [" ", "\t", "\x7f", "\ud800", "한"])
+def test_unusable_header_characters_never_enter_cache(monkeypatch, broker, bad):
+    key = "token" if broker == "kiwoom" else "access_token"
+    data = body({**TOKEN_BODIES[broker], key: TOKEN + bad})
+    _assert_failure(monkeypatch, broker, data, kt.ResponseSchemaError,
+                    "token_response_invalid_or_unverified", "schema")

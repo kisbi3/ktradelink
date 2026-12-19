@@ -1,0 +1,51 @@
+# Token failures before a market-data request
+
+Reviewed 2026-12-19 KST for #17. Offline policy and synthetic tests only.
+No token, account, quote or order request was sent to a broker.
+
+## Evidence and limits
+
+- The [Kiwoom publisher catalog W1](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/c7a3d25449ed4b4238bef378780c41103c67b9e9/kiwoom/_data/kiwoom_api_spec.json#L107018-L107203)
+  was rechecked against Git blob `15ee3a916d266a0e4c0a4f77e286e4ec9017ca84`.
+  The catalog states the meanings of these codes across Kiwoom REST.
+  It does not establish which HTTP status, field type or envelope a
+  particular token endpoint actually returns.
+- [KIS FAQ K20](https://apiportal.koreainvestment.com/api/forums/10000000-0000-0011-0000-000000000002/posts/7579a5e3-f157-4437-88e1-6f6a067eb6e2)
+  associates `MCA00124` with paper credentials on the production origin.
+  The [2026-11-05 evidence ledger](paper-environment-evidence-2026-11-05.md)
+  pins the 2025-08-11 FAQ under K20, SHA-256 prefix `6911dcec7df7baec`.
+  The portal did not return that document on recheck. K20 does not prove a
+  token-endpoint envelope or establish that this is the only possible cause.
+
+## Conditional failure handling
+
+Only an attested HTTP 200 with an unambiguous failure body is eligible.
+The public error has `stage="token"` and `delivery=RESPONSE_RECEIVED`.
+No response values are copied to the error or diagnostic. The SDK neither
+retries nor switches environments. The caller must check their environment,
+application registration and credentials before deciding how to proceed.
+
+| Broker | Required root fields | Public exception | Static reason |
+| --- | --- | --- | --- |
+| KIS | `rt_cd="1"`, `msg_cd="MCA00124"` | AuthenticationError | broker_environment_mismatch |
+| Kiwoom | `return_code` 8030 or 8031 | AuthenticationError | broker_environment_mismatch |
+| Kiwoom | 8001, 8002 or 8020 | AuthenticationError | broker_credentials_rejected |
+| Kiwoom | 8040 or 8050 | AuthenticationError | broker_device_authentication_failed |
+| Kiwoom | 8010 | PermissionDenied | broker_ip_mismatch |
+| Kiwoom | 1700, 1701 or 1702 | RateLimitExceeded | broker_rate_limit_exceeded |
+| Kiwoom | 8104 | UnsupportedCapability | broker_paper_route_unsupported |
+
+Kiwoom codes must be JSON integers. Only the broker's optional message
+field (`return_msg` or `msg1`) may accompany those fields. Text is never
+searched. A malformed failure, mixed success and error, or unknown failure
+remains a schema error. KIS gateway status fields on a token success are
+rejected. Non-200 status handling and ADR 0017 quote mappings are unchanged,
+including Kiwoom 8031 invalidating the matching rejected quote lease.
+
+For all candidate token parsers the library requires 1–8192 printable ASCII
+characters without spaces before storing a bearer token. This is a local
+header-safety restriction. LS, DB and Toss receive no inferred token error
+codes. Meritz has no enabled public token route.
+
+Run `python -m pytest -q tests/test_auth_failures.py tests/test_body_error_mapping.py`
+with the local package on the import path.
