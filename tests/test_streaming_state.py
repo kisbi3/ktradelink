@@ -133,6 +133,42 @@ def test_event_tags_follow_confirmations_and_never_cross_a_gap():
     assert not s.is_current_event(fresh) and s.tag_event(third, TRADE) is None
 
 
+@pytest.mark.parametrize("operation", ["unsubscribe", "acknowledge", "close"])
+def test_interrupted_retirement_does_not_publish_inconsistent_tags(operation):
+    class Interrupted(BaseException):
+        pass
+
+    class InterruptedTags(dict):
+        def pop(self, *args):
+            raise Interrupted
+
+        def clear(self):
+            raise Interrupted
+
+    s = state()
+    session = start(s)
+    s.subscribe(TRADE)
+    first = s.propose(session)
+    s.acknowledge(first, accepted=True)
+    tag = s.tag_event(first, TRADE)
+    s.subscribe(BOOK)
+    second = s.propose(session)
+    s._event_tags = InterruptedTags(s._event_tags)
+    with pytest.raises(Interrupted):
+        if operation == "unsubscribe":
+            s.unsubscribe(TRADE)
+        elif operation == "acknowledge":
+            s.acknowledge(second, accepted=True)
+        else:
+            s.close()
+    if operation == "close":
+        assert s.closed and not s.is_current_event(tag)
+        assert s.tag_event(first, TRADE) is None
+    else:
+        assert s.is_current(first, TRADE) and s.is_current_event(tag)
+        assert s.tag_event(second, TRADE) is None
+
+
 def test_event_tag_copies_and_foreign_handles_cannot_pass():
     a, b = state(), state()
     session = start(a)

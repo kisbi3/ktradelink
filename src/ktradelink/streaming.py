@@ -181,9 +181,9 @@ class SubscriptionState:
     def unsubscribe(self, topic: Topic) -> None:
         self._open()
         _check_topic(topic)
-        self._desired.discard(topic)
-        # Reselecting a topic can leave the confirmed change unchanged.
+        # Retire first. Reselecting can leave the confirmed change unchanged.
         self._event_tags.pop(topic, None)
+        self._desired.discard(topic)
 
     def begin(self, *, now_ms: int) -> StreamSession:
         """Start a local generation. A prior disconnect consumes one retry slot."""
@@ -237,14 +237,15 @@ class SubscriptionState:
         if type(accepted) is not bool:
             raise InvalidParameter("invalid_subscription_ack")
         if accepted:
-            self._confirmed = change
             self._event_tags.clear()
+            self._confirmed = change
         self._pending = None
 
     def is_current(self, change: SubscriptionChange, topic: Topic) -> bool:
         """Check membership now. For queued events, pair tag_event with is_current_event."""
         return (
-            self._confirmed is not None and change is self._confirmed and _is_topic_key(topic)
+            not self._closed and self._confirmed is not None and change is self._confirmed
+            and _is_topic_key(topic)
             and topic in self._desired and topic in change._members
             and (self._pending is None or topic in self._pending._members)
         )
@@ -262,7 +263,7 @@ class SubscriptionState:
     def is_current_event(self, tag: StreamEventTag | None) -> bool:
         """At dequeue time, require continuous selection and the original tag object."""
         return (
-            type(tag) is StreamEventTag and self._confirmed is not None
+            not self._closed and type(tag) is StreamEventTag and self._confirmed is not None
             and getattr(tag, "change", None) is self._confirmed
             and _is_topic_key(getattr(tag, "topic", None))
             and self._event_tags.get(tag.topic) is tag
