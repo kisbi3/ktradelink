@@ -11,6 +11,7 @@ from typing import Any, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
 from ktradelink._public_client import KNOWN_BROKERS
+from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine, SessionStatus, SharedRequestBudget, TickerResult
@@ -21,25 +22,27 @@ __all__ = ["AsyncBrokerEngine"]
 _T = TypeVar("_T")
 
 
-def _invoke(read: Callable[[], _T]) -> _T:
-    """Do not transfer arbitrary exception text, details or chains across threads."""
+def _invoke(read: Callable[[], _T]) -> _T | RequestFailure:
+    """Report read failures without passing worker exception frames to the caller."""
     try:
-        return read()
-    except kt.KTradeLinkError as error:
-        report = diagnose(error)
-        if report.category != "unexpected" and report.delivery != "unknown":
-            # diagnose only recognizes exact SDK classes. Preserve delivery even
-            # if the particular static reason is outside its public allowlist.
-            failure = type(error)(
-                report.code or report.category,
-                stage=None if report.stage == "request" else report.stage,
-                delivery=kt.DeliveryState(report.delivery),
-            )
-        else:
-            failure = kt.TransportError("async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
-    except Exception:
-        failure = kt.TransportError("async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
-    raise failure
+        try:
+            return read()
+        except kt.KTradeLinkError as error:
+            report = diagnose(error)
+            if report.category != "unexpected" and report.delivery != "unknown":
+                # Only exact SDK classes and allowlisted codes cross the boundary.
+                return RequestFailure(
+                    type(error), report.code or report.category,
+                    stage=None if report.stage == "request" else report.stage,
+                    delivery=kt.DeliveryState(report.delivery),
+                )
+    except (KeyboardInterrupt, SystemExit, GeneratorExit):
+        raise
+    except BaseException:
+        # Classification can fail too. Neither a worker cancellation nor a
+        # group containing it establishes cancellation of the awaiting task.
+        pass
+    return RequestFailure(kt.TransportError, "async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
 
 
 class AsyncBrokerEngine:
@@ -85,9 +88,17 @@ class AsyncBrokerEngine:
             raise kt.ClientClosed("engine_closed")
         if self._loop is not None:
             raise kt.InvalidParameter("async_engine_already_active")
-        self._loop = asyncio.get_running_loop()
-        self._pool = ThreadPoolExecutor(max_workers=self._limit, thread_name_prefix="ktradelink")
-        return self
+        loop = asyncio.get_running_loop()
+        try:
+            self._pool = ThreadPoolExecutor(max_workers=self._limit, thread_name_prefix="ktradelink")
+            self._loop = loop
+        except BaseException as exc:
+            self._stop_admission()
+            if not isinstance(exc, Exception):
+                raise
+        else:
+            return self
+        raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.NOT_SENT)
 
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
@@ -146,28 +157,42 @@ class AsyncBrokerEngine:
         registered = Event()
         admitted = False
 
-        def gated(operation: Callable[[], _T]) -> _T:
+        def gated(operation: Callable[[], _T]) -> _T | RequestFailure:
             registered.wait()
             if not admitted:
-                raise kt.ClientClosed("async_submission_aborted")
+                return RequestFailure(kt.ClientClosed, "async_submission_aborted")
+            if self._engine.closed:
+                return RequestFailure(kt.ClientClosed, "engine_closed")
             return _invoke(operation)
 
         try:
             job = loop.run_in_executor(self._pool, gated, read)
-            self._pending.add(job)
+            # Both retirement and shield install callbacks. Keep the gate
+            # closed until all registrations and pending tracking succeed.
             job.add_done_callback(self._retire)
+            waiter = asyncio.shield(job)
+            self._pending.add(job)
             admitted = True
         except BaseException as exc:
-            self._engine.close()
-            self._pool.shutdown(wait=False, cancel_futures=True)
-            self._pool = None
+            self._stop_admission()
             if not isinstance(exc, Exception):
                 raise
         finally:
             registered.set()
         if not admitted:
             raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.UNKNOWN)
-        return await asyncio.shield(job)
+        result = await waiter
+        if isinstance(result, RequestFailure):
+            raise result.exception()
+        return result
+
+    def _stop_admission(self) -> None:
+        self._engine.close()
+        if self._pool is not None:
+            pool, self._pool = self._pool, None
+            # Cancelling queued futures would turn a later submit failure into
+            # CancelledError for an unrelated waiter. Let the gate report closure.
+            pool.shutdown(wait=False)
 
     async def aclose(self) -> None:
         """Stop admission, close registered clients, then drain even cancelled awaits."""
@@ -176,10 +201,7 @@ class AsyncBrokerEngine:
             return
         if self._loop is not None and asyncio.get_running_loop() is not self._loop:
             raise kt.InvalidParameter("async_loop_mismatch")
-        self._engine.close()
-        if self._pool is not None:
-            self._pool.shutdown(wait=False)
-            self._pool = None
+        self._stop_admission()
         if self._pending:
             drain = asyncio.gather(*self._pending, return_exceptions=True)
             interrupted = False
@@ -188,6 +210,9 @@ class AsyncBrokerEngine:
                     await asyncio.shield(drain)
                 except asyncio.CancelledError:
                     interrupted = True
+            # gather can finish inline before a completed job's callback
+            # runs. Admission has stopped and every tracked job is now done.
+            self._pending.clear()
             if interrupted:
                 raise asyncio.CancelledError
 

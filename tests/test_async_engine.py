@@ -2,9 +2,14 @@
 
 import asyncio
 import copy
+import gc
 import http.client
 import pickle
+import traceback
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from functools import partial
 from threading import Event, Thread, get_ident
 from unittest.mock import Mock
 
@@ -103,13 +108,20 @@ def test_sync_and_async_engines_share_only_admission(monkeypatch):
     ("http_unauthorized", "check_session"),
     ("http_forbidden", "review_failure"),
 ])
-def test_safe_session_reasons_survive_worker_boundary(reason, hint):
+def test_safe_session_reasons_survive_worker_boundary(monkeypatch, reason, hint):
     failure = kt.TransportError(reason, stage="quote", detail=MARKER)
-    with pytest.raises(kt.TransportError) as caught:
-        async_engine._invoke(Mock(side_effect=failure))
-    report = diagnose(caught.value)
-    assert report.code == reason and recovery_hint(report) == hint
-    assert MARKER not in repr((caught.value, vars(caught.value)))
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", Mock(side_effect=failure))
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            with pytest.raises(kt.TransportError) as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            report = diagnose(caught.value)
+            assert report.code == reason and recovery_hint(report) == hint
+            assert report.stage == "quote" and report.delivery == "not_sent"
+            assert MARKER not in repr((caught.value, vars(caught.value)))
+
+    asyncio.run(scenario())
 
 
 def test_context_and_synchronous_gates():
@@ -143,6 +155,39 @@ def test_context_and_synchronous_gates():
             add(engine, "kiwoom")
         with pytest.raises(kt.ClientClosed):
             await engine.fetch_ticker("kiwoom", SYMBOL)
+        http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_pool_creation_failure_never_opens_engine(monkeypatch, failure):
+    create = Mock(side_effect=failure(MARKER))
+    monkeypatch.setattr(async_engine, "ThreadPoolExecutor", create)
+
+    async def scenario():
+        engine = AsyncBrokerEngine(environment="paper")
+        expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
+        with pytest.raises(expected) as caught:
+            async with engine:
+                pytest.fail("worker pool was unavailable")
+        if failure is RuntimeError:
+            error = caught.value
+            assert error.reason == "async_worker_unavailable"
+            assert error.delivery is kt.DeliveryState.NOT_SENT
+            assert recovery_hint(diagnose(error)) == "check_worker_pool"
+            assert error.__cause__ is error.__context__ is None
+            assert MARKER not in repr((error, vars(error)))
+        assert engine.closed and not engine.brokers and not engine._pending
+        assert engine._pool is None
+        with pytest.raises(kt.ClientClosed):
+            add(engine, "kiwoom", False)
+        with pytest.raises(kt.ClientClosed):
+            await engine.fetch_ticker("kiwoom", SYMBOL)
+        with pytest.raises(kt.ClientClosed):
+            await engine.__aenter__()
+        await engine.aclose()
+        create.assert_called_once()
         http.client.HTTPSConnection.assert_not_called()
 
     asyncio.run(scenario())
@@ -204,6 +249,7 @@ def test_reads_overlap_off_loop_and_do_not_exceed_capacity(monkeypatch):
                 with pytest.raises(kt.RateLimitExceeded) as rejected:
                     await engine.fetch_ticker("kiwoom", SYMBOL)
                 assert rejected.value.delivery is kt.DeliveryState.NOT_SENT
+                assert recovery_hint(diagnose(rejected.value)) == "check_async_capacity"
             finally:
                 gate.set()
             assert [row.broker for row in await asyncio.gather(*tasks)] == list(started)
@@ -315,6 +361,98 @@ def test_worker_error_is_sanitised_with_no_chain(monkeypatch, failure):
     asyncio.run(scenario())
 
 
+def test_worker_cancellation_is_not_a_cancelled_waiter():
+    class CancelledMapping(dict):
+        def __len__(self):
+            raise asyncio.CancelledError(MARKER)
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            add(engine, "kiwoom", False)
+            task = asyncio.create_task(
+                engine.fetch_ticker("kiwoom", SYMBOL, params=CancelledMapping()),
+            )
+            with pytest.raises(kt.TransportError, match="async_read_failed") as caught:
+                await task
+            assert not task.cancelled()
+            error = caught.value
+            assert error.delivery is kt.DeliveryState.UNKNOWN
+            report = diagnose(error)
+            assert report.code == "async_read_failed"
+            assert recovery_hint(report) == "verify_delivery_before_retry"
+            assert error.__cause__ is error.__context__ is None
+            assert MARKER not in repr((error, vars(error)))
+            with pytest.raises(kt.NetworkDisabled):
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("case", ["cancel_group", "missing_field", "classification"])
+def test_unexpected_worker_failures_remain_private(monkeypatch, case):
+    failure = kt.InvalidParameter(MARKER)
+    if case == "missing_field":
+        del failure.stage
+    elif case == "classification":
+        monkeypatch.setattr(async_engine, "diagnose", Mock(side_effect=RuntimeError(MARKER)))
+
+    class Params(dict):
+        def __len__(self):
+            if case == "cancel_group":
+                raise BaseExceptionGroup(MARKER, [asyncio.CancelledError(MARKER)])
+            raise failure
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            add(engine, "kiwoom", False)
+            with pytest.raises(kt.TransportError, match="async_read_failed") as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL, params=Params())
+            error = caught.value
+            assert error.delivery is kt.DeliveryState.UNKNOWN
+            assert error.__cause__ is error.__context__ is None
+            assert MARKER not in repr((error, vars(error)))
+            assert "_invoke" not in {f.name for f in traceback.extract_tb(error.__traceback__)}
+            http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+def test_handled_worker_error_keeps_no_worker_traceback_or_request_cycle():
+    class Params(dict):
+        pass
+
+    async def fail_once(engine):
+        params = Params(extra=MARKER)
+        ref = weakref.ref(params)
+        try:
+            await engine.fetch_ticker("kiwoom", SYMBOL, params=params)
+        except kt.InvalidParameter as error:
+            frames = {frame.name for frame in traceback.extract_tb(error.__traceback__)}
+            assert not frames.intersection({"gated", "_invoke"})
+            assert error.__cause__ is error.__context__ is None
+        else:
+            pytest.fail("expected invalid parameters")
+        return ref
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            add(engine, "kiwoom", False)
+            collecting = gc.isenabled()
+            gc.disable()
+            try:
+                ref = await fail_once(engine)
+                # Dispatch on the same worker so it has released the first work item.
+                with pytest.raises(kt.NetworkDisabled):
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                assert ref() is None
+            finally:
+                if collecting:
+                    gc.enable()
+
+    asyncio.run(scenario())
+
+
 def test_typed_batch_prevalidation_and_partial_outcome(monkeypatch):
     pytest.importorskip("_ktradelink_native")
     factory = serve(monkeypatch, connection(401, MARKER.encode()),
@@ -386,6 +524,50 @@ def test_executor_start_failure_closes_admission_without_raw_exception(monkeypat
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+def test_submit_failure_does_not_cancel_an_earlier_waiter(monkeypatch, cancel_waiter):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        starting, release = asyncio.Event(), Event()
+
+        def delay_worker():
+            loop.call_soon_threadsafe(starting.set)
+            release.wait(10)
+
+        monkeypatch.setattr(async_engine, "ThreadPoolExecutor",
+                            partial(ThreadPoolExecutor, initializer=delay_worker))
+        read = Mock(side_effect=AssertionError("closed engine started a read"))
+        monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+            add(engine, "kiwoom", False)
+            first = asyncio.create_task(engine.fetch_ticker("kiwoom", SYMBOL))
+            try:
+                await asyncio.wait_for(starting.wait(), timeout=3)
+                if cancel_waiter:
+                    first.cancel()
+                monkeypatch.setattr(engine._pool, "submit", Mock(side_effect=RuntimeError(MARKER)))
+                with pytest.raises(kt.TransportError, match="async_worker_unavailable") as second:
+                    await engine.fetch_ticker("kiwoom", SYMBOL)
+                assert second.value.delivery is kt.DeliveryState.UNKNOWN
+                assert recovery_hint(diagnose(second.value)) == "verify_delivery_before_retry"
+                assert engine.closed
+            finally:
+                release.set()
+            if cancel_waiter:
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+            else:
+                with pytest.raises(kt.ClientClosed, match="engine_closed") as earlier:
+                    await first
+                assert earlier.value.delivery is kt.DeliveryState.NOT_SENT
+            assert first.cancelled() is cancel_waiter
+        assert not engine._pending
+        read.assert_not_called()
+        http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
 def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkeypatch):
     async def scenario():
         loop = asyncio.get_running_loop()
@@ -400,6 +582,52 @@ def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkey
             for _ in range(3):
                 with pytest.raises(kt.InvalidParameter):
                     await engine.fetch_ticker("kis", "")
+        assert not engine._pending
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("registration", [1, 2], ids=["retirement", "shield"])
+def test_callback_registration_failure_does_not_leave_an_orphan(monkeypatch, failure, registration):
+    read = Mock(return_value=None)
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        submit = loop.run_in_executor
+        jobs = []
+
+        def incomplete(*args):
+            job = submit(*args)
+            jobs.append(job)
+            register = job.add_done_callback
+            calls = 0
+
+            def intercept(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == registration:
+                    raise failure(MARKER)
+                return register(*args, **kwargs)
+
+            job.add_done_callback = intercept
+            return job
+
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            monkeypatch.setattr(loop, "run_in_executor", incomplete)
+            expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
+            with pytest.raises(expected) as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL)
+            if failure is RuntimeError:
+                assert caught.value.__context__ is None
+                assert MARKER not in str(caught.value)
+            assert engine.closed
+            assert len(jobs) == 1
+            del jobs[0].add_done_callback
+            await asyncio.wait_for(jobs[0], timeout=3)
+        assert not engine._pending
+        read.assert_not_called()
 
     asyncio.run(scenario())
 

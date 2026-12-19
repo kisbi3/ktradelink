@@ -13,6 +13,24 @@ selection with one deadline per broker. Async shutdown stops admission,
 closes clients and waits for outstanding work. No shared executor, token
 persistence or extra broker route. See the [async guide](../usage/async-engine.ko.md).
 
+### Keep worker failures separate from waiter cancellation
+
+Publish loop ownership only after pool construction. If construction fails,
+close the engine and report `NOT_SENT`. A failure during submission still
+reports `UNKNOWN` because a worker may already have taken the job. Register
+the completion callback, shield the await and track the job before allowing
+the worker into the SDK. Close clears completed jobs even if their callbacks
+have yet to run.
+On shutdown, a previously queued job that reaches a closed gate returns
+`ClientClosed` with `NOT_SENT`. A job already inside the SDK can finish.
+
+Workers return results or static error fields. Create the public exception on
+the loop to avoid copying worker tracebacks, messages or decoder details.
+A synchronous read raising `asyncio.CancelledError` cannot establish that the
+waiter requested cancellation. Treat it as an unexpected worker failure
+with unknown delivery. Cancellation of the awaiting task still propagates
+through `asyncio.shield` without freeing capacity early.
+
 ## Separate subscription intent from availability
 
 Track market topics, session identity and externally confirmed changes

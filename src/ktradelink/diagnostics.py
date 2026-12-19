@@ -23,6 +23,7 @@ _KINDS = {
     errors.UnsupportedCapability: "unsupported",
 }
 _REASONS = (
+    "async_read_capacity", "async_worker_unavailable", "async_read_failed",
     "deadline_exceeded", "deadline_worker_unavailable", "native_decoder_unavailable",
     "local_rate_limit", "http_rate_limited", "https_connect_failed", "tls_handshake_failed",
     "request_write_failed_or_unknown", "response_headers_unavailable", "response_body_read_failed",
@@ -57,9 +58,13 @@ def diagnose(error: Exception) -> Diagnostic:
     """Classify a caught error without including user input or broker messages."""
     if type(error) not in _KINDS or not isinstance(error, errors.KTradeLinkError):
         return Diagnostic("unexpected", "unknown", "unknown", None)
-    stage = error.stage
-    delivery = error.delivery
-    reason = error.reason
+    try:
+        stage = error.stage
+        delivery = error.delivery
+        reason = error.reason
+    except AttributeError:
+        # Public exceptions can be constructed or modified outside the SDK.
+        return Diagnostic("unexpected", "unknown", "unknown", None)
     return Diagnostic(
         _KINDS[type(error)],
         stage if type(stage) is str and stage in ("token", "quote") else "request",
@@ -69,6 +74,8 @@ def diagnose(error: Exception) -> Diagnostic:
 
 
 _ACTIONS = {
+    "async_read_capacity": "check_async_capacity",
+    "async_worker_unavailable": "check_worker_pool",
     "broker_ip_mismatch": "check_registered_ip",
     "broker_credentials_rejected": "check_credentials_and_environment",
     "broker_environment_mismatch": "check_environment",

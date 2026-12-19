@@ -88,3 +88,21 @@ async def ordered_quotes(engine):
 - 작업 스레드의 SDK 오류는 종류와 요청 단계, 전송 상태를 유지합니다.
   허용 목록 밖의 오류 문구와 상세 내용은 전달하지 않습니다. 예기치 않은
   작업 오류의 전송 상태는 `UNKNOWN`입니다.
+
+## 비동기 오류 확인
+
+`diagnose(error)`에서 오류 코드와 전송 상태를 함께 확인하세요.
+`recovery_hint`는 점검할 항목을 알려 주며 요청을 재시도하지 않습니다.
+
+| 상황 | 오류와 전송 상태 | 확인할 사항 |
+| --- | --- | --- |
+| 동시 작업 한도를 초과함 | `async_read_capacity` · `NOT_SENT` | `check_async_capacity`는 해당 엔진에서 실행 중인 작업 수와 한도를 확인하라는 뜻입니다. |
+| 엔진 진입 중 작업 풀을 만들지 못함 | `async_worker_unavailable` · `NOT_SENT` | `check_worker_pool`에 따라 로컬 스레드 생성 환경을 확인하세요. 이 엔진은 닫힙니다. |
+| 작업 제출이나 완료 알림 등록 중 실패함 | `async_worker_unavailable` · `UNKNOWN` | 엔진이 닫힙니다. 전송 여부를 추정하지 마세요. |
+| 동기 작업에서 예기치 않은 오류가 발생함 | `async_read_failed` · `UNKNOWN` | `verify_delivery_before_retry`에 따라 먼저 처리 여부를 확인하세요. |
+
+새 작업을 제출하지 못해 엔진이 닫히면, 앞서 접수됐지만 아직 실행되지 않은
+조회는 `ClientClosed`와 `NOT_SENT`를 받습니다. 이미 실행 중이던 조회는
+완료될 수 있습니다. 호출자가 대기를 취소하면 `asyncio.CancelledError`가
+전달됩니다. 동기 작업 내부에서 같은 예외가 발생한 경우에는 호출자를
+취소하지 않고 `async_read_failed`로 보고합니다.
