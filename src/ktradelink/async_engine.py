@@ -11,8 +11,9 @@ from typing import Any, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
 from ktradelink._public_client import KNOWN_BROKERS
+from ktradelink.catalog import Listing
 from ktradelink.diagnostics import diagnose
-from ktradelink.engine import BrokerEngine, TickerResult
+from ktradelink.engine import BrokerEngine, SessionStatus, SharedRequestBudget, TickerResult
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 
 __all__ = ["AsyncBrokerEngine"]
@@ -52,10 +53,12 @@ class AsyncBrokerEngine:
     __slots__ = ("_engine", "_limit", "_loop", "_pending", "_pid", "_pool")
 
     def __init__(self, *, environment: str, deadline_ms: int = 10_000,
-                 max_concurrency: int = len(KNOWN_BROKERS)):
+                 max_concurrency: int = len(KNOWN_BROKERS),
+                 request_budget: SharedRequestBudget | None = None):
         if type(max_concurrency) is not int or not 1 <= max_concurrency <= len(KNOWN_BROKERS):
             raise kt.InvalidParameter("invalid_async_concurrency")
-        self._engine = BrokerEngine(environment=environment, deadline_ms=deadline_ms)
+        self._engine = BrokerEngine(environment=environment, deadline_ms=deadline_ms,
+                                    request_budget=request_budget)
         self._pid = getpid()
         self._limit = max_concurrency
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -116,6 +119,11 @@ class AsyncBrokerEngine:
             db_production_key_acknowledged=db_production_key_acknowledged,
             db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
         )
+
+    def status(self, broker: str) -> SessionStatus:
+        """Inspect the local session on its owning loop without scheduling I/O."""
+        self._active_loop()
+        return self._engine.status(broker)
 
     def _retire(self, job: asyncio.Future[Any]) -> None:
         self._pending.discard(job)
@@ -188,6 +196,10 @@ class AsyncBrokerEngine:
         return await self._read(partial(
             self._engine.fetch_ticker, broker, symbol, venue=venue, params=params,
         ))
+
+    async def fetch_listing_ticker(self, listing: Listing) -> Ticker:
+        """Run the same listing and venue checks as the synchronous engine."""
+        return await self._read(partial(self._engine.fetch_listing_ticker, listing))
 
     async def fetch_tickers(self, symbol: str, *, brokers: tuple[str, ...],
                             venue: str = "KRX") -> tuple[TickerResult, ...]:

@@ -19,6 +19,7 @@ from ktradelink.async_engine import AsyncBrokerEngine
 async def check():
     async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
         engine.add_broker("kiwoom", credentials=kt.Credentials("SYNTHETIC", "SYNTHETIC"))
+        assert not engine.status("kiwoom").token_reusable
         try:
             await engine.fetch_ticker("kiwoom", "005930")
         except kt.NetworkDisabled:
@@ -31,6 +32,15 @@ asyncio.run(check())
 `add_broker`는 통신 없이 즉시 등록합니다. `async with` 안에서 등록하고
 같은 이벤트 루프에서만 사용하세요. 한 번 닫은 엔진은 다시 열 수 없습니다.
 키 발급과 모의 시세 조회는 [별도 승인 절차](paper-smoke.md)를 따릅니다.
+
+`engine.status("kiwoom")`은 이벤트 루프에서 로컬 상태만 읽습니다. 인증이나
+갱신을 시작하지 않습니다. 거래소를 확인한 종목은 동기 엔진과 같은 `Listing`을
+`await engine.fetch_listing_ticker(listing)`에 전달할 수 있습니다.
+
+동기·비동기 엔진에 [같은 요청 예산](prepaper.ko.md#여러-엔진의-요청-간격)을
+`request_budget=budget`으로 넘기면 증권사·환경·요청 그룹별 전송 간격을
+함께 지킵니다. 키와 토큰은 각 엔진이 따로 보관합니다. `max_concurrency`는
+각 비동기 엔진에서 동시에 실행할 수 있는 작업 수를 제한합니다.
 
 ## 동시 조회와 일괄 조회
 

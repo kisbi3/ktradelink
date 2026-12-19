@@ -5,10 +5,10 @@ Errors never reflect the upstream body. Parser success is NOT live validation.
 """
 
 import hashlib
-import json
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from time import monotonic_ns
 
 from ktradelink._credential_runtime import (
     BearerLease,
@@ -28,6 +28,7 @@ from ktradelink._https_transport import (
     _toss_token_write_is_latest,
 )
 from ktradelink._request_plan import AuthRequirements
+from ktradelink._wire_json import parse_wire_json
 
 KST = timezone(timedelta(hours=9))
 # Library sanity bound, NOT a publisher limit: the LS example shows 86400 s.
@@ -60,26 +61,35 @@ class TokenFailure(Enum):
     REISSUED = "token_reissued_with_unverifiable_expiry"
 
 
-# DB re-issues the SAME token, with its ORIGINAL expiry, when a token is
-# requested before the previous one expired, and the response cannot say which
-# happened. Every DB token this process has received is remembered by digest
-# (never the token itself) with the send that produced it, so a token returned
-# again by a later send is recognised as re-issued (ADR 0015). Entries are
-# dropped once their expiry is before a later send's attested start.
-_DB_ISSUE_LOCK = threading.Lock()
-_DB_ISSUED: dict[bytes, tuple[int, int]] = {}  # digest -> (send sequence, expires_at_ms)
+class _DbIssueHistory:
+    """Detect same-token responses with the original expiry across clients (ADR 0015)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Digest -> (original send, retention deadline). None marks an ambiguous send.
+        self._seen: dict[bytes, tuple[int | None, int]] = {}
+        self._pruned_through_ns = -1
+
+    def reissued(self, access: str, sequence: int, send_start_ns: int) -> bool:
+        digest = hashlib.sha256(access.encode("ascii")).digest()
+        with self._lock:
+            # Response processing order may differ from send order. A delayed
+            # response cannot claim a fresh lifetime against incomplete history.
+            for key in [k for k, (_, until) in self._seen.items() if until < send_start_ns]:
+                _, until = self._seen.pop(key)
+                self._pruned_through_ns = max(self._pruned_through_ns, until)
+            seen = self._seen.get(digest)
+            if seen is not None:
+                return seen[0] != sequence
+            ambiguous = send_start_ns <= self._pruned_through_ns
+            # Local cache expiry is only a lower bound. Retain even a refused
+            # response for a full lifetime after observation, using elapsed time.
+            until = monotonic_ns() + DB_MAX_LIFETIME_S * 1_000_000_000
+            self._seen[digest] = (None if ambiguous else sequence, until)
+            return ambiguous
 
 
-def _db_reissued(access: str, sequence: int, send_start_ms: int, expires_at_ms: int) -> bool:
-    digest = hashlib.sha256(access.encode("utf-8", "surrogatepass")).digest()
-    with _DB_ISSUE_LOCK:
-        for key in [k for k, (_, exp) in _DB_ISSUED.items() if exp <= send_start_ms]:
-            del _DB_ISSUED[key]
-        seen = _DB_ISSUED.get(digest)
-        if seen is not None:
-            return seen[0] != sequence
-        _DB_ISSUED[digest] = (sequence, expires_at_ms)
-        return False
+_DB_ISSUED = _DbIssueHistory()
 
 
 def _header_safe_token(value: object) -> str:
@@ -189,26 +199,13 @@ def save_example_token_response(
     if type(response.body) is not bytes or len(response.body) > MAX_RESPONSE_BYTES:
         raise TokenError(TokenFailure.INVALID_RESPONSE)
 
-    def no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
-        values: dict = {}
-        for key, value in pairs:
-            if key in values:
-                raise ValueError("duplicate JSON field")
-            values[key] = value
-        return values
-
-    def no_nonfinite(_value: str) -> None:
-        raise ValueError("non-finite JSON token")
-
     expires = None
     lifetime_s = None
     kis_cap_s = None
     date_format = None
     expiry_text = None
     try:
-        payload = json.loads(
-            response.json_text, object_pairs_hook=no_duplicate_keys, parse_constant=no_nonfinite
-        )
+        payload = parse_wire_json(response.json_text)
         if type(payload) is not dict:
             raise ValueError("not a dict")
         if any(key in payload for key in ("error", "error_code", "error_description")):
@@ -332,8 +329,7 @@ def save_example_token_response(
     if identity.broker == "db":
         # Recorded before any refusal below: the gateway issued this token
         # whether or not this call caches it.
-        if _db_reissued(access, attestation.sequence, attestation.send_start_ms,
-                        expires_at_ms):
+        if _DB_ISSUED.reissued(access, attestation.sequence, attestation.send_start_ns):
             raise TokenError(TokenFailure.REISSUED)
         if not all(db_acks):
             raise TokenError(TokenFailure.UNACKNOWLEDGED)

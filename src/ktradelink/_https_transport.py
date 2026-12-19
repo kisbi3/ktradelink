@@ -49,6 +49,7 @@ from ktradelink._request_plan import (
     authentication_requirements,
     plan_ticker_request,
 )
+from ktradelink._wire_json import parse_wire_json
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
 _QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
@@ -529,19 +530,13 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
 
 def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
     """Read a bounded HTTP 500 envelope. Preserve no message, device or unknown code."""
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("ambiguous response")
-        return result
-
     try:
         body = response.read(MAX_RESPONSE_BYTES + 1)
         remaining = getattr(response, "length", None)
         if (type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES
                 or (remaining is not None and (type(remaining) is not int or remaining != 0))):
             return TransportFailure.SERVER
-        root = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+        root = parse_wire_json(body.decode("utf-8"))
         if (type(root) is not dict or not root.keys() <= {"rsp_cd", "rsp_msg"}
                 or type(root.get("rsp_msg", "")) is not str):
             return TransportFailure.SERVER
@@ -669,9 +664,11 @@ class _Attempt:
         try:
             result = sender._send_once(request, self)
         except TransportError as exc:
-            result = TransportError(exc.kind, exc.delivery, exc.diagnostic)
+            result = TransportError(exc.kind, exc.delivery, exc.diagnostic,
+                                    unauthorized=exc.unauthorized or self._unauthorized)
         except Exception:
-            result = TransportError(TransportFailure.RESPONSE, self._state)
+            result = TransportError(TransportFailure.RESPONSE, self._state,
+                                    unauthorized=self._unauthorized)
         finally:
             with self._lock:
                 self._socket = None
@@ -693,15 +690,19 @@ class _Attempt:
             else:
                 started = True
             if not started:
+                # start() can raise after the worker has observed a rejection.
+                # Freeze both observations before reporting the capacity error.
                 state = self._cancel()
-                _reject(TransportFailure.CAPACITY, state)
+                raise TransportError(TransportFailure.CAPACITY, state,
+                                     unauthorized=self._unauthorized)
             finished = self._done.wait(self.remaining())
             with self._lock:
                 if finished and self.remaining():
                     if isinstance(self._result, TransportError):
                         raise self._result
                     if self._result is None:
-                        _reject(TransportFailure.RESPONSE, self._state)
+                        raise TransportError(TransportFailure.RESPONSE, self._state,
+                                             unauthorized=self._unauthorized)
                     return self._result
         except BaseException as error:
             # Also cover Ctrl-C, caller timeouts, and cancellation while

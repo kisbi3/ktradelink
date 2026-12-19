@@ -20,10 +20,11 @@ and ``error``/``error_description`` are the generic OAuth 2.0 error fields
 (RFC 6749 section 5.2). Whether a given broker uses them on errors is unverified.
 """
 
-import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from ktradelink._wire_json import parse_wire_json
 
 MAX_SHAPE_LINES = 200
 MAX_SHAPE_DEPTH = 8
@@ -46,11 +47,8 @@ def _parse(body: object) -> tuple[object, str | None]:
     except UnicodeDecodeError:
         return None, "<body is not UTF-8>"
 
-    def no_constant(_value: str) -> None:
-        raise ValueError("non-finite JSON number")
-
     try:
-        return json.loads(text, parse_constant=no_constant), None
+        return parse_wire_json(text), None
     except (ValueError, RecursionError):
         return None, "<body is not JSON>"
 

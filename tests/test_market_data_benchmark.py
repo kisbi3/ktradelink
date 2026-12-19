@@ -103,3 +103,31 @@ def test_cli_covers_six_shapes_or_fails_before_reporting():
         assert set(metric) == {"p50_ns", "p95_ns", "python_peak_bytes"}
         assert all(type(value) is int and value >= 0 for value in metric.values())
         assert metric["p50_ns"] <= metric["p95_ns"]
+
+
+@pytest.mark.parametrize("output", [b"1", b"2 1", b"-1 4", b"1 2 3", b"not times"])
+def test_rust_measurement_rejects_unusable_output(bench, monkeypatch, output):
+    def fake_run(command, **kwargs):
+        assert command == [str(bench._RUST_EXAMPLE), "kis", "20", "2"]
+        assert kwargs["input"] == b"fixture"
+        return subprocess.CompletedProcess(command, 0, stdout=output)
+
+    monkeypatch.setattr(bench.subprocess, "run", fake_run)
+    with pytest.raises(ValueError):
+        bench._rust_decode("kis", "fixture", 20, 2)
+
+
+def test_optional_layers_require_both_builds_or_emit_no_report(bench):
+    result = run_tool("--decoder-layers", "--samples", "20", "--warmup", "1")
+    if (not bench._RUST_EXAMPLE.is_file()
+            or importlib.util.find_spec("_ktradelink_native") is None):
+        assert result.returncode == 1 and not result.stdout
+        return
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["schema"] == 2 and set(report["brokers"]) == set(bench.BROKERS)
+    for broker, row in report["brokers"].items():
+        assert row["quote_bytes"] == len(bench._quote_body(broker, "005930").encode())
+        for layer in ("rust_decode", "pyo3_decode", "decode"):
+            assert 0 <= row[layer]["p50_ns"] <= row[layer]["p95_ns"]
+        assert "python_peak_bytes" not in row["rust_decode"]

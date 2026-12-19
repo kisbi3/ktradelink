@@ -44,6 +44,18 @@ life. The SDK conservatively accepts only positive JSON integers up to
 absolute-only example remains accepted. No lifetime or zone is inferred.
 The relationship between the two fields on a reused token is unverified.
 
+### Follow-up for #17 and #58
+
+The [KIS helper](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/kis_auth.py#L113-L120)
+compares the stored timestamp with the host's local clock. The separate
+[KIS AI extensions helper](https://github.com/koreainvestment/kis-ai-extensions/blob/104b87a8f0c2cd4c9e8073efa3de6ae46ff776a6/shared/scripts/do_auth.py#L89-L111)
+also parses a timestamp without an offset and compares against local time.
+Its [input](https://github.com/koreainvestment/kis-ai-extensions/blob/104b87a8f0c2cd4c9e8073efa3de6ae46ff776a6/shared/scripts/do_auth.py#L225-L239)
+comes from the absolute expiry field. The latter file's blob is
+`1ce0998be6b7d19505386b42e8236ba7a77454a4`. Neither example specifies
+the gateway's timezone independently of the host. Keep the explicit offset
+requirement for both environments.
+
 ## Kiwoom price signs
 
 Reviewed Kiwoom REST API commit `9234fda16a6631588e210a608cabf66186dc40ef`.
@@ -68,3 +80,22 @@ book output, ignores change columns and never copies a value into the
 diagnostic. Missing or mismatched API IDs take precedence over signed
 price classification. Such responses remain rejected. KRX, sign semantics
 and timestamp provenance have not been independently verified.
+
+### Follow-up for #17 and #58
+
+The [ka10001 specification](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json#L1728-L1755)
+describes signed price strings. Its [example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json#L1820)
+includes `open_pric` equal to `-0`. The same file documents the
+[ka10004 depth fields](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json#L2687-L3244)
+(blob `15ee3a916d266a0e4c0a4f77e286e4ec9017ca84`).
+
+The publisher's [Kiwoom Plugin price helper](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L50-L53)
+explains that some signs encode direction relative to the previous day.
+Its [ka10004 display code](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L352-L370)
+takes the magnitude on both sides of the book. Its
+[quote path](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L5-L8) uses **ka10007**.
+The plugin file's blob is `e6cb4fead9f9a4d47dd68752f90ba1ea174c0f61`.
+This establishes a display convention for that example. It leaves the
+field-by-field rule for ka10001 and the meaning of signed zero unresolved.
+Keep the existing sign errors, including for levels beyond the requested
+depth. Do not infer a price, empty level or halt from a signed zero.

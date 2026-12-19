@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from ktradelink import _token_codec
 from ktradelink._https_transport import HttpsTransport
 
 
@@ -15,7 +16,7 @@ def _fresh_process_token_registries(monkeypatch):
     Tests reuse synthetic token strings and clock readings, so a registry
     entry from one test must not leak into another.
     """
-    monkeypatch.setattr("ktradelink._token_codec._DB_ISSUED", {})
+    monkeypatch.setattr(_token_codec, "_DB_ISSUED", _token_codec._DbIssueHistory())
     monkeypatch.setattr("ktradelink._https_transport._TOSS_TOKEN_WRITES", {})
     monkeypatch.setattr("ktradelink._https_transport._TOSS_QUOTE_WRITES", {})
 

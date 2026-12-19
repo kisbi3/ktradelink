@@ -411,18 +411,82 @@ def test_resaving_the_same_response_and_a_new_token_are_accepted(receive_token_r
     assert cache.get(provider, identity, now_ms=0) is newer
 
 
-def test_an_expired_token_record_is_dropped(receive_token_response):
+@pytest.fixture
+def db_clock(monkeypatch):
+    clock = MagicMock(return_value=1_000_000_000)
+    monkeypatch.setattr("ktradelink._https_transport._elapsed_ns", clock)
+    monkeypatch.setattr("ktradelink._token_codec.monotonic_ns", clock)
+    monkeypatch.setattr("ktradelink._credential_runtime.monotonic_ns", clock)
+    return clock
+
+
+@pytest.mark.parametrize(("seconds", "wall_ms", "elapsed_ms"), [
+    (1, 2_000, 2_000),                    # short local lease
+    (86_400, 86_401_000, 86_401_000),     # expires locally during response latency
+    (86_400, 172_801_000, 2_000),         # forward wall-clock adjustment
+    (86_400, 86_401_400, 86_401_400),     # exact observation boundary
+])
+def test_db_lease_expiry_cannot_erase_reissue_evidence(
+        db_clock, receive_token_response, seconds, wall_ms, elapsed_ms):
+    identity, provider = _setup("first")
+    payload = _body(GOOD | {"expires_in": seconds})
+    first = receive_token_response(build_token_request(identity, provider), payload)
+    db_clock.return_value = 1_400_000_000
+    lease = save_example_token_response(first, identity, provider, InMemoryTokenCache(),
+                                        now_ms=1_400, **ACKS)
+    assert lease.expires_at_ms == 1_000 + seconds * 1000
+    db_clock.return_value = elapsed_ms * 1_000_000
+    other, other_provider = _setup("second")
+    later = receive_token_response(build_token_request(other, other_provider), payload,
+                                   clock=(wall_ms, wall_ms))
+    cache = InMemoryTokenCache()
+    with pytest.raises(TokenError) as caught:
+        save_example_token_response(later, other, other_provider, cache, now_ms=wall_ms, **ACKS)
+    assert caught.value.kind is TokenFailure.REISSUED
+    _assert_cache_empty(cache, other_provider, other)
+
+
+@pytest.mark.parametrize("start", [86_400_900, 86_401_000])
+def test_db_delayed_response_cannot_bypass_pruning(db_clock, receive_token_response, start):
+    def send(profile, at, payload=GOOD):
+        db_clock.return_value = at * 1_000_000
+        key, provider = _setup(profile)
+        request = build_token_request(key, provider)
+        return receive_token_response(request, _body(payload), clock=(at, at)), key, provider
+
+    first = send("first", 1_000)
+    save_example_token_response(*first, InMemoryTokenCache(), now_ms=1_000, **ACKS)
+    delayed = send("delayed", start)
+    # The later request prunes the first record before the delayed save.
+    fresh = send("other", 86_401_100, GOOD | {"access_token": "SYNTHETIC_OTHER"})
+    save_example_token_response(*fresh, InMemoryTokenCache(), now_ms=86_401_100, **ACKS)
+    db_clock.return_value = 86_401_200 * 1_000_000
+    cache = InMemoryTokenCache(bound_elapsed=True)
+    for _ in range(2):
+        with pytest.raises(TokenError) as caught:
+            save_example_token_response(*delayed, cache, now_ms=86_401_200, **ACKS)
+        assert caught.value.kind is TokenFailure.REISSUED
+    _assert_cache_empty(cache, delayed[2], delayed[1])
+    again = send("again", 86_401_300)
+    with pytest.raises(TokenError) as caught:
+        save_example_token_response(*again, cache, now_ms=86_401_300, **ACKS)
+    assert caught.value.kind is TokenFailure.REISSUED
+
+
+def test_db_record_expires_after_full_observation_window(db_clock, receive_token_response):
     identity, provider = _setup()
     first = receive_token_response(build_token_request(identity, provider),
                                    _body(GOOD | {"expires_in": 1}), clock=(1_000, 1_000))
     save_example_token_response(first, identity, provider, InMemoryTokenCache(), now_ms=1_000,
                                 **ACKS)
-    # A send that starts after that token's expiry cannot have re-issued it.
+    # A new send starts more than 24 hours after the first token was observed.
+    elapsed = 86_401_001
+    db_clock.return_value = elapsed * 1_000_000
     later = receive_token_response(build_token_request(identity, provider),
-                                   _body(GOOD | {"expires_in": 1}), clock=(2_000, 2_000))
+                                   _body(GOOD | {"expires_in": 1}), clock=(elapsed, elapsed))
     lease = save_example_token_response(later, identity, provider, InMemoryTokenCache(),
-                                        now_ms=2_000, **ACKS)
-    assert lease.expires_at_ms == 3_000
+                                        now_ms=elapsed, **ACKS)
+    assert lease.expires_at_ms == elapsed + 1_000
 
 
 def test_older_send_never_replaces_a_newer_db_token(receive_token_response):

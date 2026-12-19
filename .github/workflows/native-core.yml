@@ -109,6 +109,7 @@ jobs:
         run: |
           cargo test --locked -p ktradelink-core
           cargo test --locked -p ktradelink-decoders
+          cargo test --locked -p ktradelink-decoders --example benchmark_ticker
           cargo clippy --locked -p ktradelink-core --all-targets -- -D warnings
           cargo clippy --locked -p ktradelink-decoders --all-targets -- -D warnings
           cargo tree --locked -p ktradelink-core
@@ -163,7 +164,8 @@ jobs:
           python tools/paper_smoke.py --broker kiwoom --book
           python tools/simulate_quotes.py --scenario all --json
           python tools/simulate_quotes.py --scenario all --template paper --json
-          python tools/benchmark_market_data.py --samples 20 --warmup 1
+          cargo build --locked --release -p ktradelink-decoders --example benchmark_ticker
+          python tools/benchmark_market_data.py --decoder-layers --samples 20 --warmup 1
       - name: Build Python package and verify isolated installation
         run: |
           python -m build --outdir "$RUNNER_TEMP/python-wheel"
