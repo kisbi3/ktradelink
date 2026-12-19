@@ -1,0 +1,78 @@
+# asyncio로 여러 증권사 시세 읽기
+
+`AsyncBrokerEngine`은 [통합 엔진](broker-engine.ko.md)의 조회 작업을 별도
+스레드에서 실행합니다. 같은 이벤트 루프에서 다른 작업을 계속할 수 있습니다.
+증권사별 지원 범위, 인증, 시세 형식과 호출 간격은 동기 엔진과 같습니다.
+외부 연결은 기본적으로 차단됩니다. 계좌 조회, 주문, 실시간 구독은 제공하지 않습니다.
+
+## 키와 네트워크 없이 실행하기
+
+아래 코드는 등록과 조회 차단, 종료 동작을 확인합니다. 예제는 Python 3.11
+이상에서 추가 패키지 없이 설치된 KTradeLink를 사용합니다.
+
+```python
+import asyncio
+
+import ktradelink as kt
+from ktradelink.async_engine import AsyncBrokerEngine
+
+async def check():
+    async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+        engine.add_broker("kiwoom", credentials=kt.Credentials("SYNTHETIC", "SYNTHETIC"))
+        try:
+            await engine.fetch_ticker("kiwoom", "005930")
+        except kt.NetworkDisabled:
+            print("외부 연결 차단 확인")
+    assert engine.closed and not engine.brokers
+
+asyncio.run(check())
+```
+
+`add_broker`는 통신 없이 즉시 등록합니다. `async with` 안에서 등록하고
+같은 이벤트 루프에서만 사용하세요. 한 번 닫은 엔진은 다시 열 수 없습니다.
+키 발급과 모의 시세 조회는 [별도 승인 절차](paper-smoke.md)를 따릅니다.
+
+## 동시 조회와 일괄 조회
+
+다음 두 함수는 선택한 증권사에 대한 모의 인증과 시세 조회가 모두 승인된 후
+사용하는 예시입니다. 동일한 `paper` 엔진에 키움과 한국투자를 각각 등록하고
+조회 목적에 맞춰 하나만 선택합니다. KIS 만료 시각은 증권사에서 확인한
+고정 오프셋이 필요합니다.
+
+```python
+import asyncio
+
+async def independent_reads(engine):
+    return await asyncio.gather(
+        engine.fetch_ticker("kiwoom", "005930"),
+        engine.fetch_order_book("kis", "005930", limit=1),
+    )
+
+async def ordered_quotes(engine):
+    return await engine.fetch_tickers("005930", brokers=("kiwoom", "kis"))
+```
+
+- 첫 함수는 독립적인 두 작업을 제출합니다. 반환값은 순서대로 `Ticker`와
+  `OrderBook`입니다. 한 작업의 예외가 다른 작업의 전송을 취소하지는 않습니다.
+- 두 번째 함수는 작업 한 개로 목록 전체를 먼저 검증하고 명시한 순서대로
+  조회합니다. 결과는 증권사별 `TickerResult` 튜플입니다. 두 시세의 관측
+  시점이 같다고 가정하지 마세요.
+- `await engine.fetch_ohlcv(...)`와 `await engine.load_markets(...)`도
+  [동기 엔진의 조회 조건](broker-engine.ko.md)을 따릅니다.
+
+## 동시 작업 한도와 취소
+
+- 한 엔진의 `max_concurrency`는 1~6의 정수이며 기본값은 6입니다. 한도에
+  도달하면 대기열에 쌓지 않고 `RateLimitExceeded("async_read_capacity")`로
+  거절합니다. 증권사별 요청 간격 제한과 별개입니다.
+- `deadline_ms`의 기본값은 10초입니다. 인증과 데이터 요청에 한 번의 조회
+  예산을 공유하며 일괄 조회에서는 각 증권사마다 별도 예산을 사용합니다.
+- 대기 중인 코루틴을 취소해도 이미 시작한 동기 작업은 계속될 수 있습니다.
+  일괄 호출도 남은 증권사까지 조회할 수 있습니다. 작업이 끝날 때까지
+  동시 작업 한도를 차지합니다. 전송 여부를 추측해 재시도하지 마세요.
+- `async with`를 벗어나거나 `await engine.aclose()`를 호출하면 새 요청을
+  차단하고 클라이언트를 닫은 뒤 진행 중인 SDK 작업이 끝날 때까지 기다립니다.
+  이때의 취소는 정리가 끝난 뒤 전달되므로 외부 타임아웃보다 늦어질 수 있습니다.
+- 작업 스레드의 SDK 오류는 종류와 요청 단계, 전송 상태를 유지합니다.
+  허용 목록 밖의 오류 문구와 상세 내용은 전달하지 않습니다. 예기치 않은
+  작업 오류의 전송 상태는 `UNKNOWN`입니다.
