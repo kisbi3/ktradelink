@@ -151,7 +151,7 @@ jobs:
           python -m maturin build --locked --release --manifest-path bindings/python/Cargo.toml --interpreter python --out "$RUNNER_TEMP/native-wheel"
           python -m maturin sdist --manifest-path bindings/python/Cargo.toml --out "$RUNNER_TEMP/native-sdist"
           git diff --exit-code -- Cargo.lock
-          python -c 'import glob, os, subprocess, sys; wheels=glob.glob(os.path.join(os.environ["RUNNER_TEMP"],"native-wheel","*.whl")); assert len(wheels)==1; subprocess.check_call([sys.executable,"-m","pip","install","--no-deps",wheels[0]])'
+          python -m pip install --no-index "$RUNNER_TEMP"/native-wheel/*.whl
       - name: Existing and native Python contracts
         run: python -m pytest -q tests bindings/python/tests
       - name: Run offline market-data checks
@@ -169,7 +169,8 @@ jobs:
       - name: Build Python package and verify isolated installation
         run: |
           python -m build --outdir "$RUNNER_TEMP/python-wheel"
-          python tools/check_native_install.py --python-dist "$RUNNER_TEMP/python-wheel" --native-dist "$RUNNER_TEMP/native-wheel"
+          export RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          python tools/check_native_install.py --python-dist "$RUNNER_TEMP/python-wheel" --native-dist "$RUNNER_TEMP/native-wheel" --native-sdist "$RUNNER_TEMP/native-sdist"
       - name: Preserve native wheel and source artifacts
         uses: actions/upload-artifact@v4
         with:

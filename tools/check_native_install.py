@@ -1,8 +1,10 @@
-"""Install both wheels in a clean venv and test outside the checkout (all OSes)."""
+"""Test released wheel inputs and an optional standalone native source rebuild."""
 
 import argparse
 import os
 import subprocess
+import sys
+import tarfile
 import tempfile
 import venv
 from pathlib import Path
@@ -103,9 +105,12 @@ INSTALLED_CHECK = ENGINE_CHECK + '''
 import json
 import sys
 from decimal import Decimal
+from importlib.metadata import requires, version
 from pathlib import Path
 import _ktradelink_native
 import ktradelink
+dependencies = requires("ktradelink-native") or []
+assert ["".join(d.split()) for d in dependencies] == ["ktradelink==" + version("ktradelink")], dependencies
 from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
 from ktradelink._daily_history import plan_regular_daily
 from ktradelink._daily_replay import OfflineDailyPage, replay_daily_pages
@@ -229,22 +234,60 @@ def only_wheel(directory: Path) -> Path:
     return paths[0].resolve()
 
 
+def rebuild_native(directory: Path, root: Path) -> Path:
+    """Use only the local sdist, installed build tools and cached Cargo dependencies."""
+    archives = list(directory.glob("ktradelink_native-*.tar.gz"))
+    if len(archives) != 1:
+        raise ValueError("Expected exactly one native sdist")
+    source = root / "source"
+    with tarfile.open(archives[0], "r:gz") as archive:
+        archive.extractall(source, filter="data")
+    project, = source.iterdir()
+    for path in (
+        "Cargo.lock", "Cargo.toml", "bindings/python/Cargo.toml", "pyproject.toml",
+        "crates/ktradelink-core/Cargo.toml", "crates/ktradelink-decoders/Cargo.toml",
+    ):
+        if not (project / path).is_file():
+            raise ValueError(f"Incomplete native sdist, missing {path}")
+    wheel_dir = root / "rebuilt"
+    env = dict(os.environ, CARGO_NET_OFFLINE="true", PIP_NO_INDEX="1")
+    for key in ("PYTHONPATH", "CARGO_TARGET_DIR", "PYO3_PYTHON"):
+        env.pop(key, None)
+    subprocess.run(
+        [sys.executable, "-I", "-m", "build", "--no-isolation", "--wheel",
+         "--outdir", str(wheel_dir), str(project)],
+        cwd=root, env=env, check=True,
+    )
+    return only_wheel(wheel_dir)
+
+
+def check_install(sdk: Path, native: Path, root: Path) -> None:
+    env = root / "venv"
+    venv.EnvBuilder(with_pip=True).create(env)
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    pip = [str(python), "-I", "-m", "pip", "--disable-pip-version-check"]
+    subprocess.run([*pip, "install", str(sdk)], check=True, cwd=root)
+    subprocess.run([*pip, "check"], check=True, cwd=root)
+    subprocess.run([str(python), "-I", "-c", MISSING_CHECK], check=True, cwd=root)
+    subprocess.run([*pip, "install", "--no-index", str(native)], check=True, cwd=root)
+    subprocess.run([*pip, "check"], check=True, cwd=root)
+    subprocess.run([str(python), "-I", "-c", INSTALLED_CHECK], check=True, cwd=root)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-dist", type=Path, required=True)
     parser.add_argument("--native-dist", type=Path, required=True)
+    parser.add_argument("--native-sdist", type=Path)
     args = parser.parse_args()
     sdk = only_wheel(args.python_dist)
     native = only_wheel(args.native_dist)
     with tempfile.TemporaryDirectory(prefix="ktl-native-install-") as temp:
-        root = Path(temp)
-        env = root / "venv"
-        venv.EnvBuilder(with_pip=True).create(env)
-        python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        subprocess.run([str(python), "-m", "pip", "install", str(sdk)], check=True, cwd=root)
-        subprocess.run([str(python), "-I", "-c", MISSING_CHECK], check=True, cwd=root)
-        subprocess.run([str(python), "-m", "pip", "install", "--no-deps", str(native)], check=True, cwd=root)
-        subprocess.run([str(python), "-I", "-c", INSTALLED_CHECK], check=True, cwd=root)
+        check_install(sdk, native, Path(temp))
+    if args.native_sdist:
+        with tempfile.TemporaryDirectory(prefix="ktl-sdist-") as temp:
+            root = Path(temp)
+            check_install(sdk, rebuild_native(args.native_sdist, root), root)
 
 
 if __name__ == "__main__":
