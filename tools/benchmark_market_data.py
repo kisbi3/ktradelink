@@ -1,0 +1,171 @@
+"""Measure synthetic local work only. No HTTP, broker authentication or real data."""
+
+import argparse
+import json
+import sys
+import tracemalloc
+from collections.abc import Callable
+from decimal import Decimal
+from functools import partial
+from time import perf_counter_ns
+from typing import TypeVar
+
+import ktradelink as kt
+from ktradelink import _native
+from ktradelink._credential_runtime import (
+    CredentialIdentity,
+    CredentialPair,
+    InMemoryCredentialProvider,
+    InMemoryTokenCache,
+)
+from ktradelink._https_transport import build_token_request
+from ktradelink._simulator import BROKERS, Observation, QuoteSimulator, _quote_body
+from ktradelink.models import Ticker
+
+_SYMBOL = "005930"
+_LIFETIME_MS = 1_000_000_000  # Long synthetic lease for stable cache-hit samples.
+T = TypeVar("T")
+
+
+def _measure(
+    operation: Callable[[], T], valid: Callable[[T], bool], samples: int, warmup: int,
+) -> dict[str, int]:
+    """Time individual operations. Validate results outside the measured region."""
+    if tracemalloc.is_tracing():
+        raise RuntimeError("benchmark requires tracing off at entry")
+    for _ in range(warmup):
+        if not valid(operation()):
+            raise ValueError("invalid warmup result")
+    durations = []
+    for _ in range(samples):
+        start = perf_counter_ns()
+        result = operation()
+        elapsed = perf_counter_ns() - start
+        if not valid(result):
+            raise ValueError("invalid sample")
+        durations.append(elapsed)
+        del result
+    durations.sort()
+
+    # Independent extra call. Keep the return value alive through the peak read.
+    tracemalloc.start()
+    try:
+        result = operation()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    if not valid(result):
+        raise ValueError("invalid memory sample")
+    return {
+        "p50_ns": durations[(50 * samples - 1) // 100],
+        "p95_ns": durations[(95 * samples - 1) // 100],
+        "python_peak_bytes": peak,
+    }
+
+
+def _cache_costs(samples: int, warmup: int) -> dict:
+    identity = CredentialIdentity("kiwoom", "paper", "benchmark")
+    provider = InMemoryCredentialProvider()
+    snapshot = provider.put(identity, CredentialPair("SYNTHETIC_KEY", "SYNTHETIC_SECRET"))
+    cache = InMemoryTokenCache(bound_elapsed=True)
+    put = partial(cache.put, provider, snapshot, access_token="SYNTHETIC_LEASE",
+                  now_ms=0, expires_at_ms=_LIFETIME_MS)
+    get = partial(cache.get, provider, identity, now_ms=0, min_remaining_ms=60_000)
+    put()
+    replace = _measure(put, lambda lease: lease.snapshot is snapshot, samples, warmup)
+    current = get()
+    hit = _measure(get, lambda lease: lease is current, samples, warmup)
+    return {"replace": replace, "hit": hit}
+
+
+def _broker_costs(broker: str, samples: int, warmup: int) -> dict:
+    payload = _quote_body(broker, _SYMBOL)
+    decode = partial(_native.decode_ticker_candidate, broker, _SYMBOL, "KRX", payload)
+    reference = decode()
+    if (type(reference) is not Ticker or reference.symbol != _SYMBOL
+            or reference.broker != broker or reference.venue != "KRX"
+            or reference.last != Decimal("71000")):
+        raise ValueError("unexpected synthetic quote")
+
+    def valid_read(result: Observation, *, issues: int) -> bool:
+        return (result.outcome == "ok" and result.quote == reference
+                and result.auth_attempts == issues and result.quote_attempts == 1)
+
+    def first_read() -> Observation:
+        return QuoteSimulator(broker, environment="live", lifetime_ms=_LIFETIME_MS).read()
+
+    hot = QuoteSimulator(broker, environment="live", lifetime_ms=_LIFETIME_MS)
+    if not valid_read(hot.read(), issues=1):
+        raise ValueError("invalid priming read")
+
+    costs = {
+        "quote_bytes": len(payload.encode("utf-8")),
+        "decode": _measure(decode, lambda quote: quote == reference, samples, warmup),
+        "sim_first": _measure(first_read, partial(valid_read, issues=1), samples, warmup),
+        "sim_reuse": _measure(hot.read, partial(valid_read, issues=0), samples, warmup),
+    }
+    # Meritz has a private offline decoder only. No token wire is permitted.
+    if broker != "meritz":
+        identity = CredentialIdentity(broker, "live", "benchmark")
+        provider = InMemoryCredentialProvider()
+        provider.put(identity, CredentialPair("SYNTHETIC_KEY", "SYNTHETIC_SECRET"))
+        costs["token_build"] = _measure(
+            partial(build_token_request, identity, provider),
+            lambda req: req.purpose == "token" and req.source.broker == broker,
+            samples, warmup,
+        )
+    return costs
+
+
+def run(samples: int, warmup: int) -> dict:
+    if (type(samples) is not int or not 20 <= samples <= 10_000
+            or type(warmup) is not int or not 1 <= warmup <= 1_000):
+        raise ValueError("samples must be 20–10000 and warmup 1–1000")
+    return {
+        "schema": 1,
+        "mode": "offline_synthetic",
+        "python": sys.version.split()[0],
+        "implementation": sys.implementation.name,
+        "platform": sys.platform,
+        "sdk": kt.__version__,
+        "core": _native.core_version(),
+        "native_contract": _native._CONTRACT_VERSION,
+        "samples": samples,
+        "warmup": warmup,
+        "cache": _cache_costs(samples, warmup),
+        "brokers": {b: _broker_costs(b, samples, warmup) for b in BROKERS},
+    }
+
+
+def _deny_sockets(event: str, args: object) -> None:
+    if event.startswith("socket."):
+        raise RuntimeError("socket access disabled")
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "Use --samples 20..10000 and --warmup 1..1000 only.\n")
+
+
+def main() -> int:
+    parser = _Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--samples", type=int, default=300)
+    parser.add_argument("--warmup", type=int, default=10)
+    args = parser.parse_args()
+    if not 20 <= args.samples <= 10_000 or not 1 <= args.warmup <= 1_000:
+        parser.error("invalid counts")
+    try:
+        results = run(args.samples, args.warmup)
+    except ImportError:
+        print("Build the matching native module first.", file=sys.stderr)
+        return 1
+    except Exception:
+        print("Offline benchmark failed. Check fixtures and disable tracing.", file=sys.stderr)
+        return 1
+    print(json.dumps(results, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.addaudithook(_deny_sockets)
+    sys.exit(main())
