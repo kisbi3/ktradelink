@@ -614,7 +614,25 @@ def _binding_failure(request: WireRequest, now_ms: int) -> TransportFailure | No
 
 
 # Limit even orphaned DNS calls. No queue or automatic retry on exhaustion.
-_TIMED_SLOTS = threading.BoundedSemaphore(32)
+_MAX_TIMED_WORKERS = 32
+_TIMED_SLOTS = threading.BoundedSemaphore(_MAX_TIMED_WORKERS)
+
+
+def _after_fork_child() -> None:
+    """Only the forking thread survived. Never wait on a copied lock or slot."""
+    global _TOKEN_STATE_LOCK, _TIMED_SLOTS, _TOKEN_ATTESTATIONS
+    _TOKEN_STATE_LOCK = threading.Lock()
+    _TIMED_SLOTS = threading.BoundedSemaphore(_MAX_TIMED_WORKERS)
+    _TOKEN_ATTESTATIONS = weakref.WeakKeyDictionary()
+    _TOKENS_IN_FLIGHT.clear()
+    _TOSS_QUOTE_WRITES.clear()
+    _TOSS_TOKEN_WRITES.clear()
+    # Continue _TOKEN_SEQUENCE above all inherited DB observations. Restarting
+    # at 1 could misidentify a duplicate token as the original response.
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 class _Attempt:

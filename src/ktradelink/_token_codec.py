@@ -5,6 +5,7 @@ Errors never reflect the upstream body. Parser success is NOT live validation.
 """
 
 import hashlib
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -90,6 +91,16 @@ class _DbIssueHistory:
 
 
 _DB_ISSUED = _DbIssueHistory()
+
+
+def _after_fork_child() -> None:
+    # Preserve duplicate evidence and the pruning cutoff. An inherited lock
+    # can never be released by a worker that only exists in the parent.
+    _DB_ISSUED._lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 def _header_safe_token(value: object) -> str:
