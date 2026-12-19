@@ -1,8 +1,17 @@
 {
   "schema_version": 1,
   "status": "proposed_not_approved",
-  "representation": "Python-native frozen dataclass proposal; not implemented",
-  "serialization": "Decimal serialized as decimal strings, None serialized as null; no official brokerage data",
+  "representation": "Implemented in-memory frozen Python dataclasses in ktradelink.models",
+  "serialization": "Synthetic fixtures only. Decimal strings and null stand for Decimal and None.",
+  "adapter_status": {
+    "kis": "unverified",
+    "kiwoom": "unverified",
+    "ls": "unverified",
+    "db": "unverified",
+    "toss": "unverified",
+    "meritz": "unverified"
+  },
+  "required_fixture_keys_with_constructor_defaults": ["info"],
   "conditional_required": {
     "venue=BROKER_COMPOSITE": [
       "scope_description"
@@ -55,6 +64,11 @@
         "retrieved_at",
         "scope_description"
       ]
+    },
+    "OrderBookLevel": {
+      "fixture": "order-book-synthetic.json",
+      "required": ["price", "quantity"],
+      "optional": []
     },
     "OrderBook": {
       "fixture": "order-book-synthetic.json",

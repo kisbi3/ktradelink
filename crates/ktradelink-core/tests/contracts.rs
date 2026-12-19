@@ -78,12 +78,19 @@ fn composite_scope_is_mandatory_and_no_hidden_fallback() {
     let mut input = quote();
     input.venue = Venue::BrokerComposite;
     assert!(CoreTicker::new(input.clone()).is_err());
-    for bad in ["", " ", "scope\nvalue", " scope"] {
+    for bad in [
+        "", " ", "scope\nvalue", " scope", "scope ", "a\u{200b}b", "a\u{2028}b", "a\u{2029}b",
+        "a\u{a0}b", "a\u{2066}b", "e\u{301}",
+    ] {
         input.scope_description = Some(bad.into());
-        assert!(CoreTicker::new(input.clone()).is_err());
+        assert_eq!(CoreTicker::new(input.clone()).unwrap_err().kind, ErrorKind::InvalidScope);
     }
-    input.scope_description = Some("synthetic scope".into());
-    assert_eq!(CoreTicker::new(input).unwrap().input().venue, Venue::BrokerComposite);
+    for good in ["synthetic scope", "국내 통합 시세", "quote '\"\\", "é"] {
+        input.scope_description = Some(good.into());
+        let ticker = CoreTicker::new(input.clone()).unwrap();
+        assert_eq!(ticker.input().venue, Venue::BrokerComposite);
+        assert_eq!(ticker.input().scope_description.as_deref(), Some(good));
+    }
 }
 
 #[test]

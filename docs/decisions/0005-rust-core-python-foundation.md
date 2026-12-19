@@ -45,6 +45,19 @@ to the broader Python model constructor. Six-digit numeric-only rules are NOT
 introduced. Venue is KRX, NXT, or BROKER_COMPOSITE; accepting a venue in a value
 object does not imply that a broker supports it. Composite scope is explicit.
 
+### Scope text at the native boundary (follow-up to #14)
+
+Every supplied scope must be nonempty and trimmed. A broker composite
+always requires one. Rust accepts printable ASCII (including internal
+spaces, quotes and backslashes) and Unicode scalars that Rust's
+`char::escape_debug` emits literally. This uses the compiler's Unicode
+tables with no new dependency. Precomposed Korean and Latin text is fine.
+Controls, zero-width format characters, line and paragraph separators,
+and individually escaped combining marks fail before conversion. Preserve
+the input verbatim, without normalization. Python keeps its existing
+`str.isprintable()` check, which can also accept combining marks such as
+U+0301. The bridge enforces both checks. Unicode versions can differ.
+
 Native integer metadata uses u64. Python bool is explicitly rejected before
 integer conversion; out-of-range and negative integers are errors. Missing values
 remain None, not zero. The binding sends no upstream info payload: info defaults

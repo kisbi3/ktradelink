@@ -1,8 +1,10 @@
 # Unified domestic-equity market-data API — v0.1 PROPOSAL
 
 - **Status:** Proposed for independent Gemini Web review and maintainer decision
-- **Last revised:** 2026-10-29
-- **Not implemented. No live broker or paper account has been queried.**
+- **Model alignment:** [Issue #9](https://github.com/kisbi3/ktradelink/issues/9)
+- Four in-memory models are implemented. The proposal status covers this
+  draft API. Broker verification is separate for KIS, Kiwoom, LS, DB, Toss
+  and Meritz. Synthetic examples establish no paper or live support.
 - **First target:** KIS + Kiwoom **REST**; Korean listed common stocks, KRX
   read-only market data. NXT/SOR/composite scopes are documented as future
   conditional features, *not* an implicit KRX fallback.
@@ -85,20 +87,23 @@ two conflicting representations now.
 
 ## 4. Proposed normalized data contract
 
-**Candidate representation:** a Python-native `@dataclass(frozen=True,
+**Implemented representation:** a Python-native `@dataclass(frozen=True,
 slots=True)` per normalized model, with explicit `Decimal` prices,
 nullable source fields, and read-only sanitized `info` mappings.
 `frozen=True` alone does **not** recursively freeze nested mappings:
 make defensive copies and expose an immutable mapping as appropriate.
-Dataclass representation is a **proposal**, subject to the next review,
-not an exported `ktradelink` class. The CCXT six-element OHLCV list
-remains a potential future conversion helper, not the canonical schema.
+The classes live in `ktradelink.models`. The table describes the synthetic
+fixtures. The constructors also allow omitting `info`, which defaults to an
+empty mapping. Each bid or ask pair represents one `OrderBookLevel` in the
+listed order. Zero quantity is preserved. A six-element OHLCV conversion
+helper remains a possible extension.
 
 | Result | Required keys | Optional/nullable keys |
 | --- | --- | --- |
 | Ticker | `symbol`, `venue`, `broker`, `last`, `info` | `timestamp`, `retrieved_at`, `open`, `high`, `low`, `previous_close`, `volume`, `bid`, `ask`, `scope_description` |
 | Candle | `symbol`, `venue`, `broker`, `timeframe`, `timestamp`, `session_date`, `open`, `high`, `low`, `close`, `volume`, `adjustment`, `session`, `info` | `complete`, `source_timestamp`, `retrieved_at`, `scope_description` |
 | OrderBook | `symbol`, `venue`, `broker`, `bids`, `asks`, `info` | `timestamp`, `retrieved_at`, `scope_description` |
+| OrderBookLevel | `price`, `quantity` | — |
 
 - **Ticker semantics:** `last` is the latest **reported trade price**,
   not proof of a recent exchange execution; `previous_close` is the
