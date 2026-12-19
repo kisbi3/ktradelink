@@ -79,6 +79,9 @@ def test_an_allowlist_frozenset_is_required(known):
     (b"\xff", "<body is not UTF-8>"),
     (b"<html>SYNTHETIC_TOKEN</html>", "<body is not JSON>"),
     (b'{"a": NaN}', "<body is not JSON>"),
+    (b'{"rsp_cd":"0","rsp_cd":"1"}', "<body is not JSON>"),
+    (b'{"rsp_cd":"0","data":[{"a":1,"a":2}]}', "<body is not JSON>"),
+    (b'{"rsp_cd":"0","data":[1e999]}', "<body is not JSON>"),
     ("not bytes", "<body is not bytes>"),
 ])
 def test_unparseable_bodies_are_reported_without_content(body, expected):

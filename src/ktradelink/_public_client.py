@@ -34,7 +34,6 @@ from ktradelink._credential_runtime import (
     InMemoryTokenCache,
 )
 from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily, select_daily
-from ktradelink._error_codes import classify_quote_body_error
 from ktradelink._https_transport import (
     HttpsTransport,
     TransportFailure,
@@ -50,6 +49,7 @@ from ktradelink._order_book_plan import (
     plan_order_book_request,
 )
 from ktradelink._pacing import SharedRequestBudget
+from ktradelink._quote_status import QuoteStatus, status_failure
 from ktradelink._request_plan import (
     QuotePlanUnavailable,
     QuoteRequestPlan,
@@ -90,24 +90,10 @@ TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
 _SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE")
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
-_KIWOOM_TICKER_PRICES = ("cur_prc", "open_pric", "high_pric", "low_pric")
-_KIWOOM_BOOK_PRICES = ("sel_fpr_bid", "buy_fpr_bid") + tuple(
-    f"{side}_{rank}th_pre_bid"
-    for rank in range(2, ORDER_BOOK_DEPTH + 1)
-    for side in ("sel", "buy")
-)
-_SIGNED_PRICE = re.compile(r"[+-][0-9]+(?:[.][0-9]+)?")
-_SIGNED_ZERO = re.compile(r"[+-]0+(?:[.]0+)?")
 
 
 @dataclass(frozen=True, slots=True)
-class _QuoteStatus:
-    status_field: str | None  # root quote status field (None for Toss result/error)
-    status_ok: str | int | None  # exact accepted value and JSON type
-
-
-@dataclass(frozen=True, slots=True)
-class _FetchTickerProfile(_QuoteStatus):
+class _FetchTickerProfile(QuoteStatus):
     preflight: str  # synthetic payload decoded before anything is sent
     preflight_volume: int | None = 0  # expected volume from preflight decode
     negative_preflight: str | None = None  # payload the native build MUST reject
@@ -148,17 +134,17 @@ _FETCH_TICKER = {
 # Explicit per-method allowlist. LS t1101 can be decoded offline but cannot
 # select KRX. Adding a ticker profile never enables a book route.
 _FETCH_ORDER_BOOK = {
-    "kis": _QuoteStatus("rt_cd", "0"),
-    "kiwoom": _QuoteStatus("return_code", 0),
-    "db": _QuoteStatus("rsp_cd", "00000"),
-    "toss": _QuoteStatus(None, None),
+    "kis": QuoteStatus("rt_cd", "0"),
+    "kiwoom": QuoteStatus("return_code", 0),
+    "db": QuoteStatus("rsp_cd", "00000"),
+    "toss": QuoteStatus(None, None),
 }
-_FETCH_OHLCV = {"kiwoom": _QuoteStatus("return_code", 0)}
-_METHODS: Mapping[str, Mapping[str, _QuoteStatus]] = {
+_FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0)}
+_METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
-    "load_markets": {"toss": _QuoteStatus(None, None)},
+    "load_markets": {"toss": QuoteStatus(None, None)},
 }
 
 _DELIVERY = {
@@ -322,95 +308,6 @@ def _from_token(error: TokenError) -> KTradeLinkError:
     if error.kind is TokenFailure.SUPERSEDED:
         return TransportError(error.kind.value, delivery=received, stage="token")
     return ResponseSchemaError(error.kind.value, delivery=received, stage="token")
-
-
-def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
-    values: dict = {}
-    for key, value in pairs:
-        if key in values:
-            raise ValueError("duplicate JSON field")
-        values[key] = value
-    return values
-
-
-def _no_constant(_value: str) -> None:
-    raise ValueError("non-finite JSON number")
-
-
-def _status_failure(
-    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None,
-    quote_api_matched: bool,
-) -> tuple[KTradeLinkError, bool] | None:
-    """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
-    try:
-        root = json.loads(text, object_pairs_hook=_no_duplicate_keys,
-                          parse_constant=_no_constant)
-    except (ValueError, TypeError, RecursionError):
-        root = None
-        malformed = True
-    else:
-        malformed = False
-    received = DeliveryState.RESPONSE_RECEIVED
-    if malformed or type(root) is not dict:
-        return (ResponseSchemaError("quote_response_not_a_json_object",
-                                    delivery=received, stage="quote"), False)
-    if profile.status_field is None:
-        # Toss success uses a typed result envelope with no status code
-        # field and states ``result`` and ``error`` never co-occur (ADR 0018).
-        if "error" in root:
-            if "result" in root:
-                return (ResponseSchemaError("quote_ambiguous_result_and_error",
-                                            delivery=received, stage="quote"), False)
-            return (BrokerRejected("quote_status_not_success",
-                                   delivery=received, stage="quote"), False)
-        if "result" not in root:
-            return (ResponseSchemaError("quote_status_missing",
-                                        delivery=received, stage="quote"), False)
-        expected_shape = dict if profile is _FETCH_ORDER_BOOK["toss"] else list
-        if type(root["result"]) is not expected_shape:
-            return (ResponseSchemaError("quote_status_invalid",
-                                        delivery=received, stage="quote"), False)
-        return None
-    if profile.status_field not in root:
-        return (ResponseSchemaError("quote_status_missing", delivery=received, stage="quote"),
-                False)
-    value = root[profile.status_field]
-    if type(value) is not type(profile.status_ok):  # includes an explicit null
-        return (ResponseSchemaError("quote_status_invalid", delivery=received, stage="quote"),
-                False)
-    if value != profile.status_ok:
-        decision = classify_quote_body_error(broker, root)
-        return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
-                decision.drop_token)
-    if ticker_symbol is not None and broker in ("kis", "kiwoom"):
-        if broker == "kis":
-            output = root.get("output")
-            if type(output) is not dict:
-                return None  # The native decoder rejects a missing or malformed block.
-            echo = output.get("stck_shrn_iscd")
-        else:
-            echo = root.get("stk_cd")
-        if type(echo) is not str or echo != ticker_symbol:
-            return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
-                                        stage="quote"), False)
-    if broker == "kiwoom" and quote_api_matched is True:
-        # The field tables allow signed text but do not define its meaning.
-        # Check the entire source depth, including levels beyond the output cap.
-        fields: tuple[str, ...]
-        if ticker_symbol is not None:
-            fields = _KIWOOM_TICKER_PRICES
-        elif profile is _FETCH_ORDER_BOOK["kiwoom"]:
-            fields = _KIWOOM_BOOK_PRICES
-        else:
-            return None
-        for field in fields:
-            price = root.get(field)
-            if (type(price) is str and price.startswith(("+", "-"))
-                    and _SIGNED_PRICE.fullmatch(price)):
-                reason = "quote_signed_zero" if _SIGNED_ZERO.fullmatch(price) else "quote_signed_price"
-                return (ResponseSchemaError(reason, delivery=received, stage="quote",
-                                            detail=f"{field}: InvalidPrice"), False)
-    return None
 
 
 def _decoder_preflight(broker: str) -> bool:
@@ -981,9 +878,10 @@ class BrokerClient:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
             profile = _FETCH_TICKER[self._broker]
-        status_result = _status_failure(
+        status_result = status_failure(
             self._broker, profile, text,
             ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+            order_book=type(plan) is OrderBookRequestPlan,
             quote_api_matched=response.quote_api_matched,
         )
         if status_result is not None:

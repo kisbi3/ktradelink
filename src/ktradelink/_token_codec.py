@@ -5,7 +5,6 @@ Errors never reflect the upstream body. Parser success is NOT live validation.
 """
 
 import hashlib
-import json
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -29,6 +28,7 @@ from ktradelink._https_transport import (
     _toss_token_write_is_latest,
 )
 from ktradelink._request_plan import AuthRequirements
+from ktradelink._wire_json import parse_wire_json
 
 KST = timezone(timedelta(hours=9))
 # Library sanity bound, NOT a publisher limit: the LS example shows 86400 s.
@@ -191,26 +191,13 @@ def save_example_token_response(
     if type(response.body) is not bytes or len(response.body) > MAX_RESPONSE_BYTES:
         raise TokenError(TokenFailure.INVALID_RESPONSE)
 
-    def no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
-        values: dict = {}
-        for key, value in pairs:
-            if key in values:
-                raise ValueError("duplicate JSON field")
-            values[key] = value
-        return values
-
-    def no_nonfinite(_value: str) -> None:
-        raise ValueError("non-finite JSON token")
-
     expires = None
     lifetime_s = None
     kis_cap_s = None
     date_format = None
     expiry_text = None
     try:
-        payload = json.loads(
-            response.json_text, object_pairs_hook=no_duplicate_keys, parse_constant=no_nonfinite
-        )
+        payload = parse_wire_json(response.json_text)
         if type(payload) is not dict:
             raise ValueError("not a dict")
         if any(key in payload for key in ("error", "error_code", "error_description")):
