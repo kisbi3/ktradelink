@@ -279,6 +279,19 @@ def _check_params(params: object) -> None:
         raise InvalidParameter("params_not_supported")
 
 
+def _check_read_request(broker: str, symbol: object, venue: object, params: object,
+                        *, composite_book: bool = False) -> None:
+    _check_symbol(symbol, broker)
+    if composite_book:
+        if type(venue) is not str or venue not in _SPEC_VENUES:
+            raise InvalidVenue("unknown_venue")
+        if venue != "BROKER_COMPOSITE":
+            raise UnsupportedCapability("toss_requires_composite_book")
+    else:
+        _check_venue(venue)
+    _check_params(params)
+
+
 def _require_bound_response(request: _transport.WireRequest,
                             response: _transport.WireResponse) -> None:
     """Even a transport-attested response can belong to a different send."""
@@ -289,7 +302,11 @@ def _require_bound_response(request: _transport.WireRequest,
                                   delivery=DeliveryState.RESPONSE_RECEIVED, stage=stage)
 
 
-def _from_transport(error: _transport.TransportError, stage: str) -> RequestFailure:
+def _from_transport(error: _transport.TransportError, stage: str,
+                    request: _transport.WireRequest | None = None) -> RequestFailure:
+    if request is not None and error.unauthorized and not error.rejects(request):
+        return RequestFailure(ResponseSchemaError, "quote_response_unbound",
+                              "quote", DeliveryState.UNKNOWN)
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
     return RequestFailure(cls, error.kind.value, stage, error.delivery)
 
@@ -639,9 +656,7 @@ class BrokerClient:
         ``None`` or empty. ``retrieved_at``/``timestamp`` are ``None``.
         """
         end = self._deadline()
-        _check_symbol(symbol, self._broker)
-        _check_venue(venue)
-        _check_params(params)
+        _check_read_request(self._broker, symbol, venue, params)
         self._require_network()
         if not self._decoder_ready:
             if not _decoder_preflight(self._broker):
@@ -660,15 +675,7 @@ class BrokerClient:
         depth. Validate the full source before capping each side. No retries.
         """
         end = self._deadline()
-        _check_symbol(symbol, self._broker)
-        if self._broker == "toss":
-            if type(venue) is not str or venue not in _SPEC_VENUES:
-                raise InvalidVenue("unknown_venue")
-            if venue != "BROKER_COMPOSITE":
-                raise UnsupportedCapability("toss_requires_composite_book")
-        else:
-            _check_venue(venue)
-        _check_params(params)
+        _check_read_request(self._broker, symbol, venue, params, composite_book=self._broker == "toss")
         if limit is not None and (type(limit) is not int or not 1 <= limit <= book_depth(self._broker)):
             raise InvalidParameter("order_book_limit_out_of_range")
         if self._broker not in _FETCH_ORDER_BOOK:
@@ -698,9 +705,7 @@ class BrokerClient:
         Dates outside the snapshot remain required, including weekends.
         """
         end = self._deadline()
-        _check_symbol(symbol, self._broker)
-        _check_venue(venue)
-        _check_params(params)
+        _check_read_request(self._broker, symbol, venue, params)
         if any(type(value) is not str for value in (timeframe, adjustment, session)):
             raise InvalidParameter("invalid_daily_options")
         if self._broker not in _FETCH_OHLCV or (timeframe, adjustment, session) != (
@@ -854,10 +859,7 @@ class BrokerClient:
             request = build_quote_request(plan, self._identity, self._provider, self._cache,
                                           now_ms=now)
         except CredentialError as error:
-            if error.kind is CredentialFailure.TOKEN_MISSING:
-                failure = RequestFailure(TransportError, error.kind.value, "quote")
-            else:
-                failure = _from_credential(error, "quote")
+            failure = _from_credential(error, "quote")
         except _transport.TransportError as error:
             failure = _from_transport(error, "quote")
         if failure is not None:
@@ -866,11 +868,7 @@ class BrokerClient:
         try:
             response = self._transport.send(request, deadline_ns=end, receipt=receipt)
         except _transport.TransportError as error:
-            if error.unauthorized and not error.rejects(request):
-                failure = RequestFailure(ResponseSchemaError, "quote_response_unbound",
-                                          "quote", DeliveryState.UNKNOWN)
-            else:
-                failure = _from_transport(error, "quote")
+            failure = _from_transport(error, "quote", request)
         finally:
             # A known rejection survives interruption during diagnostics or
             # close. Only the caller can discard its own exact lease.
