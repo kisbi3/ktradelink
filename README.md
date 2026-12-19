@@ -32,7 +32,7 @@ ticker batch preserves broker identity and reports failures separately.
 `ktradelink.simulation.connect` with a synthetic ticker or typed local frames.
 The simulation client takes no credentials and cannot send requests.
 
-[한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [API guide](docs/usage/README.md)
+[한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [증권사 접속 전 SDK 검증 계획](docs/roadmap/offline-verification.ko.md) · [API guide](docs/usage/README.md)
 
 From a checkout with the matching [native module](docs/usage/rust-core-foundation.md)
 installed, run `python tools/check_connection.py`. It exercises eight synthetic

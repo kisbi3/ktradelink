@@ -18,6 +18,9 @@ LS·DB·토스·메리츠의 모의 경로를 실거래 주소로 대체하지 �
 
 ## 실제 연결 전 남은 확인 사항
 
+[증권사 접속 전 SDK 검증 계획](../roadmap/offline-verification.ko.md)에서
+키 없이 진행할 작업의 우선순위와 완료 기준을 확인할 수 있다.
+
 [#58](https://github.com/kisbi3/ktradelink/issues/58)의 계좌·주문 모델은
 합성 자료를 해석하고 외부에서 보고된 상태를 표현한다. 구독 상태 모델도
 소켓을 열지 않는다. [#17](https://github.com/kisbi3/ktradelink/issues/17)의
