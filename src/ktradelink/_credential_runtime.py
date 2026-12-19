@@ -281,7 +281,7 @@ class InMemoryTokenCache:
                 missing = True
             else:
                 missing = False
-        if missing:
+        if missing or lease is None:
             raise CredentialError(CredentialFailure.TOKEN_MISSING)
         return lease
 
