@@ -15,6 +15,8 @@ usage guide in `docs/usage/`.
 For time limits across authentication and data reads see
 [the deadline option](market-data-controls.md#one-budget-across-token-and-data-requests).
 
+[6개사 공통 시세 예제](six-brokers.ko.md) covers local playback for all six
+brokers and the distinction between replay and a broker paper account.
 The [paper readiness guide](paper-smoke.md) covers KIS and Kiwoom.
 Use the [six-broker simulator](simulator.md) to reproduce failures and
 the [benchmark](benchmarks.md) for local CPU and allocation measurements.
@@ -29,7 +31,7 @@ Rebuild the optional extension for native contract 6 before these checks.
 | **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | — | 6 ASCII digits (`[0-9]`) |
 | **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | `documented_candidate` (live only, five ranks) | — | 6 ASCII `[0-9A-Z]` |
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
-| **Meritz** | `unsupported` (blocked) | Blocked | — | — | 6 ASCII `[0-9A-Z]` (planner) |
+| **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | — | — | 6 ASCII `[0-9A-Z]` |
 
 Toss also offers [active listings by board](market-data-controls.md) and
 explicit BROKER_COMPOSITE books in live configurations only. A dash means

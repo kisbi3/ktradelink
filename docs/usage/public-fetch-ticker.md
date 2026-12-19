@@ -1,4 +1,4 @@
-# Experimental `fetch_ticker` (KIS, Kiwoom, LS, DB, Toss)
+# Experimental `fetch_ticker` (KIS, Kiwoom, LS, DB, Toss, Meritz)
 
 > **Experimental and unverified.** `fetch_ticker` is built from publisher
 > documentation and examples and tested only against mocked HTTPS. It has
@@ -47,9 +47,12 @@ with client:
     print(ticker.symbol, ticker.last, ticker.volume)
 ```
 
-- KIS and Kiwoom offer live and paper configurations. LS, DB and Toss
-  offer live only. Meritz remains unavailable. Filter capability rows by
+- KIS and Kiwoom offer live and paper configurations. LS, DB, Toss and Meritz
+  offer live configurations only. Filter capability rows by
   `method == "fetch_ticker"` and environment.
+- [Meritz](../brokers/meritz-ticker-2026-12-19.md) needs explicit
+  `Credentials(..., meritz_mac_address=...)` for network opt-in. The device
+  identifier is sent in the quote header. No device discovery or paper route.
 - DB network opt-in requires both `db_production_key_acknowledged=True`
   and `db_no_prior_token_acknowledged=True`. Only set these if the app key
   is for production and there is no unexpired prior token. See
@@ -109,7 +112,11 @@ error chains the internal exception.
 | `BrokerRejected` | HTTP 200 with a non-success broker status |
 | `ResponseSchemaError` | HTTP 200 with a missing status or a malformed body |
 
-The HTTP classes use the generic HTTP meaning of the status, and under
+A Meritz HTTP 500 with a recognized failure envelope can identify a
+token rejection, throttle or business error. An ambiguous HTTP 500 remains
+a server failure. The matching quote lease is dropped on EGW00121 or EGW00123.
+
+Other HTTP classes use the generic HTTP meaning of the status. Under
 [ADR 0017](../decisions/0017-broker-body-error-mapping.md) pinned KIS and
 Kiwoom HTTP-200 body codes also map to `RateLimitExceeded`,
 `AuthenticationError` and `UnsupportedCapability` (unmapped codes and LS stay

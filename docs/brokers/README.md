@@ -4,6 +4,7 @@ These files record publisher documentation and examples. The
 [usage guide](../usage/README.md) lists experimental client methods.
 No live or paper gateway has been verified.
 
+- [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)
 - [Token failures and process ownership](auth-failures-2026-12-19.md)
 - [Paper REST evidence and restrictions](paper-readiness-2026-12-19.md)

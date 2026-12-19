@@ -48,8 +48,7 @@ ticker request cannot substitute for the native book decoder check.
 - Toss requires `venue="BROKER_COMPOSITE"`. Its KRX + NXT book can be
   crossed or one-sided. The optional timestamp is the last update.
   Other public routes leave it unset. No retrieval time is inferred.
-- LS clients raise `UnsupportedCapability` before sending.
-  Meritz is unavailable at `connect()`. No automatic fallback or retry occurs.
+- LS and Meritz clients raise `UnsupportedCapability` before sending a book request. No automatic fallback or retry occurs.
 
 [Scope and evidence](../brokers/market-data-controls-2026-12-19.md) ·
 [Design and status](../decisions/0021-public-fetch-order-book.md) ·
