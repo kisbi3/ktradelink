@@ -475,7 +475,7 @@ class BrokerClient:
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_deadline_ms", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
-                 "_token_owner_pid", "_token_lock", "_state_lock", "_cleared", "_decoder_ready",
+                 "_token_owner_pid", "_token_lock", "_state_lock", "_clearing", "_cleared", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
@@ -489,9 +489,8 @@ class BrokerClient:
         self._broker = broker
         self._environment = environment
         self._identity = CredentialIdentity(broker, environment, _PROFILE_ALIAS)
-        self._provider = InMemoryCredentialProvider()
+        self._init_stores()
         self._provider.put(self._identity, pair)
-        self._cache = InMemoryTokenCache(bound_elapsed=True)
         self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms,
                                          rate_limit=rate_limit, request_budget=request_budget)
         self._deadline_ms = deadline_ms
@@ -501,13 +500,20 @@ class BrokerClient:
         self._db_no_prior_ack = db_no_prior_token_acknowledged
         self._token_owner_pid = getpid()
         self._token_lock = threading.Lock()
-        self._state_lock = threading.Lock()
+        self._clearing = False
         self._cleared = False
         self._decoder_ready = False
         self._book_decoder_ready = False
         self._daily_decoder_ready = False
-        self._market_cache: dict[str, tuple[int, tuple[Market, ...]]] = {}
         self._market_lock = threading.Lock()
+
+    def _init_stores(self) -> None:
+        # One reentrant lock per client. A nested close can enter through
+        # any of the three stores without reversing the acquisition order.
+        self._provider = InMemoryCredentialProvider()
+        self._state_lock = self._provider._lock
+        self._cache = InMemoryTokenCache(bound_elapsed=True, client_provider=self._provider)
+        self._market_cache: dict[str, tuple[int, tuple[Market, ...]]] = {}
 
     @property
     def broker(self) -> str:
@@ -557,23 +563,23 @@ class BrokerClient:
             # A fork can copy locks held by vanished threads. Detach this
             # child's private copies without entering any inherited locks.
             if not self._cleared:
-                self._market_cache = {}
-                self._provider = InMemoryCredentialProvider()
+                self._init_stores()
                 self._provider.retire()
-                self._cache = InMemoryTokenCache(bound_elapsed=True)
                 self._cleared = True
             return
         with self._state_lock:
-            if self._cleared:
+            if self._cleared or self._clearing:
                 return
-            self._market_cache.clear()
-            # A concurrent put either completes before clear (then revoke drops
-            # it) or sees a stale snapshot under the provider lock.
             try:
-                self._provider.clear(self._identity)
+                self._clearing = True
+                self._market_cache = {}
+                try:
+                    self._provider.clear(self._identity)
+                finally:
+                    self._cache.revoke(self._provider, self._identity)
+                self._cleared = True
             finally:
-                self._cache.revoke(self._provider, self._identity)
-            self._cleared = True
+                self._clearing = False
 
     def _deadline(self) -> int | None:
         if self._deadline_ms is None:
@@ -602,6 +608,7 @@ class BrokerClient:
                 raise ClientClosed("client_closed")
             cached = self._market_cache.get(market)
             if not reload and cached is not None and monotonic_ns() < cached[0]:
+                self._require_open()
                 return cached[1]
             if not self._market_lock.acquire(blocking=False):
                 raise TransportError("market_list_in_flight", stage="quote")
@@ -612,10 +619,13 @@ class BrokerClient:
             self._ensure_token(plan, end)
             rows = self._fetch_quote(plan, end)
             with self._state_lock:
+                cache = self._market_cache
+                if not self.closed:
+                    cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
                 if self.closed:
+                    cache.pop(market, None)
                     raise ClientClosed("client_closed", stage="quote",
                                        delivery=DeliveryState.RESPONSE_RECEIVED)
-                self._market_cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
             return rows
         finally:
             self._market_lock.release()

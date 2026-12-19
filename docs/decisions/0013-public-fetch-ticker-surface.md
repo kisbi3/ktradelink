@@ -54,6 +54,12 @@ wiring is where a token gets printed or a retry gets added. The spec
      token and clears the credentials. That drops references only; Python
      cannot erase strings, and a token already issued stays valid at the
      broker until it expires.
+   - A nested `close()` during cleanup leaves that cleanup to the outer
+     call. An interruption propagates and a later close can retry. The
+     client stays closed. If a token response arrives before shutdown
+     interrupts the save, report `ClientClosed` at the token stage with
+     `RESPONSE_RECEIVED`. No quote is sent. See the
+     [per-client locking rules](0011-token-send-anchor-and-ordering.md).
 3. **Explicit opt-in and acknowledgement.**
    - `allow_network` defaults to `False`. Without it `fetch_ticker` raises
      `NetworkDisabled` (`NOT_SENT`) after argument validation, before the
