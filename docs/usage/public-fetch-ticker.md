@@ -8,6 +8,12 @@
 
 Design and limits: [ADR 0013](../decisions/0013-public-fetch-ticker-surface.md).
 
+[Current response checks](../brokers/ticker-identity-2026-12-19.md)
+require matching KIS and Kiwoom ticker codes. Missing or conflicting
+codes give `quote_symbol_unverified`. Missing Kiwoom API IDs and mismatched
+TR echoes give `quote_api_id_mismatch`. Signed Kiwoom decimal strings
+give `quote_signed_price` or `quote_signed_zero`. Use native contract 6.
+
 ## Offline: nothing is sent
 
 ```python

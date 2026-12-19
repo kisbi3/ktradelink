@@ -32,6 +32,13 @@ on:
       - "docs/usage/live-smoke-ls.md"
       - "tools/live_smoke_ls.py"
       - "tools/check_connection.py"
+      - "tools/paper_smoke.py"
+      - "tools/simulate_quotes.py"
+      - "tools/benchmark_market_data.py"
+      - "docs/decisions/0025*"
+      - "docs/usage/paper-smoke.md"
+      - "docs/usage/simulator.md"
+      - "docs/usage/benchmarks.md"
       - "docs/usage/private-credential-https-foundation.md"
       - "docs/brokers/live-auth-transport-gates-2026-11-05.md"
       - "tools/check_installed_models.py"
@@ -69,6 +76,13 @@ on:
       - "docs/usage/live-smoke-ls.md"
       - "tools/live_smoke_ls.py"
       - "tools/check_connection.py"
+      - "tools/paper_smoke.py"
+      - "tools/simulate_quotes.py"
+      - "tools/benchmark_market_data.py"
+      - "docs/decisions/0025*"
+      - "docs/usage/paper-smoke.md"
+      - "docs/usage/simulator.md"
+      - "docs/usage/benchmarks.md"
       - "docs/usage/private-credential-https-foundation.md"
       - "docs/brokers/live-auth-transport-gates-2026-11-05.md"
       - "tools/check_installed_models.py"
@@ -139,7 +153,16 @@ jobs:
           python -c 'import glob, os, subprocess, sys; wheels=glob.glob(os.path.join(os.environ["RUNNER_TEMP"],"native-wheel","*.whl")); assert len(wheels)==1; subprocess.check_call([sys.executable,"-m","pip","install","--no-deps",wheels[0]])'
       - name: Existing and native Python contracts
         run: python -m pytest -q tests bindings/python/tests
-      - name: Build unchanged Python package and verify isolated installation
+      - name: Run offline market-data checks
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          python tools/check_connection.py --json
+          python tools/paper_smoke.py --broker kis
+          python tools/paper_smoke.py --broker kiwoom
+          python tools/simulate_quotes.py --scenario all --json
+          python tools/simulate_quotes.py --scenario all --template paper --json
+          python tools/benchmark_market_data.py --samples 20 --warmup 1
+      - name: Build Python package and verify isolated installation
         run: |
           python -m build --outdir "$RUNNER_TEMP/python-wheel"
           python tools/check_native_install.py --python-dist "$RUNNER_TEMP/python-wheel" --native-dist "$RUNNER_TEMP/native-wheel"

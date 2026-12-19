@@ -11,7 +11,8 @@ from ktradelink._native import decode_ticker_candidate
 from ktradelink.models import Ticker
 
 SYNTHETIC = {
-    "kis": {"rt_cd": "0", "output": {"stck_prpr": "72000.00", "stck_oprc": "71000",
+    "kis": {"rt_cd": "0", "output": {"stck_shrn_iscd": "005930",
+                                   "stck_prpr": "72000.00", "stck_oprc": "71000",
                                    "stck_hgpr": "72500", "stck_lwpr": "70500",
                                    "acml_vol": "0"}},
     "kiwoom": {"return_code": 0, "stk_cd": "005930", "cur_prc": "72000.00",
@@ -23,7 +24,8 @@ SYNTHETIC = {
                                     "Hprc": "72500", "Lprc": "70500", "Sdpr": "70000"}},
     "toss": {"result": [{"symbol": "005930", "timestamp": "2026-03-25T09:30:00.123+09:00",
                          "lastPrice": "72000.00", "currency": "KRW"}]},
-    "meritz": {"rsp_cd": "0000", "data": {"stck_prpr": "72000.00", "oprc": "71000",
+    "meritz": {"rsp_cd": "0000", "data": {"shrn_iscd": "005930",
+                                         "stck_prpr": "72000.00", "oprc": "71000",
                                          "hprc": "72500", "lprc": "70500",
                                          "acml_vol": "0"}},
 }
@@ -250,3 +252,34 @@ def test_exact_maximum_json_bytes_and_one_byte_too_many() -> None:
     assert decode_ticker_candidate("kis", "005930", "KRX", exactly).last == Decimal("10")
     with pytest.raises(ValueError, match=r"^payload: OversizedInput$"):
         decode_ticker_candidate("kis", "005930", "KRX", exactly + " ")
+
+
+@pytest.mark.parametrize(("echo", "kind"), [
+    ("000660", "AmbiguousSymbol"), ("", "AmbiguousSymbol"),
+    (None, "InvalidField"), (5930, "InvalidField"),
+])
+def test_kis_short_code_if_present_must_match(echo, kind):
+    payload = json.dumps({"rt_cd": "0", "output": {"stck_shrn_iscd": echo, "stck_prpr": "0"}})
+    with pytest.raises(ValueError, match=rf"^stck_shrn_iscd: {kind}$"):
+        decode_ticker_candidate("kis", "005930", "KRX", payload)
+
+
+@pytest.mark.parametrize(("body", "message"), [
+    ({"data": {"shrn_iscd": "005930", "stck_prpr": 0}}, "rsp_cd: MissingRequired"),
+    ({"rsp_cd": "0000", "data": {"stck_prpr": 0}}, "shrn_iscd: MissingRequired"),
+    ({"rsp_cd": "0000", "data": {"shrn_iscd": "", "stck_prpr": 0}},
+     "shrn_iscd: AmbiguousSymbol"),
+    ({"rsp_cd": "0000", "data": {"shrn_iscd": "000660", "stck_prpr": 10}},
+     "shrn_iscd: AmbiguousSymbol"),
+])
+def test_meritz_cannot_return_anonymous_or_mismatched_zero_quotes(body, message):
+    with pytest.raises(ValueError, match=rf"^{message}$"):
+        decode_ticker_candidate("meritz", "005930", "KRX", json.dumps(body))
+
+
+def test_meritz_integer_response_preserves_exact_price_and_zero_volume():
+    data = {"shrn_iscd": "005930", "stck_prpr": 9007199254740993, "acml_vol": 0}
+    payload = json.dumps({"rsp_cd": "0000", "data": data})
+    quote = decode_ticker_candidate("meritz", "005930", "KRX", payload)
+    assert quote.last == Decimal("9007199254740993")
+    assert quote.volume == 0

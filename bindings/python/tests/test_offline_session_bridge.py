@@ -23,7 +23,7 @@ PAYLOADS = {
     "ls": '{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","price":"72000.00"}}',
     "db": '{"rsp_cd":"00000","Out":{"Prpr":"72000.00"}}',
     "toss": '{"result":[{"symbol":"005930","currency":"KRW","lastPrice":"72000.00"}]}',
-    "meritz": '{"rsp_cd":"0000","data":{"stck_prpr":"72000.00"}}',
+    "meritz": '{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"72000.00"}}',
 }
 
 

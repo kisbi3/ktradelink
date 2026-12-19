@@ -44,6 +44,8 @@ def connection(data, status=200):
     conn = MagicMock()
     response = conn.getresponse.return_value
     response.status, response.length = status, None
+    api = "ka10001" if type(data) is dict and "cur_prc" in data else "ka10004"
+    response.getheader.side_effect = {"api-id": api}.get
     response.read.return_value = data if type(data) is bytes else json.dumps(data).encode()
     return conn
 
@@ -304,4 +306,17 @@ def test_malformed_book_envelopes_fail_before_native_decode(data, https, monkeyp
         client("kiwoom").fetch_order_book("005930")
     assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
     decode.assert_not_called()
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize("broker,header,echo", [
+    ("kis", "tr_id", "FHKST01010100"), ("kiwoom", "api-id", None),
+    ("kiwoom", "api-id", "ka10001"), ("kiwoom", "api-id", "ka10004, ka10004"),
+])
+def test_book_must_not_accept_wrong_api_header(broker, header, echo, https, native):
+    quote = connection(payload(broker))
+    quote.getresponse.return_value.getheader.side_effect = {header: echo}.get
+    https.side_effect = [token(broker), quote]
+    with pytest.raises(kt.ResponseSchemaError, match="quote_api_id_mismatch"):
+        client(broker, "paper").fetch_order_book("005930", limit=1)
     assert https.call_count == 2

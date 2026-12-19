@@ -18,6 +18,7 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
+from ktradelink._error_codes import BodyErrorDecision, classify_token_body_error
 from ktradelink._https_transport import (
     MAX_RESPONSE_BYTES,
     TransportError,
@@ -47,6 +48,7 @@ _TOSS_TOKEN_KEYS = frozenset(("access_token", "token_type", "expires_in"))
 
 
 class TokenFailure(Enum):
+    BROKER_REJECTED = "token_rejected_by_broker"
     INVALID_RESPONSE = "token_response_invalid_or_unverified"
     EVIDENCE_MISSING = "token_expiry_timezone_not_supplied"
     STALE_CREDENTIAL = "credentials_changed_during_token_exchange"
@@ -112,8 +114,9 @@ def _ls_lifetime_seconds(field: str, value: object) -> int:
 class TokenError(RuntimeError):
     """Static error only, body and exception chain are intentionally discarded."""
 
-    def __init__(self, kind: TokenFailure):
+    def __init__(self, kind: TokenFailure, decision: BodyErrorDecision | None = None):
         self.kind = kind
+        self.decision = decision
         super().__init__(kind.value)
 
 
@@ -206,6 +209,11 @@ def save_example_token_response(
             raise ValueError("not a dict")
         if any(key in payload for key in ("error", "error_code", "error_description")):
             raise ValueError("explicit error response")
+        decision = classify_token_body_error(identity.broker, payload)
+        if decision is not None and _token_send_attestation(response) is not None:
+            raise TokenError(TokenFailure.BROKER_REJECTED, decision)
+        if identity.broker == "kis" and any(k in payload for k in ("rt_cd", "msg_cd", "msg1")):
+            raise ValueError("gateway status envelope on token response")
         kind = payload["token_type"]
         if type(kind) is not str or kind.lower() != "bearer":
             raise ValueError("unexpected token type")
@@ -231,12 +239,12 @@ def save_example_token_response(
                 raise ValueError("undocumented DB token response shape")
             if type(payload["scope"]) is not str or payload["scope"] not in _DB_TOKEN_SCOPES:
                 raise ValueError("unexpected token scope")
-            access = _header_safe_token(payload["access_token"])
+            access = payload["access_token"]
             lifetime_s = _json_int_seconds(payload["expires_in"], DB_MAX_LIFETIME_S)
         elif identity.broker == "toss":
             if set(payload) != _TOSS_TOKEN_KEYS or kind != "Bearer":
                 raise ValueError("undocumented Toss token response shape")
-            access = _header_safe_token(payload["access_token"])
+            access = payload["access_token"]
             lifetime_s = _json_int_seconds(payload["expires_in"], MAX_RELATIVE_LIFETIME_S)
         elif identity.broker == "kis":
             access = payload["access_token"]
@@ -256,10 +264,11 @@ def save_example_token_response(
             expires = datetime.strptime(expiry_text, date_format)
         else:
             raise ValueError("unsupported broker")
-        if (type(access) is not str or not 1 <= len(access) <= 8192
-                or any(char in access for char in "\r\n\x00")):
-            raise ValueError("invalid token")
-        if expires is not None and expires.strftime(date_format) != expiry_text:
+        access = _header_safe_token(access)
+        if not 1 <= len(access) <= 8192:
+            raise ValueError("invalid token length")
+        if expires is not None and (
+                date_format is None or expires.strftime(date_format) != expiry_text):
             raise ValueError("ambiguous date format")
         valid = True
     except (ValueError, TypeError, KeyError, OverflowError, AttributeError,
@@ -290,6 +299,8 @@ def save_example_token_response(
         # of a FRESHLY issued token (for DB see the re-issue check below).
         expires_at_ms = attestation.send_start_ms + lifetime_s * 1000
     else:
+        if expires is None:
+            raise TokenError(TokenFailure.INVALID_RESPONSE)
         try:
             expires_at_ms = int(expires.replace(tzinfo=expiry_timezone).timestamp() * 1000)
         except (ValueError, OverflowError, OSError):

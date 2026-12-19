@@ -1,4 +1,4 @@
-"""Pinned, broker-specific HTTP-200 quote body error classification (ADR 0017).
+"""Pinned, broker-specific HTTP-200 quote and token body error classification.
 
 Every mapping below comes from that broker's own pinned publisher evidence in
 ``docs/brokers/rate-limit-error-evidence-2026-11-05.md`` and
@@ -14,6 +14,7 @@ from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
     KTradeLinkError,
+    PermissionDenied,
     RateLimitExceeded,
     UnsupportedCapability,
 )
@@ -21,7 +22,7 @@ from ktradelink.errors import (
 
 @dataclass(frozen=True, slots=True)
 class BodyErrorDecision:
-    """Static public error mapping for a non-success HTTP-200 quote body."""
+    """Static public error mapping for a non-success HTTP-200 body."""
 
     error_cls: type[KTradeLinkError]
     reason: str
@@ -83,3 +84,41 @@ def classify_quote_body_error(
         return _DEFAULT_REJECTION
     # LS has no documented REST throttle or token-invalid body code (G-E16).
     return _DEFAULT_REJECTION
+
+
+# W1 is a broker-wide error catalog. The token route has its own allowlist:
+# a quote-only cache eviction decision must never trigger a token refresh.
+_CREDENTIALS = BodyErrorDecision(AuthenticationError, "broker_credentials_rejected")
+_DEVICE = BodyErrorDecision(AuthenticationError, "broker_device_authentication_failed")
+_KIWOOM_TOKEN_CODES = {
+    1700: _KIWOOM_BODY_CODES[1700],
+    1701: _KIWOOM_BODY_CODES[1701],
+    1702: _KIWOOM_BODY_CODES[1702],
+    8001: _CREDENTIALS,
+    8002: _CREDENTIALS,
+    8010: BodyErrorDecision(PermissionDenied, "broker_ip_mismatch"),
+    8020: _CREDENTIALS,
+    8030: _KIWOOM_BODY_CODES[8030],
+    8031: BodyErrorDecision(AuthenticationError, "broker_environment_mismatch"),
+    8040: _DEVICE,
+    8050: _DEVICE,
+    8104: _KIWOOM_BODY_CODES[8104],
+}
+
+
+def classify_token_body_error(
+    broker: str, root: Mapping[str, object],
+) -> BodyErrorDecision | None:
+    """Recognize only unambiguous failure envelopes, never parse message text.
+
+    These are conditional classifications, not claims that a token endpoint
+    will return HTTP 200 or these fields. See auth-failures-2026-12-19.md.
+    """
+    if broker == "kiwoom" and root.keys() <= {"return_code", "return_msg"}:
+        code = root.get("return_code")
+        if type(code) is int:
+            return _KIWOOM_TOKEN_CODES.get(code)
+    if broker == "kis" and root.keys() <= {"rt_cd", "msg_cd", "msg1"}:
+        if root.get("rt_cd") == "1" and root.get("msg_cd") == "MCA00124":
+            return _KIS_BODY_CODES["MCA00124"]
+    return None

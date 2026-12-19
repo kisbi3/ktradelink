@@ -15,6 +15,11 @@ usage guide in `docs/usage/`.
 For time limits across authentication and data reads see
 [the deadline option](market-data-controls.md#one-budget-across-token-and-data-requests).
 
+The [paper readiness guide](paper-smoke.md) covers KIS and Kiwoom.
+Use the [six-broker simulator](simulator.md) to reproduce failures and
+the [benchmark](benchmarks.md) for local CPU and allocation measurements.
+Rebuild the optional extension for native contract 6 before these checks.
+
 ## 1. Current capability overview
 
 | Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | KRX `fetch_ohlcv` | Symbol grammar (ADR 0016) |

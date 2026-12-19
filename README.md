@@ -16,6 +16,10 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > `documented_candidate` and tested only with
 > mocked HTTPS. Live and paper gateways remain unverified. Network access is
 > off by default. No account, order or streaming operations exist.
+> Before any paper access, rebuild the extension for native contract 6.
+> Run the [offline checks](docs/usage/paper-smoke.md) or the
+> [six-broker simulator](docs/usage/simulator.md) without keys.
+
 > See [the usage hub](docs/usage/README.md).
 
 ## First offline check
@@ -82,7 +86,7 @@ flowchart TB
         Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
         Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 5)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 6)"]
         Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
     end
 

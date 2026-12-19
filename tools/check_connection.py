@@ -24,7 +24,7 @@ _ROUTES = {
 }
 _OFFSET = timezone(timedelta(hours=9))  # synthetic KIS clock only
 _NOW = int(datetime(2026, 12, 1, tzinfo=_OFFSET).timestamp() * 1000)
-_TOKENS = {
+_TOKENS: dict[str, dict[str, object]] = {
     "kis": dict(access_token="SYNTHETIC", access_token_token_expired="2026-12-01 12:00:00"),
     "kiwoom": dict(token="SYNTHETIC", expires_dt="20261201120000", return_code=0),
     "ls": dict(access_token="SYNTHETIC", expires_in=86400, scope="oob"),
@@ -32,7 +32,7 @@ _TOKENS = {
     "toss": dict(access_token="SYNTHETIC", expires_in=86400),
 }
 _QUOTES = {
-    "kis": dict(rt_cd="0", output=dict(stck_prpr="71000", acml_vol="0")),
+    "kis": dict(rt_cd="0", output=dict(stck_shrn_iscd="005930", stck_prpr="71000", acml_vol="0")),
     "kiwoom": dict(return_code=0, stk_cd="005930", cur_prc="71000", trde_qty="0"),
     "ls": dict(rsp_cd="00000", t1102OutBlock=dict(shcode="005930", price=71000, volume=0)),
     "db": dict(rsp_cd="00000", Out=dict(Prpr="71000")),
@@ -45,6 +45,7 @@ class _Replay:
 
     def __init__(self, broker: str, environment: str):
         plan = plan_ticker_request(broker, "005930", venue="KRX", environment=environment)
+        self.echo = dict(plan.public_headers)
         self.expected = [
             (plan.auth.token_origin, "POST", plan.auth.token_path,
              dict(_TOKENS[broker], token_type="Bearer")),
@@ -63,7 +64,7 @@ class _Replay:
                 raise ValueError
             self.writes += 1
 
-        response = SimpleNamespace(status=200, length=None,
+        response = SimpleNamespace(status=200, length=None, getheader=self.echo.get,
                                    read=lambda limit: json.dumps(payload).encode()[:limit])
         return SimpleNamespace(connect=lambda: None, close=lambda: None, sock=None,
                                request=request, getresponse=lambda: response)

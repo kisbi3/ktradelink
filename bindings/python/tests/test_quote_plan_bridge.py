@@ -31,7 +31,7 @@ FIXTURES = {
         "symbol": "005930", "currency": "KRW", "lastPrice": "72000.00"
     }]},
     "meritz": {"rsp_cd": "0000", "data": {
-        "stck_prpr": "72000.00", "acml_vol": "0"
+        "shrn_iscd": "005930", "stck_prpr": "72000.00", "acml_vol": "0"
     }},
 }
 

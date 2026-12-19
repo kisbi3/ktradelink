@@ -375,6 +375,7 @@ class WireResponse:
     body: bytes = field(repr=False)
     regular_daily_api_matched: bool = field(default=False, repr=False)
     daily_continuation: DailyContinuation = field(default=DailyContinuation.NONE, repr=False)
+    quote_api_matched: bool = field(default=False, repr=False)
 
     def __repr__(self) -> str:
         return "WireResponse(<redacted>)"
@@ -638,10 +639,20 @@ class _Attempt:
                     if self._result is None:
                         _reject(TransportFailure.RESPONSE, self._state)
                     return self._result
-        except BaseException:
+        except BaseException as error:
             # Also cover Ctrl-C, caller timeouts, and cancellation while
             # starting the thread. Do not convert them to successful sends.
             self._cancel()
+            # A caller interrupt bypasses the normal public error handler.
+            # The worker never mutates the cache. Only evict an already
+            # observed 401 for the same quote lease on the calling thread.
+            if (self._unauthorized and not isinstance(error, TransportError)
+                    and request.token_cache is not None and request.bearer_lease is not None):
+                snapshot = request.bearer_lease.snapshot
+                if type(snapshot.owner) is InMemoryCredentialProvider:
+                    request.token_cache.revoke_if_current(
+                        snapshot.owner, snapshot.identity, request.bearer_lease
+                    )
             raise
         # A known 401 still revokes the used lease even when diagnostics,
         # socket cleanup or scheduling exhausted the caller's budget.
@@ -755,6 +766,7 @@ class HttpsTransport:
             target += "?" + urlencode(request.query)
 
         regular_daily_api_matched = False
+        quote_api_matched = False
         daily_continuation = DailyContinuation.NONE
         flight_key = None
         sequence = None
@@ -890,6 +902,17 @@ class HttpsTransport:
 
             if failure is None:
                 try:
+                    if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan))
+                            and request.source.broker in ("kis", "kiwoom")):
+                        # Kiwoom requires the response ID. Check any KIS echo
+                        # defensively. Duplicate headers join with commas and fail.
+                        kis = request.source.broker == "kis"
+                        name = "tr_id" if kis else "api-id"
+                        expected_id = dict(request.source.public_headers)[name]
+                        actual_id = response.getheader(name)
+                        quote_api_matched = (kis and actual_id is None) or (
+                            type(actual_id) is str and actual_id == expected_id
+                        )
                     if type(request.source) is RegularDailyPlan:
                         # HTTPResponse joins duplicates with commas. Retain only a
                         # single exact match, never a raw header or continuation key.
@@ -937,6 +960,7 @@ class HttpsTransport:
             request, response_status, response_body,
             regular_daily_api_matched=regular_daily_api_matched,
             daily_continuation=daily_continuation,
+            quote_api_matched=quote_api_matched,
         )
         if sequence is not None:
             assert before_write_ms is not None and before_write_ns is not None

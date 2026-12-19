@@ -237,3 +237,34 @@ def test_deadline_preserves_known_401_lease_invalidation(monkeypatch, ticks, sta
     timed_out(c, "quote", kt.DeliveryState.RESPONSE_RECEIVED)
     assert bool(c._reusable_token()) is (status != 401)
     assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("status", [401, 429])
+def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, ticks, status):
+    closed, resume = threading.Event(), threading.Event()
+    token_attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    quote_attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    attempts = iter([token_attempt, quote_attempt])
+    monkeypatch.setattr(wire, "_Attempt", lambda _: next(attempts))
+
+    def close():
+        closed.set()
+        resume.wait(5)
+
+    def interrupt(*args):
+        assert closed.wait(5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(quote_attempt._done, "wait", interrupt)
+    rejected = connection(status=status)
+    rejected.close.side_effect = close
+    factory = serve(monkeypatch, connection(data=token_body("ls")), rejected)
+    c = client(deadline_ms=5000)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            c.fetch_ticker("005930")
+        assert bool(c._reusable_token()) is (status != 401)
+        assert factory.call_count == 2
+    finally:
+        resume.set()
+        assert threading.Event.wait(quote_attempt._done, 5)

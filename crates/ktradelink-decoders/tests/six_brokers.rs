@@ -16,12 +16,12 @@ fn last(id: &str, json: &str) -> String {
 fn six_brokers_have_distinct_documented_candidate_fields() {
     assert_eq!(Broker::ALL.len(), 6);
     let samples = [
-        ("kis", r#"{"rt_cd":"0","output":{"stck_prpr":"72000.00","stck_oprc":"71900","stck_hgpr":"72400","stck_lwpr":"71600","acml_vol":"0"}}"#),
+        ("kis", r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"005930","stck_prpr":"72000.00","stck_oprc":"71900","stck_hgpr":"72400","stck_lwpr":"71600","acml_vol":"0"}}"#),
         ("kiwoom", r#"{"return_code":0,"stk_cd":"005930","cur_prc":"72000.00","open_pric":"71900","high_pric":"72400","low_pric":"71600","trde_qty":"0"}"#),
         ("ls", r#"{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","hname":"synthetic","price":72000,"volume":0}}"#),
         ("db", r#"{"rsp_cd":"00000","Out":{"Prpr":"72000.00","Oprc":"71900","Hprc":"72400","Lprc":"71600","Sdpr":"70100"}}"#),
         ("toss", r#"{"result":[{"symbol":"005930","timestamp":"2026-03-25T09:30:00.123+09:00","lastPrice":"72000.00","currency":"KRW"}]}"#),
-        ("meritz", r#"{"rsp_cd":"0000","data":{"stck_prpr":"72000.00","oprc":"71900","hprc":"72400","lprc":"71600","acml_vol":"0"}}"#),
+        ("meritz", r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"72000.00","oprc":"71900","hprc":"72400","lprc":"71600","acml_vol":"0"}}"#),
     ];
     for (id, payload) in samples {
         let quote = offline(id, payload);
@@ -54,7 +54,7 @@ fn missing_optional_and_invalid_present_field_are_not_confused() {
     let bad = decode(Broker::Kis, "005930", Venue::Krx, r#"{"output":{"stck_prpr":"10","stck_oprc":""}}"#).unwrap_err();
     assert_eq!(bad.field, "stck_oprc");
     assert_eq!(bad.kind, DecodeKind::InvalidPrice);
-    let null = offline("meritz", r#"{"data":{"stck_prpr":"10","acml_vol":null}}"#);
+    let null = offline("meritz", r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"10","acml_vol":null}}"#);
     assert_eq!(null.input().volume, None);
 }
 
@@ -123,6 +123,7 @@ fn toss_symbol_selection_is_exact_and_unambiguous() {
 #[test]
 fn request_symbol_mismatch_and_invalid_market_context_are_errors() {
     for (id, payload) in [
+        ("kis", r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"000660","stck_prpr":"10"}}"#),
         ("kiwoom", r#"{"stk_cd":"000660","cur_prc":"10"}"#),
         ("ls", r#"{"rsp_cd":"00000","t1102OutBlock":{"shcode":"000660","price":10}}"#),
     ] {
@@ -180,7 +181,7 @@ fn caller_symbol_validation_precedes_json_parsing_in_every_broker() {
 fn status_codes_are_scoped_by_provider_and_endpoint() {
     // In the official Meritz sample, 0001 denotes an order ACK and 5762
     // a continuation code for order-history, NOT ticker success.
-    let good = r#"{"rsp_cd":"0000","data":{"stck_prpr":"10"}}"#;
+    let good = r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"10"}}"#;
     assert_eq!(last("meritz", good), "10");
     for code in ["0001", "5762", "5766", "5820", "5822", "UNKNOWN"] {
         let payload = format!(r#"{{"rsp_cd":"{code}","data":{{"stck_prpr":"10"}}}}"#);
@@ -195,7 +196,6 @@ fn status_codes_are_scoped_by_provider_and_endpoint() {
         (Broker::Kiwoom, r#"{"return_code":"0","cur_prc":"10"}"#, "return_code"),
         (Broker::Kiwoom, r#"{"return_code":null,"cur_prc":"10"}"#, "return_code"),
         (Broker::Db, r#"{"rsp_cd":0,"Out":{"Prpr":"10"}}"#, "rsp_cd"),
-        (Broker::Meritz, r#"{"rsp_cd":null,"data":{"stck_prpr":"10"}}"#, "rsp_cd"),
         (Broker::Meritz, r#"{"rsp_cd":0,"data":{"stck_prpr":"10"}}"#, "rsp_cd"),
     ] {
         let err = decode(broker, "005930", Venue::Krx, payload).unwrap_err();
@@ -334,5 +334,64 @@ fn db_root_status_is_required_and_exact() {
     for (payload, kind) in cases {
         let err = decode(Broker::Db, "005930", Venue::Krx, payload).unwrap_err();
         assert_eq!((err.field, err.kind), ("rsp_cd", kind), "{payload}");
+    }
+}
+
+#[test]
+fn kis_short_code_cannot_be_rewritten_or_hidden_by_a_root_match() {
+    for (value, kind) in [
+        (r#""""#, DecodeKind::AmbiguousSymbol),
+        (r#""A005930""#, DecodeKind::AmbiguousSymbol),
+        (r#""005930 ""#, DecodeKind::AmbiguousSymbol),
+        ("5930", DecodeKind::InvalidField),
+        ("null", DecodeKind::InvalidField),
+        ("false", DecodeKind::InvalidField),
+    ] {
+        let payload = format!(
+            r#"{{"rt_cd":"0","stck_shrn_iscd":"005930","output":{{"stck_shrn_iscd":{value},"stck_prpr":"0"}}}}"#
+        );
+        let err = decode(Broker::Kis, "005930", Venue::Krx, &payload).unwrap_err();
+        assert_eq!(err.field, "stck_shrn_iscd");
+        assert_eq!(err.kind, kind);
+    }
+    let payload = r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"0101N0","stck_prpr":"0.00"}}"#;
+    let ticker = decode(Broker::Kis, "0101N0", Venue::Krx, payload).unwrap();
+    assert_eq!(ticker.input().symbol, "0101N0");
+}
+
+#[test]
+fn meritz_requires_root_status_and_nested_short_code_before_price() {
+    use DecodeKind::{AmbiguousSymbol, InvalidField, MissingRequired};
+    let cases = [
+        (r#"{"data":{"rsp_cd":"0000","shrn_iscd":"005930","stck_prpr":0}}"#, "rsp_cd", MissingRequired),
+        (r#"{"rsp_cd":null,"data":{"shrn_iscd":"005930","stck_prpr":0}}"#, "rsp_cd", MissingRequired),
+        (r#"{"rsp_cd":"0000","shrn_iscd":"005930","data":{"stck_prpr":0}}"#, "shrn_iscd", MissingRequired),
+        (r#"{"rsp_cd":"0000","data":{"shrn_iscd":null,"stck_prpr":0}}"#, "shrn_iscd", MissingRequired),
+        (r#"{"rsp_cd":"0000","data":{"shrn_iscd":5930,"stck_prpr":0}}"#, "shrn_iscd", InvalidField),
+        (r#"{"rsp_cd":"0000","data":{"shrn_iscd":"","stck_prpr":0}}"#, "shrn_iscd", AmbiguousSymbol),
+        (r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930 ","stck_prpr":0}}"#, "shrn_iscd", AmbiguousSymbol),
+        (r#"{"rsp_cd":"0000","data":{"shrn_iscd":"000660","stck_prpr":10}}"#, "shrn_iscd", AmbiguousSymbol),
+    ];
+    for (payload, field, kind) in cases {
+        let err = decode(Broker::Meritz, "005930", Venue::Krx, payload).unwrap_err();
+        assert_eq!((err.field, err.kind), (field, kind));
+    }
+}
+
+#[test]
+fn meritz_accepts_exact_unsigned_integers_including_zero() {
+    let quote = offline("meritz", r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":0,"oprc":10,"hprc":9007199254740993,"lprc":0,"acml_vol":0}}"#);
+    let prices = &quote.input().prices;
+    assert_eq!(prices.last.as_ref().unwrap().as_str(), "0");
+    assert_eq!(prices.open.as_ref().unwrap().as_str(), "10");
+    assert_eq!(prices.high.as_ref().unwrap().as_str(), "9007199254740993");
+    assert_eq!(prices.low.as_ref().unwrap().as_str(), "0");
+    assert_eq!(quote.input().volume, Some(0));
+    for value in ["-1", "-0", "1.5", "1e2", "true", "18446744073709551616"] {
+        let payload = format!(
+            r#"{{"rsp_cd":"0000","data":{{"shrn_iscd":"005930","stck_prpr":{value}}}}}"#
+        );
+        let err = decode(Broker::Meritz, "005930", Venue::Krx, &payload).unwrap_err();
+        assert_eq!((err.field, err.kind), ("stck_prpr", DecodeKind::InvalidPrice));
     }
 }

@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from decimal import Decimal
+from os import getpid
 from time import monotonic_ns
 from typing import cast, overload
 
@@ -291,6 +292,8 @@ def _from_credential(error: CredentialError, stage: str) -> KTradeLinkError:
 
 def _from_token(error: TokenError) -> KTradeLinkError:
     received = DeliveryState.RESPONSE_RECEIVED
+    if error.kind is TokenFailure.BROKER_REJECTED and error.decision is not None:
+        return error.decision.error_cls(error.decision.reason, delivery=received, stage="token")
     if error.kind is TokenFailure.STALE_CREDENTIAL:
         return ClientClosed("client_closed", delivery=received, stage="token")
     if error.kind is TokenFailure.EVIDENCE_MISSING:
@@ -316,7 +319,7 @@ def _no_constant(_value: str) -> None:
 
 
 def _status_failure(
-    broker: str, profile: _QuoteStatus, text: str,
+    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None = None,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -359,6 +362,27 @@ def _status_failure(
         decision = classify_quote_body_error(broker, root)
         return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
                 decision.drop_token)
+    if ticker_symbol is not None and broker in ("kis", "kiwoom"):
+        if broker == "kis":
+            output = root.get("output")
+            if type(output) is not dict:
+                return None  # The native decoder rejects a missing or malformed block.
+            echo = output.get("stck_shrn_iscd")
+        else:
+            echo = root.get("stk_cd")
+        if type(echo) is not str or echo != ticker_symbol:
+            return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
+                                        stage="quote"), False)
+        if broker == "kiwoom":
+            # Preserve the distinction for offline diagnosis. Do not infer
+            # whether the sign denotes a move, a negative value or a sentinel.
+            for field in ("cur_prc", "open_pric", "high_pric", "low_pric"):
+                price = root.get(field)
+                if type(price) is str and re.fullmatch(r"[+-][0-9]+(?:[.][0-9]+)?", price):
+                    zero = re.fullmatch(r"[+-]0+(?:[.]0+)?", price)
+                    reason = "quote_signed_zero" if zero else "quote_signed_price"
+                    return (ResponseSchemaError(reason, delivery=received, stage="quote",
+                                                detail=f"{field}: InvalidPrice"), False)
     return None
 
 
@@ -522,7 +546,7 @@ class BrokerClient:
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_deadline_ms", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
-                 "_token_lock", "_state_lock", "_closed", "_decoder_ready",
+                 "_token_owner_pid", "_token_lock", "_state_lock", "_closed", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
@@ -545,6 +569,7 @@ class BrokerClient:
         self._kis_tz = kis_expiry_timezone
         self._db_prod_ack = db_production_key_acknowledged
         self._db_no_prior_ack = db_no_prior_token_acknowledged
+        self._token_owner_pid = getpid()
         self._token_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._closed = False
@@ -597,6 +622,15 @@ class BrokerClient:
         This removes references only; Python cannot erase strings from memory.
         A token already issued stays valid at the broker until it expires.
         """
+        if self._token_owner_pid != getpid():
+            # A fork can copy locks held by vanished threads. Detach this
+            # child's private copies without entering any inherited locks.
+            if not self._closed:
+                self._closed = True
+                self._market_cache = {}
+                self._provider = InMemoryCredentialProvider()
+                self._cache = InMemoryTokenCache(bound_elapsed=True)
+            return
         with self._state_lock:
             if self._closed:
                 return
@@ -753,6 +787,10 @@ class BrokerClient:
         return self._fetch_quote(plan, end)
 
     def _require_network(self) -> None:
+        # Includes load_markets before its cache lookup and state lock.
+        if self._token_owner_pid != getpid():
+            self.close()
+            raise ClientClosed("client_inherited_from_another_process")
         if self._closed:
             raise ClientClosed("client_closed")
         if not self._network:
@@ -901,12 +939,18 @@ class BrokerClient:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
             profile = _FETCH_TICKER[self._broker]
-        status_result = _status_failure(self._broker, profile, text)
+        status_result = _status_failure(
+            self._broker, profile, text,
+            ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+        )
         if status_result is not None:
             failure, drop_token = status_result
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
+        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
+                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
+            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:
