@@ -126,9 +126,9 @@ def test_signed_kiwoom_price_is_rejected_not_abs() -> None:
     ("kis", "NXT", "005930", "venue: UnsupportedVenue"),
     ("kis", "BROKER_COMPOSITE", "005930", "venue: UnsupportedVenue"),
     ("ls", "KRX", "005 930", "symbol: CoreValidation"),
-    ("db", "KRX", "005930", "broker: UnsupportedBroker"),
+    ("db", "NXT", "005930", "venue: UnsupportedVenue"),
     ("toss", "KRX", "005930", "broker: UnsupportedBroker"),
-    ("meritz", "KRX", "005930", "broker: UnsupportedBroker"),
+    ("meritz", "BROKER_COMPOSITE", "005930", "venue: UnsupportedVenue"),
     ("shinhan", "KRX", "005930", "broker: UnknownBroker"),
 ])
 def test_invalid_context_fails_before_parsing(broker, venue, symbol, message) -> None:

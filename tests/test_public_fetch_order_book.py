@@ -80,12 +80,14 @@ def test_capabilities_by_method_and_environment():
         ]
         for row in rows[2:4]:
             assert (row.broker, row.venue) == (broker, "KRX")
-            assert row.state == ("documented_candidate" if broker in FILES else "unsupported")
+            assert row.state == ("documented_candidate" if broker in FILES or (
+                broker == "db" and row.environment == "live"
+            ) else "unsupported")
         if broker != "meritz":
             assert client(broker, enabled=False).capabilities == (rows[0], rows[2], rows[4], rows[6])
 
 
-@pytest.mark.parametrize("broker", ["ls", "db", "toss", "meritz"])
+@pytest.mark.parametrize("broker", ["ls", "toss", "meritz"])
 def test_no_book_for_other_brokers(broker, https):
     with pytest.raises(kt.UnsupportedCapability) as caught:
         client(broker).fetch_order_book("005930")

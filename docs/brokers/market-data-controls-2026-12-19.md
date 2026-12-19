@@ -53,3 +53,24 @@ symbols and unordered rows. ISIN checks are structural only. The 1 MiB limit
 is unchanged. An empty result array is distinct from a missing result.
 No implied permissions, cross-broker coverage, complete exchange directory or
 verification of eligibility, split-adjustment, trading status or quote venue.
+
+## Five- and ten-rank books
+
+- DB SDK endpoints above and [HOGA field table](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/examples/kr_stock_quote/kr_stock_inquire_orderbook.py)
+  blob `689b7489553db4af21af59e66521e2fd517c0f9f`. POST
+  /api/v1/quote/kr-stock/inquiry/orderbook with In.InputCondMrktDivCode
+  J and In.InputIscd1 bare code. First page cont_yn N and empty cont_key.
+  HOGA 3 TPS gets a separate 334 ms slot. Require DB success string 00000
+  per the [status ledger](rate-limit-error-evidence-2026-11-05.md).
+  Out.Askp1–5, Bidp1–5 and corresponding AskpRsqn/BidpRsqn strings.
+  No guaranteed echo, response venue or absolute time. No sixth rank.
+- [Meritz REST export](https://openapi.imeritz.com/api-spec/download/json)
+  generated `2026-12-19 11:45:54`, SHA-256
+  `39f2309b5a4b6d557debb22a2d6c2e80afa77eeb86987a0fd48e85f5a1dd011f`.
+  ohhts_1001_005r, GET /market/v1/orderbook, J KRX context, rsp_cd 0000.
+  Require data.shrn_iscd exactly equal to the requested code even on
+  success. Numeric askp/bidp (no suffix on rank one), then suffixes 2–10.
+  askp_rsqn and bidp_rsqn carry suffixes 1–10. prpr_hour has no date.
+  Offline only. No device information or change to the authentication gate.
+- Library subset for both: unsigned prices, integral sizes, no rank skipping,
+  full validation before truncation. Unknown zero-price semantics still fail.

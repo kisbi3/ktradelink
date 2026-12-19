@@ -13,6 +13,8 @@ def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str
         return "token", {"kis": 60_000, "toss": 200}.get(broker, 1_000)
     if broker == "toss" and path == "/api/v1/stocks/all":
         return "stocks", 1_000
+    if broker == "db" and path == "/api/v1/quote/kr-stock/inquiry/orderbook":
+        return "hoga", 334
     if broker == "kis" and environment == "paper":
         return "quote", 500
     return "quote", _QUOTE_MS[broker]

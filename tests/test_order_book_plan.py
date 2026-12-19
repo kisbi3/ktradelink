@@ -88,7 +88,7 @@ def test_order_book_route_differs_from_the_ticker_route() -> None:
 @pytest.mark.parametrize("broker,environment,message", [
     ("ls", "live", "no exchange selector"),
     ("ls", "paper", "environment"),
-    ("db", "live", "No evidenced order-book route"),
+    ("db", "paper", "environment"),
     ("toss", "live", "No evidenced order-book route"),
     ("meritz", "live", "No evidenced order-book route"),
     ("shinhan", "live", "Unknown"),

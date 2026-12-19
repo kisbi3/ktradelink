@@ -1,10 +1,9 @@
 """Private, entirely offline order-book (호가) request planning.
 
-Only KIS (``FHKST01010200``) and Kiwoom REST (``ka10004``) are planned: both
+KIS (``FHKST01010200``), Kiwoom REST (``ka10004``) and DB HOGA are planned. Their
 publisher examples select the KRX book explicitly. LS ``t1101`` can be decoded
 offline but is NOT planned, because its request documents no exchange
-selector (see docs/brokers/order-book-evidence-2026-11-05.md). DB, Toss and
-Meritz have no evidenced order-book decoder.
+selector (see docs/brokers/order-book-evidence-2026-11-05.md). Meritz stays offline only.
 
 Plans contain only public, non-secret values. This module never sends a
 request. The opt-in quote transport revalidates a plan before using it.
@@ -23,10 +22,14 @@ from ktradelink._request_plan import (
 )
 from ktradelink.models import OrderBook
 
-#: Levels per side documented by every planned publisher route.
+#: Default depth of the ten-rank routes.
 ORDER_BOOK_DEPTH = 10
 
-_PLANNED = ("kis", "kiwoom")
+_PLANNED = ("kis", "kiwoom", "db")
+
+
+def book_depth(broker: str) -> int:
+    return 5 if broker == "db" else ORDER_BOOK_DEPTH
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,12 +57,12 @@ class OrderBookRequestPlan:
     transport_implemented: bool = False
 
 
-def _checked_limit(limit: object) -> int | None:
+def _checked_limit(limit: object, broker: str) -> int | None:
     if limit is None:
         return None
     if type(limit) is not int or limit < 1:
         raise QuotePlanUnavailable("Order-book limit must be a positive int or None")
-    if limit > ORDER_BOOK_DEPTH:
+    if limit > book_depth(broker):
         raise QuotePlanUnavailable("Order-book limit exceeds the documented source depth")
     return limit
 
@@ -70,7 +73,7 @@ def plan_order_book_request(
     """Construct an offline publisher-example order-book TEMPLATE for one KR symbol.
 
     No network sending or authentication is performed. ``limit`` beyond the
-    documented ten levels per side is rejected, never clamped.
+    documented depth per side is rejected, never clamped.
     """
     origin = _origin(broker, environment)
     if broker == "ls":
@@ -82,7 +85,7 @@ def plan_order_book_request(
     if venue != "KRX":
         raise QuotePlanUnavailable("Venue not verified for this offline route")
     code = _checked_symbol(broker, symbol)
-    checked_limit = _checked_limit(limit)
+    checked_limit = _checked_limit(limit, broker)
     auth = authentication_requirements(broker, environment=environment)
 
     query: tuple[tuple[str, str], ...] = ()
@@ -99,6 +102,16 @@ def plan_order_book_request(
             ("custtype", "P"),
             ("tr_cont", ""),
         )
+    elif broker == "db":
+        method = "POST"
+        path = "/api/v1/quote/kr-stock/inquiry/orderbook"
+        public_headers = (
+            ("content-type", "application/json; charset=utf-8"),
+            ("cont_yn", "N"),
+            ("cont_key", ""),
+        )
+        json_body = json.dumps({"In": {"InputCondMrktDivCode": "J", "InputIscd1": code}},
+                               separators=(",", ":"))
     else:
         # Kiwoom REST-API 953e5db ka10004: a bare 6-digit stk_cd is the KRX
         # code (NXT is "_NX", SOR "_AL"; neither is offered here).

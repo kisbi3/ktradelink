@@ -44,6 +44,7 @@ from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_
 from ktradelink._order_book_plan import (
     ORDER_BOOK_DEPTH,
     OrderBookRequestPlan,
+    book_depth,
     decode_offline_order_book_response,
     plan_order_book_request,
 )
@@ -134,6 +135,7 @@ _FETCH_TICKER = {
 _FETCH_ORDER_BOOK = {
     "kis": _QuoteStatus("rt_cd", "0"),
     "kiwoom": _QuoteStatus("return_code", 0),
+    "db": _QuoteStatus("rsp_cd", "00000"),
 }
 _FETCH_OHLCV = {"kiwoom": _QuoteStatus("return_code", 0)}
 _METHODS = {
@@ -403,6 +405,14 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"askp_rsqn{rank}"] = str(rank)
             levels[f"bidp_rsqn{rank}"] = str(rank - 1)
         last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
+    elif broker == "db":
+        root = {"rsp_cd": "00000", "Out": levels}
+        for rank in range(1, book_depth(broker) + 1):
+            levels[f"Askp{rank}"] = str(100 + rank)
+            levels[f"Bidp{rank}"] = str(100 - rank)
+            levels[f"AskpRsqn{rank}"] = str(rank)
+            levels[f"BidpRsqn{rank}"] = str(rank - 1)
+        last_price, last_size = "Bidp5", "BidpRsqn5"
     elif broker == "kiwoom":
         levels["return_code"] = 0
         root = levels
@@ -622,16 +632,16 @@ class BrokerClient:
 
     def fetch_order_book(self, symbol: str, *, venue: str = "KRX", limit: int | None = None,
                          params: Mapping[str, object] | None = None) -> OrderBook:
-        """Experimental KIS/Kiwoom KRX book, best level first on each side.
+        """Experimental KIS/Kiwoom/DB KRX book, best level first on each side.
 
-        All ten levels per side must validate before applying the per-side
+        All documented levels per side must validate before applying the per-side
         cap. Symbol and venue describe the request. The response cannot
         independently attest either. No time is inferred and nothing retries.
         """
         _check_symbol(symbol, self._broker)
         _check_venue(venue)
         _check_params(params)
-        if limit is not None and (type(limit) is not int or not 1 <= limit <= ORDER_BOOK_DEPTH):
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= book_depth(self._broker)):
             raise InvalidParameter("order_book_limit_out_of_range")
         if self._broker not in _FETCH_ORDER_BOOK:
             raise UnsupportedCapability("order_book_not_enabled")
@@ -865,7 +875,7 @@ class BrokerClient:
             raise ResponseSchemaError("quote_provenance_mismatch", delivery=received,
                                       stage="quote")
         if type(plan) is OrderBookRequestPlan and type(result) is OrderBook:
-            depth = ORDER_BOOK_DEPTH if plan.limit is None else plan.limit
+            depth = book_depth(self._broker) if plan.limit is None else plan.limit
             if len(result.bids) != depth or len(result.asks) != depth:
                 raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
                                           stage="quote")
