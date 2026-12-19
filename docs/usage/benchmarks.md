@@ -11,6 +11,34 @@ Use a clean checkout, an activated virtual environment and the Rust toolchain.
 Build the SDK and the release extension from the same revision. Dependency
 installation and compilation are separate from the benchmark.
 
+### Compare the decoder, binding and wrapper
+
+For a paired run, complete the Python and native installation below, then
+build the Rust example in Cargo's default target directory. Use a trusted
+checkout and rebuild both binaries at the same revision.
+
+```bash
+cargo build --locked --release -p ktradelink-decoders --example benchmark_ticker
+python tools/benchmark_market_data.py --decoder-layers --samples 1000 --warmup 50
+```
+
+This opt-in mode emits schema 2. The default command retains schema 1.
+Each broker uses the same UTF-8 fixture at all three layers. Both processes
+check the broker, symbol, venue and last price outside the timed region.
+
+| Metric | Timed work |
+| --- | --- |
+| `rust_decode` | Parse broker and venue, decode and construct the Rust ticker. The example reads one synthetic fixture from stdin before starting its clock. |
+| `pyo3_decode` | Call the preloaded extension directly, including argument conversion, decoding and construction of the typed Python model and decimals. |
+| `decode` | Call through the Python wrapper, including native module lookup, version and output checks. |
+
+Rust uses `Instant` and reports the same nearest-rank percentiles. Startup,
+stdin and stdout are outside the timers. Only the Python layers include a
+Python allocation probe. Differences include separate build, clock, dispatch
+and allocation costs. Subtracting medians cannot isolate a pure FFI cost.
+
+### Install and run the default workload
+
 ```bash
 git rev-parse HEAD
 rustc --version
