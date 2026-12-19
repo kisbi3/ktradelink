@@ -123,6 +123,7 @@ def test_inherited_client_detaches_before_locks_or_cache(monkeypatch, broker, me
     # Stand in for a fork without a real subprocess or risking a hung test.
     session._state_lock = session._token_lock = session._market_lock = None
     monkeypatch.setattr(_public_client, "getpid", lambda: session._token_owner_pid + 1)
+    assert session.closed and ", closed" in repr(session)
     if method == "close":
         session.close()
     else:

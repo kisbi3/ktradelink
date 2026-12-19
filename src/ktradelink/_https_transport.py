@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import itertools
 import json
+import os
 import socket
 import ssl
 import threading
@@ -776,7 +777,7 @@ class HttpsTransport:
     envelope into ``TransportError.diagnostic``; the body is then discarded.
     """
 
-    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer")
+    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer", "_pid")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
                  collect_diagnostics: bool = False, rate_limit: bool = False,
@@ -787,6 +788,7 @@ class HttpsTransport:
                 or (request_budget is not None and (
                     type(request_budget) is not SharedRequestBudget or not rate_limit))):
             _reject(TransportFailure.INVALID_REQUEST)
+        self._pid = os.getpid()
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
@@ -795,6 +797,8 @@ class HttpsTransport:
             self._pacer = WritePacer()
 
     def allows(self, source, purpose: str, *, reserve: bool = False) -> bool:
+        if self._pid != os.getpid():
+            return False
         path = source.token_path if purpose == "token" else source.path
         return self._pacer is None or self._pacer.allows(
             source.broker, source.environment, purpose, path, reserve=reserve
@@ -820,6 +824,8 @@ class HttpsTransport:
 
     def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
+        if self._pid != os.getpid():
+            _reject(TransportFailure.INVALID_REQUEST)
         try:
             if deadline_ns is None:
                 return self._send_once(request, None)

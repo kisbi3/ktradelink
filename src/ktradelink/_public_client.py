@@ -528,7 +528,7 @@ class BrokerClient:
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return self._closed or self._token_owner_pid != getpid()
 
     @property
     def capabilities(self) -> tuple[Capability, ...]:
@@ -536,7 +536,7 @@ class BrokerClient:
 
     def __repr__(self) -> str:
         network = "enabled" if self._network else "disabled"
-        state = ", closed" if self._closed else ""
+        state = ", closed" if self.closed else ""
         return (f"BrokerClient(broker={self._broker!r}, environment={self._environment!r}, "
                 f"network={network}{state})")
 
@@ -733,7 +733,7 @@ class BrokerClient:
 
     def _token_ready(self) -> bool:
         """Local status snapshot. Never refresh or mutate a lease here."""
-        if self._closed or not self._network or self._token_owner_pid != getpid():
+        if self.closed or not self._network:
             return False
         lease = self._cache.peek(
             self._provider, self._identity, now_ms=_now_ms("token"),

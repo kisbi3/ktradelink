@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from ktradelink import _credential_runtime
 from ktradelink._credential_runtime import (
     BearerLease,
     CredentialError,
@@ -19,6 +20,38 @@ BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
 
 def identity(broker="kis", environment="live", profile="example"):
     return CredentialIdentity(broker, environment, profile)
+
+
+def test_fork_cannot_reuse_inherited_stores_or_enter_their_locks(monkeypatch):
+    parent = InMemoryCredentialProvider()
+    key = identity()
+    pair = CredentialPair("synthetic-key", "synthetic-secret")
+    snapshot = parent.put(key, pair)
+    cache = InMemoryTokenCache()
+    lease = cache.put(parent, snapshot, access_token="synthetic", expires_at_ms=25, now_ms=10)
+
+    # Any attempt to acquire a copied mutex must fail the test without hanging it.
+    parent._mutex = cache._mutex = None
+    monkeypatch.setattr(_credential_runtime, "getpid", lambda: -1)
+    local = InMemoryCredentialProvider()
+    fresh = local.put(key, pair)
+    current = InMemoryTokenCache()
+    for operation in (
+        lambda: parent.load(key),
+        lambda: parent.require_current(snapshot),
+        lambda: parent.clear(key),
+        lambda: parent.put(key, pair),
+        lambda: current.get(parent, key, now_ms=10),
+        lambda: cache.get(local, key, now_ms=10),
+        lambda: cache.put(local, fresh, access_token="synthetic", expires_at_ms=25, now_ms=10),
+        lambda: cache.revoke_if_current(parent, key, lease),
+        lambda: cache.revoke(parent, key),
+    ):
+        with pytest.raises(CredentialError) as caught:
+            operation()
+        assert caught.value.kind is CredentialFailure.STALE
+    assert cache.peek(parent, key, now_ms=10, min_remaining_ms=0) is None
+    assert local.load(key) is fresh
 
 
 def test_secrets_are_explicit_and_redacted():

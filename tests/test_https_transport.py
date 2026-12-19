@@ -34,6 +34,28 @@ def setup(broker="kis", environment="live"):
     return p,ident,s
 
 
+def test_inherited_sender_and_inherited_request_are_rejected_before_tls(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected HTTPS connection")
+
+    monkeypatch.setattr(HttpsTransport, "_open_https", unexpected)
+    provider, identity, _ = setup()
+    request = build_token_request(identity, provider)
+    sender = HttpsTransport(network_enabled=True, rate_limit=True)
+    sender._pid = -1
+    assert not sender.allows(request.source, "token", reserve=True)
+    with pytest.raises(TransportError) as caught:
+        sender.send(request)
+    assert caught.value.kind is TransportFailure.INVALID_REQUEST
+    assert caught.value.delivery is DeliveryState.NOT_SENT
+
+    provider._pid = -1
+    with pytest.raises(TransportError) as caught:
+        HttpsTransport(network_enabled=True).send(request)
+    assert caught.value.kind is TransportFailure.STALE_CREDENTIAL
+    assert caught.value.delivery is DeliveryState.NOT_SENT
+
+
 @pytest.mark.parametrize("broker", ("kis","kiwoom"))
 def test_token_request_is_publisher_example_json_not_query(broker):
     provider,ident,_=setup(broker)
