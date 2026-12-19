@@ -354,3 +354,28 @@ def test_session_snapshot_never_issues_refreshes_or_evicts(monkeypatch, native, 
         assert not scope.status("kiwoom").token_reusable
         assert cache._entries == entries
         assert factory.call_count == 3
+
+
+def test_toss_session_status_checks_latest_issuance_without_mutation(monkeypatch, native, offline):
+    budget = engine.SharedRequestBudget()
+    replacement = dict(TOSS_TOKEN, access_token="SYNTHETIC_REPLACEMENT")
+    factory = serve(monkeypatch, response(TOSS_TOKEN), response(TOSS_QUOTE),
+                    response(replacement), response(TOSS_QUOTE))
+    with (BrokerEngine(environment="live", request_budget=budget) as first,
+          BrokerEngine(environment="live", request_budget=budget) as second):
+        for scope in (first, second):
+            add(scope, "toss")
+            scope.fetch_ticker("toss", SYMBOL)
+            assert scope.status("toss").token_reusable
+            offline.now += 1_000_000_000
+        cache = first._clients["toss"]._cache
+        entries = cache._entries.copy()
+        assert len(entries) == 1
+        assert not first.status("toss").token_reusable
+        assert cache._entries == entries
+        assert second.status("toss").token_reusable
+        assert factory.call_count == 4
+        with pytest.raises(kt.TransportError, match="token_invalid_before_send") as exc:
+            first.fetch_ticker("toss", SYMBOL)
+        assert exc.value.delivery is kt.DeliveryState.NOT_SENT
+        assert factory.call_count == 4

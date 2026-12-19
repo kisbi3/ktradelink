@@ -263,16 +263,15 @@ class InMemoryTokenCache:
     ) -> BearerLease:
         return self._lookup(provider, identity, now_ms, min_remaining_ms, evict=True)
 
-    def reusable(
+    def peek(
         self, provider: InMemoryCredentialProvider, identity: CredentialIdentity,
         *, now_ms: int, min_remaining_ms: int,
-    ) -> bool:
-        """Inspect the same bound lease without discarding it during a status read."""
+    ) -> BearerLease | None:
+        """Check the lease without evicting it during a local status read."""
         try:
-            self._lookup(provider, identity, now_ms, min_remaining_ms, evict=False)
+            return self._lookup(provider, identity, now_ms, min_remaining_ms, evict=False)
         except CredentialError:
-            return False
-        return True
+            return None
 
     def _lookup(
         self, provider: InMemoryCredentialProvider, identity: CredentialIdentity,

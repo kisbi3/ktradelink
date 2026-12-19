@@ -828,9 +828,14 @@ class BrokerClient:
         """Local status snapshot. Never refresh or mutate a lease here."""
         if self._closed or not self._network or self._token_owner_pid != getpid():
             return False
-        return self._cache.reusable(
+        lease = self._cache.peek(
             self._provider, self._identity, now_ms=_now_ms("token"),
             min_remaining_ms=TOKEN_REUSE_MARGIN_MS,
+        )
+        if lease is None:
+            return False
+        return self._broker != "toss" or _transport._toss_token_write_is_latest(
+            lease.snapshot.pair, lease.issue_sequence,
         )
 
     def _reusable_token(self) -> bool:
