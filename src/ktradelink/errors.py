@@ -16,7 +16,9 @@ upstream message, and none chains the private exception that caused it
 
 HTTP-status-based classes (``AuthenticationError`` for 401, ``PermissionDenied``
 for 403, ``RateLimitExceeded`` for 429, ``BrokerUnavailable`` for 5xx) follow
-the generic HTTP meaning of the status. Under ADR 0017, pinned KIS and Kiwoom
+the generic HTTP meaning of the status. A bounded Meritz 500 envelope
+can identify a token, throttle or business rejection (ADR 0026).
+Under ADR 0017, pinned KIS and Kiwoom
 HTTP-200 body codes also map to ``RateLimitExceeded``, ``AuthenticationError``
 and ``UnsupportedCapability`` using static library reasons only; unmapped
 codes stay ``BrokerRejected`` and raw upstream messages are never exposed.

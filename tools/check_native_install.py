@@ -25,6 +25,11 @@ from ktradelink._offline_session import (
     execute_offline_quote,
 )
 from ktradelink.models import Ticker
+from ktradelink import simulation
+fixture = Ticker("005930", "KRX", "meritz", Decimal("10.0200"))
+with simulation.connect("meritz", frames=(simulation.Frame(tickers=(fixture,)),)) as replay:
+    assert not replay.network_enabled and replay.environment == "simulation"
+    assert replay.fetch_ticker("005930").last.as_tuple() == fixture.last.as_tuple()
 from ktradelink._native import NativeCoreUnavailable, build_ticker, decode_ticker_candidate
 from ktradelink._request_plan import (
     authentication_requirements, decode_offline_quote_response, plan_ticker_request
@@ -137,6 +142,11 @@ examples = {
     "meritz": '{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"72000","acml_vol":"0"}}',
 }
 for broker, payload in examples.items():
+    from ktradelink import simulation
+    with simulation.connect(broker) as replay:
+        ticker = replay.fetch_ticker("005930")
+        assert type(ticker) is Ticker and ticker.broker == broker
+        assert ticker.info["ktradelink_environment"] == "simulation"
     quote = decode_ticker_candidate(broker, "005930", "KRX", payload)
     assert type(quote) is Ticker and quote.last == Decimal("72000")
     assert quote.broker == broker and quote.info == {}
