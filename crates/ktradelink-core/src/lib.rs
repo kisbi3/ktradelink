@@ -160,11 +160,21 @@ fn validate_provenance(
         return Err(CoreError { field: "scope_description", kind: ErrorKind::InvalidScope });
     }
     if let Some(scope) = scope_description {
-        if scope.is_empty() || scope.trim() != scope || scope.chars().any(char::is_control) {
+        if scope.is_empty() || scope.trim() != scope || !scope.chars().all(display_scalar) {
             return Err(CoreError { field: "scope_description", kind: ErrorKind::InvalidScope });
         }
     }
     Ok(())
+}
+
+// Keep visible ASCII punctuation (including quotes and backslashes). Rust's
+// scalar debug table also escapes invisible non-ASCII separators and formats.
+fn display_scalar(c: char) -> bool {
+    if c.is_ascii() {
+        !c.is_ascii_control()
+    } else {
+        c.escape_debug().next() == Some(c)
+    }
 }
 
 impl CoreTicker {

@@ -107,8 +107,29 @@ def test_alphanumeric_symbol_and_composite_provenance() -> None:
         build_ticker("005930", "BROKER_COMPOSITE", "synthetic")
     ticker = build_ticker("005930", "BROKER_COMPOSITE", "synthetic", scope_description="synthetic scope")
     assert ticker.scope_description == "synthetic scope"
+
+
+@pytest.mark.parametrize("scope", [
+    "", " ", " scope", "scope ", "a\u200bb", "a\u2028b", "a\u2029b", "a\u00a0b", "a\u2066b",
+])
+def test_hidden_scope_is_rejected_at_both_boundaries(scope: str) -> None:
+    for construct in (Ticker, build_ticker):
+        with pytest.raises(ValueError):
+            construct("005930", "BROKER_COMPOSITE", "synthetic", last=None, scope_description=scope)
+
+
+@pytest.mark.parametrize("scope", ["국내 통합 시세", "quote '\"\\", "é"])
+def test_display_scope_is_preserved(scope: str) -> None:
+    args = ("005930", "BROKER_COMPOSITE", "synthetic")
+    assert build_ticker(*args, scope_description=scope) == Ticker(
+        *args, last=None, scope_description=scope
+    )
+
+
+def test_native_scope_needs_individually_displayable_scalars() -> None:
+    assert Ticker("005930", "KRX", "synthetic", None, scope_description="e\u0301")
     with pytest.raises(ValueError):
-        build_ticker("005930", "BROKER_COMPOSITE", "synthetic", scope_description="hidden\u200bscope")
+        quote(scope_description="e\u0301")
 
 
 def test_errors_do_not_echo_price_or_accept_upstream_metadata() -> None:
