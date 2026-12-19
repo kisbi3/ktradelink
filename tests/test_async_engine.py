@@ -279,3 +279,21 @@ def test_executor_start_failure_closes_admission_without_raw_exception(monkeypat
             rejected.assert_called_once()
 
     asyncio.run(scenario())
+
+
+def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+
+        def complete_now(pool, fn, read):
+            job = loop.create_future()
+            job.set_exception(kt.InvalidParameter("invalid_symbol"))
+            return job
+
+        monkeypatch.setattr(loop, "run_in_executor", complete_now)
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=1) as engine:
+            for _ in range(3):
+                with pytest.raises(kt.InvalidParameter):
+                    await engine.fetch_ticker("kis", "")
+
+    asyncio.run(scenario())

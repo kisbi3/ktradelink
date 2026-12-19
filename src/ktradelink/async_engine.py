@@ -124,7 +124,13 @@ class AsyncBrokerEngine:
     async def _read(self, read: Callable[[], _T]) -> _T:
         loop = self._active_loop()
         if len(self._pending) >= self._limit:
-            raise kt.RateLimitExceeded("async_read_capacity")
+            # shield() can return an already-completed future inline, before
+            # its done callbacks get a loop turn. Count only unfinished jobs.
+            for job in tuple(self._pending):
+                if job.done():
+                    self._retire(job)
+            if len(self._pending) >= self._limit:
+                raise kt.RateLimitExceeded("async_read_capacity")
         assert self._pool is not None
         # No suspension between admission and recording a job. Only the owning
         # loop mutates _pending. Shield keeps cancellation from releasing a slot.
