@@ -1,7 +1,9 @@
 """Bounded public reads with fake TLS and synthetic time or blocked I/O."""
 
 import copy
+import gc
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
@@ -366,6 +368,51 @@ def test_direct_interrupt_during_close_preserves_known_rejection(
         assert c._reusable_token() is not rejected
     quote.close.assert_called_once()
     assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("deadline_ms", [None, 5000])
+@pytest.mark.parametrize("stage,status", [
+    ("token", 401), ("token", 200), ("quote", 401), ("quote", 429), ("quote", 200),
+])
+def test_handled_failure_releases_requests_without_cyclic_gc(
+    monkeypatch, ticks, deadline_ms, stage, status,
+):
+    # HTTP 200 with an empty object exercises the body-error path.
+    exchanges = [connection(status=status)]
+    if stage == "quote":
+        exchanges.insert(0, connection(data=token_body("ls")))
+    serve(monkeypatch, *exchanges)
+    requests, workers = [], []
+    send, start = wire.HttpsTransport.send, threading.Thread.start
+
+    def observe(sender, request, **options):
+        requests.append(weakref.ref(request))
+        return send(sender, request, **options)
+
+    def launch(worker):
+        workers.append(worker)
+        start(worker)
+
+    monkeypatch.setattr(wire.HttpsTransport, "send", observe)
+    monkeypatch.setattr(threading.Thread, "start", launch)
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        with client(deadline_ms=deadline_ms) as c:
+            try:
+                c.fetch_ticker("005930")
+            except kt.KTradeLinkError as error:
+                assert error.stage == stage
+            else:
+                pytest.fail("expected the synthetic request to fail")
+            for worker in workers:
+                worker.join(5)
+                assert not worker.is_alive()
+            assert len(requests) == len(exchanges)
+            assert all(ref() is None for ref in requests)
+    finally:
+        if collecting:
+            gc.enable()
 
 
 @pytest.mark.parametrize("deadline_ms", [None, 5000])

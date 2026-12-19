@@ -667,7 +667,9 @@ class _Attempt:
                     if self._result is None:
                         raise TransportError(TransportFailure.RESPONSE, self._state,
                                              unauthorized=self._unauthorized)
-                    return self._result
+                    response = self._result
+                    self._result = None
+                    return response
         except BaseException:
             # Also cover Ctrl-C, caller timeouts, and cancellation while
             # starting the thread. Do not convert them to successful sends.
@@ -683,6 +685,10 @@ class _Attempt:
             if self._cancelled:
                 return self._state
             self._cancelled = True
+            # This also runs when send() raises the worker's TransportError.
+            # Keeping that error would create an attempt -> traceback -> send
+            # frame -> attempt cycle retaining the request until cyclic GC.
+            self._result = None
             if not self._worker_owns_slot:
                 _TIMED_SLOTS.release()
             state, sock = self._state, self._socket
