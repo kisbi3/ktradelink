@@ -595,6 +595,45 @@ def test_a_token_send_during_a_quote_write_is_refused_before_writing(
     assert _https_transport._TOSS_TOKEN_WRITES[client] == quote.bearer_lease.issue_sequence
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_interrupted_quote_claim_cannot_release_its_peer_or_block_issuance(
+        receive_token_response, monkeypatch, when):
+    provider, second, quote = _two_profiles(receive_token_response)
+    original = _https_transport._claim_toss_quote_write
+    first = _answering(200, b"")
+    other = _answering(200, b"")
+    token = _answering(200, _token(2))
+    blocked = _answering(200, _token(2))
+    sender = HttpsTransport(network_enabled=True)
+    monkeypatch.setattr(http.client, "HTTPSConnection",
+                        MagicMock(side_effect=[first, other, blocked, token]))
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 2_000)
+    request = build_token_request(second, provider)
+    checks = []
+
+    def interrupt(*args):
+        if when == "after":
+            assert original(*args)
+        raise KeyboardInterrupt
+
+    def during_first_write(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(_https_transport, "_claim_toss_quote_write", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                sender.send(quote)
+        with pytest.raises(TransportError) as caught:
+            sender.send(request)
+        checks.append(caught.value.kind)
+
+    first.request.side_effect = during_first_write
+    sender.send(quote)
+    assert checks == [TransportFailure.QUOTE_IN_FLIGHT]
+    assert _https_transport._TOSS_QUOTE_WRITES == {}
+    assert sender.send(request).status == 200
+    assert other.request.call_count == blocked.request.call_count == 0
+    assert token.request.call_count == 1
+
+
 def test_a_failed_quote_write_releases_its_claim(receive_token_response, monkeypatch):
     provider, second, quote = _two_profiles(receive_token_response)
     quote_conn = _answering(200, b"")

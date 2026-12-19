@@ -197,7 +197,7 @@ _TOSS_TOKEN_WRITES: dict[bytes, int] = {}
 # in the same critical section as its final latest-token check, and a Toss
 # token send may not start writing while any slot is held, so no quote write
 # can begin after a newer token write began (ChatGPT review of PR #30, M1).
-_TOSS_QUOTE_WRITES: dict[bytes, int] = {}
+_TOSS_QUOTE_WRITES: dict[bytes, set[object]] = {}
 
 
 def _toss_client(pair: CredentialPair) -> bytes:
@@ -214,7 +214,7 @@ def _toss_token_write_is_latest(pair: CredentialPair, sequence: object) -> bool:
         return _TOSS_TOKEN_WRITES.get(_toss_client(pair)) == sequence
 
 
-def _claim_toss_quote_write(client: bytes, sequence: object) -> bool:
+def _claim_toss_quote_write(client: bytes, sequence: object, owner: object) -> bool:
     """Atomically re-check that ``sequence`` is still the latest Toss token send
     and register a quote write for ``client``. Release with
     ``_release_toss_quote_write``. No I/O happens under the lock."""
@@ -223,17 +223,17 @@ def _claim_toss_quote_write(client: bytes, sequence: object) -> bool:
     with _TOKEN_STATE_LOCK:
         if _TOSS_TOKEN_WRITES.get(client) != sequence:
             return False
-        _TOSS_QUOTE_WRITES[client] = _TOSS_QUOTE_WRITES.get(client, 0) + 1
+        _TOSS_QUOTE_WRITES.setdefault(client, set()).add(owner)
         return True
 
 
-def _release_toss_quote_write(client: bytes) -> None:
+def _release_toss_quote_write(client: bytes, owner: object) -> None:
     with _TOKEN_STATE_LOCK:
-        remaining = _TOSS_QUOTE_WRITES.get(client, 0) - 1
-        if remaining > 0:
-            _TOSS_QUOTE_WRITES[client] = remaining
-        else:
-            _TOSS_QUOTE_WRITES.pop(client, None)
+        owners = _TOSS_QUOTE_WRITES.get(client)
+        if owners is not None:
+            owners.discard(owner)
+            if not owners:
+                del _TOSS_QUOTE_WRITES[client]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -932,7 +932,6 @@ class HttpsTransport:
         daily_continuation = DailyContinuation.NONE
         sequence = None
         toss_client = None
-        quote_claimed = False
         toss_quote_client = None
         if request.purpose == "quote" and request.source.broker == "toss":
             toss_quote_client = _toss_client(request.credential_snapshot.pair)
@@ -987,37 +986,37 @@ class HttpsTransport:
                     # previous one, whatever this send's outcome turns out to be.
                     # Never start while a quote with the current token is writing.
                     with _TOKEN_STATE_LOCK:
-                        if _TOSS_QUOTE_WRITES.get(toss_client, 0) > 0:
+                        if _TOSS_QUOTE_WRITES.get(toss_client):
                             failure = TransportFailure.QUOTE_IN_FLIGHT
                         elif attempt is not None and not attempt.admit(conn.sock):
                             failure = TransportFailure.DEADLINE
                         else:
                             _TOSS_TOKEN_WRITES[toss_client] = sequence
-                if failure is None and toss_quote_client is not None:
-                    assert request.bearer_lease is not None
-                    if _claim_toss_quote_write(toss_quote_client,
-                                               request.bearer_lease.issue_sequence):
-                        quote_claimed = True
-                    else:
-                        failure = TransportFailure.TOKEN_UNAVAILABLE
-                # Toss token admission is atomic with retirement above.
-                if failure is None and attempt is not None and toss_client is None:
-                    if not attempt.admit(conn.sock):
-                        failure = TransportFailure.DEADLINE
-                if failure is None:
-                    state = DeliveryState.UNKNOWN  # any write failure may be partial
-                    try:
-                        conn.request(
-                            request.method, target, body=request.body,
-                            headers=dict(request.headers),
-                        )
-                    except Exception:
-                        failure = TransportFailure.WRITE
-                    finally:
-                        if quote_claimed:
-                            assert toss_quote_client is not None
-                            quote_claimed = False
-                            _release_toss_quote_write(toss_quote_client)
+                # The same prepared request can be sent concurrently. Each
+                # write owns a distinct claim, including during interruption.
+                owner = object() if toss_quote_client is not None else None
+                try:
+                    if toss_quote_client is not None:
+                        assert request.bearer_lease is not None
+                        if not _claim_toss_quote_write(toss_quote_client,
+                                                       request.bearer_lease.issue_sequence, owner):
+                            failure = TransportFailure.TOKEN_UNAVAILABLE
+                    # Toss token admission is atomic with retirement above.
+                    if failure is None and attempt is not None and toss_client is None:
+                        if not attempt.admit(conn.sock):
+                            failure = TransportFailure.DEADLINE
+                    if failure is None:
+                        state = DeliveryState.UNKNOWN  # any write failure may be partial
+                        try:
+                            conn.request(
+                                request.method, target, body=request.body,
+                                headers=dict(request.headers),
+                            )
+                        except Exception:
+                            failure = TransportFailure.WRITE
+                finally:
+                    if toss_quote_client is not None:
+                        _release_toss_quote_write(toss_quote_client, owner)
 
                 if failure is None:
                     try:
@@ -1072,9 +1071,6 @@ class HttpsTransport:
                     except Exception:
                         failure = TransportFailure.READ
             finally:
-                if quote_claimed:
-                    assert toss_quote_client is not None
-                    _release_toss_quote_write(toss_quote_client)
                 # Finish socket cleanup before releasing the shared token slot.
                 scope.close()
 

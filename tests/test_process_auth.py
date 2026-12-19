@@ -74,7 +74,8 @@ def test_child_resets_workers_but_preserves_db_evidence_and_shared_pacing(monkey
     codec._DB_ISSUED._pruned_through_ns = 42
     wire._TOKENS_IN_FLIGHT["toss", b"synthetic"] = 2
     wire._TOSS_TOKEN_WRITES[b"synthetic"] = 2
-    wire._TOSS_QUOTE_WRITES[b"synthetic"] = 1
+    owner = object()
+    wire._TOSS_QUOTE_WRITES[b"synthetic"] = {owner}
 
     with wire._TOKEN_STATE_LOCK, codec._DB_ISSUED._lock:
         if real_fork:
@@ -99,5 +100,5 @@ def test_child_resets_workers_but_preserves_db_evidence_and_shared_pacing(monkey
         assert wire._token_send_attestation(response).sequence == 1
         assert ("toss", b"synthetic") in wire._TOKENS_IN_FLIGHT
         assert wire._TOSS_TOKEN_WRITES == {b"synthetic": 2}
-        assert wire._TOSS_QUOTE_WRITES == {b"synthetic": 1}
+        assert wire._TOSS_QUOTE_WRITES == {b"synthetic": {owner}}
         assert not wire._TIMED_SLOTS.acquire(blocking=False)
