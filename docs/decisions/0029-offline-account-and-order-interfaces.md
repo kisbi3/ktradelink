@@ -12,6 +12,13 @@ symbol-dependent capacity separate. Do not aggregate pages, infer a venue
 or silently convert a holding identifier to a market-data symbol. Raw
 wire parsing and account identity checks remain outside this interface.
 
+Recheck the supplied source at each account page boundary. After a successful
+status, accept each recognized account field only in its projection and at
+its defined level. Reject the whole page on a conflict, even for an empty
+or null field. Ignore unrelated metadata without traversing it. This local
+fixture rule cannot identify the originating request or distinguish two
+responses with the same shape.
+
 Represent intentions independently of observations. Local references are
 correlation labels. Each observation requires the caller to have established
 its order and source identity. Do not convert missing data, zero remaining
