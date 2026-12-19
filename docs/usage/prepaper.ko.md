@@ -1,0 +1,84 @@
+# 공식 모의투자 연결 전 점검
+
+이 단계에서는 키 발급이나 증권사 접속이 필요 없다. 저장소 루트에서
+[설치 및 점검 안내](paper-smoke.md)에 따라 네이티브 확장을 준비한다.
+아래 명령은 전송 옵션 없이 실행한다.
+
+```sh
+python tools/check_connection.py --json
+python tools/paper_smoke.py --broker kis
+python tools/paper_smoke.py --broker kis --book
+python tools/paper_smoke.py --broker kiwoom
+python tools/paper_smoke.py --broker kiwoom --book
+```
+
+성공은 로컬 요청 구성과 디코더 점검 결과다. 한국투자와 키움의 모의 서버에서
+인증이나 KRX 시세 수신에 성공했는지는 별도로 검증해야 한다.
+LS·DB·토스·메리츠의 모의 경로를 실거래 주소로 대체하지 않는다.
+
+## 엔진 상태와 종목
+
+```python
+from ktradelink import Credentials
+from ktradelink.engine import BrokerEngine
+
+with BrokerEngine(environment="paper") as engine:
+    engine.add_broker("kiwoom", credentials=Credentials("SYNTHETIC_KEY", "SYNTHETIC_SECRET"))
+    state = engine.status("kiwoom")
+    assert not state.network_enabled and not state.token_reusable
+```
+
+- `network_enabled`는 등록한 전송 설정이다. 접속 여부는 확인하지 않는다.
+- `token_reusable`은 같은 세션의 자격증명 세대와 만료 여유 60초,
+  시스템 시각 및 단조 시계를 기준으로 판정한다. 상태를 읽어도 토큰 발급,
+  갱신 또는 폐기가 일어나지 않는다. 서버에서 취소된 토큰까지 판별할 수는 없다.
+- 같은 환경과 증권사의 반복 조회에는 하나의 엔진을 유지한다. 종목 목록의
+  `Listing`으로 조회할 때는 `engine.fetch_listing_ticker(listing)`을 사용한다.
+  별도 근거로 지정한 거래소가 있어야 한다. KOSPI나 KOSDAQ만으로 거래소를
+  결정하지 않는다. 환경 불일치, 거래소 누락, 미지원 거래소는 전송 전에 거부한다.
+
+## 여러 엔진의 요청 간격
+
+부모에서 `from ktradelink.engine import SharedRequestBudget`으로 불러와
+`budget = SharedRequestBudget()`을 한 번 만든다. 같은 호스트에서 자식 프로세스를
+시작할 때 이 객체만 전달하고, 자식마다 별도로
+`BrokerEngine(environment="paper", request_budget=budget)`을 만든다.
+직접 클라이언트를 생성한다면 `connect`에 `rate_limit=True`도 지정한다.
+프로세스를 시작하는 코드는 `if __name__ == "__main__":` 아래에 둔다.
+
+같은 예산을 전달받은 클라이언트끼리 증권사·환경·요청 그룹별로 전송 시각을
+조정한다. 키가 달라도 같은 그룹이면 제한을 함께 받는다. 예산이 없는 다른
+프로그램에는 적용되지 않는다. 토큰, 키, 클라이언트는 공유하지 않는다.
+잠금을 얻지 못하면 전송을 거부한다. 프로세스가 잠금 중 비정상 종료되면
+[복구 조건](../decisions/0028-prepaper-controls.md)을 따른다.
+
+## 실패 원인별 확인 사항
+
+`ktradelink.diagnostics.recovery_hint(diagnose(error))`와 점검 도구의
+`next`는 고정된 확인 항목만 제공한다. 자동 재요청은 없다.
+
+| 표시 | 확인할 사항 |
+| --- | --- |
+| `verify_delivery_before_retry` | 전송 여부가 불분명하다. 재시도 전에 처리 여부를 확인한다. |
+| `check_registered_ip`, `check_environment` | 등록 IP와 모의투자 전용 자격증명·환경을 점검한다. |
+| `check_token_contract` | 한국투자 절대 만료 시각의 기준 시간대를 확인한다. 유효 기간도 주어지면 더 이른 한도를 적용한다. |
+| `verify_price_sign`, `verify_zero_price` | 키움 부호 가격 및 부호가 붙은 0의 필드 의미를 확인한다. 부호를 버리거나 무조건 0으로 바꾸지 않는다. |
+| `check_request_budget` | 같은 그룹의 요청 간격과 다른 프로세스의 사용 여부를 점검한다. |
+
+[한국투자·키움 공식 자료와 미확인 항목](../brokers/prepaper-wire-2026-12-19.md)
+
+## 로컬 경로 선택 비용
+
+Python 3.12.16에서 `tools/benchmark_routes.py`를 같은 호스트의 별도
+프로세스로 변경 전후 번갈아 세 번씩 실행했다. 각 실행은 준비 50회 후
+2,000회씩 7회 측정했다. 표는 실행별 중앙값 세 개의 중앙값이며 한 묶음 기준이다.
+기준 버전은 `bcd4df483842aea36c26e0b7ba0a4bdfe40b6492`다.
+같은 스크립트의 `PYTHONPATH`를 각 버전의 `src`로 지정해 재현한다.
+
+| 전송을 끈 설정 | 변경 전 | 변경 후 | 감소율 |
+| --- | ---: | ---: | ---: |
+| paper 2개사 | 37.45 µs | 9.43 µs | 74.8% |
+| live 6개사 | 89.90 µs | 14.91 µs | 83.4% |
+
+각 증권사의 현재가 클라이언트 선택, 잠금과 환경 검사를 포함한다. 인증,
+HTTPS, 응답 디코딩은 측정에서 제외했다. 실제 시세 조회 지연은 미측정이다.
