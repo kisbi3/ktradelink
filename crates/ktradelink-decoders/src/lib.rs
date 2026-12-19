@@ -400,15 +400,15 @@ pub fn decode_ticker_candidate(
             // PriceResponse has no volume or OHLC.
         }
         Broker::Meritz => {
-            // General Meritz success codes belong to DIFFERENT endpoint families.
-            // 0001 is an order ACK, 5762 is order history continuation, etc.
-            // Only the conservative quote-shaped 0000 candidate is accepted.
-            status(root, "rsp_cd", StatusSpec::ExactText("0000"))?;
+            // ohhts_1001_001r can report 0000 with a blank code and zero
+            // prices for an unknown symbol. Verify the echo before prices.
+            required_status(root, "rsp_cd", "0000")?;
             let row = child_object(root, "data")?;
-            prices.last = price(row, "stck_prpr", true, false)?;
-            prices.open = price(row, "oprc", false, false)?;
-            prices.high = price(row, "hprc", false, false)?;
-            prices.low = price(row, "lprc", false, false)?;
+            required_identifier(row, "shrn_iscd", symbol)?;
+            prices.last = price(row, "stck_prpr", true, true)?;
+            prices.open = price(row, "oprc", false, true)?;
+            prices.high = price(row, "hprc", false, true)?;
+            prices.low = price(row, "lprc", false, true)?;
             qty = volume(row, "acml_vol")?;
         }
     }
