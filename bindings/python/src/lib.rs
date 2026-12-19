@@ -214,12 +214,27 @@ fn _decode_kiwoom_regular_daily_candidate(
     into_python_candles(py, &candles)
 }
 
+#[pyfunction]
+fn _decode_toss_markets(py: Python<'_>, market: &str, payload: &str) -> PyResult<Py<PyAny>> {
+    if !matches!(market, "KOSPI" | "KOSDAQ") {
+        return Err(PyValueError::new_err("market: InvalidField"));
+    }
+    let rows = ktradelink_decoders::decode_toss_markets(payload).map_err(decoder_error)?;
+    let cls = py.import("ktradelink.models")?.getattr("Market")?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(cls.call1(("toss", market, r.symbol, r.name, r.security_type, r.common, r.isin))?);
+    }
+    Ok(PyTuple::new(py, out)?.unbind().into_any())
+}
+
 #[pymodule]
 fn _ktradelink_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CORE_VERSION", ktradelink_core::CORE_VERSION)?;
     module.add("CONTRACT_VERSION", ktradelink_core::CONTRACT_VERSION)?;
     module.add_function(wrap_pyfunction!(_build_ticker, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_ticker_candidate, module)?)?;
+    module.add_function(wrap_pyfunction!(_decode_toss_markets, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_order_book_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_daily_candles_candidate, module)?)?;
     module.add_function(wrap_pyfunction!(_decode_kiwoom_regular_daily_candidate, module)?)?;

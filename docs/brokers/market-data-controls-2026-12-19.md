@@ -39,3 +39,17 @@ already reserved stays charged after ambiguous writes and late rejections.
   SHA-256 `c5575957e7e6c898da2fb3c825f4f37498a56d5cc02636868844bfa7b58609a1`,
   [FAQ](https://openapi.tossinvest.com/openapi-docs/faq.md)
   SHA-256 `7d89e347d0af66deed456b53c3fc0de50b594327a7ccfdc83ac37770e032c969`.
+
+## Listing contract
+
+Toss OpenAPI 1.2.32 (above), GET /api/v1/stocks/all. Request exactly one
+board (KOSPI or KOSDAQ) with status ACTIVE. STOCK_ALL is a separate 1/s
+group. The guide describes one page ordered by symbol, daily updates and
+broker-available listings only. The board and status are request context.
+No board or status field is guaranteed on ListedStock. Require symbol, name,
+securityType, isCommonShare and isinCode, unchanged. The SDK rejects unknown
+security types, noncanonical codes, malformed ISIN shapes, duplicate keys or
+symbols and unordered rows. ISIN checks are structural only. The 1 MiB limit
+is unchanged. An empty result array is distinct from a missing result.
+No implied permissions, cross-broker coverage, complete exchange directory or
+verification of eligibility, split-adjustment, trading status or quote venue.

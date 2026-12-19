@@ -37,6 +37,7 @@ from ktradelink._daily_history import (
     plan_regular_daily,
 )
 from ktradelink._diagnostics import GatewayStatus, gateway_status
+from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._pacing import WritePacer
 from ktradelink._request_plan import (
@@ -46,8 +47,8 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 
-_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan)
-_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan
+_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
+_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
 
@@ -229,7 +230,11 @@ class WireRequest:
     def __post_init__(self) -> None:
         if type(self.source) in _QUOTE_PLANS:
             try:
-                if type(self.source) is RegularDailyPlan:
+                if type(self.source) is MarketPlan:
+                    canonical = plan_markets(
+                        self.source.broker, self.source.environment, self.source.market
+                    )
+                elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
                         self.source.broker, self.source.symbol, venue=self.source.venue,
                         environment=self.source.environment, since_ms=self.source.since_ms,

@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from decimal import Decimal
+from time import monotonic_ns
 from typing import overload
 
 from ktradelink import _https_transport as _transport
@@ -39,6 +40,7 @@ from ktradelink._https_transport import (
     build_quote_request,
     build_token_request,
 )
+from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_markets
 from ktradelink._order_book_plan import (
     ORDER_BOOK_DEPTH,
     OrderBookRequestPlan,
@@ -72,7 +74,7 @@ from ktradelink.errors import (
     TransportError,
     UnsupportedCapability,
 )
-from ktradelink.models import Candle, OrderBook, OrderBookLevel, Ticker
+from ktradelink.models import Candle, Market, OrderBook, OrderBookLevel, Ticker
 from ktradelink.models.candle import _session_anchor
 
 KNOWN_BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
@@ -138,6 +140,7 @@ _METHODS = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
+    "load_markets": {"toss": _QuoteStatus(None, None)},
 }
 
 _DELIVERY = {
@@ -481,7 +484,7 @@ class BrokerClient:
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_lock", "_state_lock", "_closed", "_decoder_ready",
-                 "_book_decoder_ready", "_daily_decoder_ready")
+                 "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
@@ -508,6 +511,8 @@ class BrokerClient:
         self._decoder_ready = False
         self._book_decoder_ready = False
         self._daily_decoder_ready = False
+        self._market_cache: dict[str, tuple[int, tuple[Market, ...]]] = {}
+        self._market_lock = threading.Lock()
 
     @property
     def broker(self) -> str:
@@ -556,8 +561,43 @@ class BrokerClient:
             if self._closed:
                 return
             self._closed = True
+            self._market_cache.clear()
             self._cache.revoke(self._provider, self._identity)
             self._provider.clear(self._identity)
+
+    def load_markets(self, *, market: str, reload: bool = False) -> tuple[Market, ...]:
+        """Active Toss listings for one explicit board. Cache for at most 24 hours.
+
+        Supply market="KOSPI" or "KOSDAQ". A failed reload never replaces the
+        previous snapshot. A concurrent miss fails without a second request.
+        """
+        if type(market) is not str or market not in ("KOSPI", "KOSDAQ") or type(reload) is not bool:
+            raise InvalidParameter("invalid_market_options")
+        if self._broker not in _METHODS["load_markets"]:
+            raise UnsupportedCapability("market_list_not_enabled")
+        self._require_network()
+        with self._state_lock:
+            if self._closed:
+                raise ClientClosed("client_closed")
+            cached = self._market_cache.get(market)
+            if not reload and cached is not None and monotonic_ns() < cached[0]:
+                return cached[1]
+            if not self._market_lock.acquire(blocking=False):
+                raise TransportError("market_list_in_flight", stage="quote")
+        try:
+            plan = plan_markets(self._broker, self._environment, market)
+            if not markets_ready(plan):
+                raise UnsupportedCapability("native_decoder_unavailable")
+            self._ensure_token(plan)
+            rows = self._fetch_quote(plan)
+            with self._state_lock:
+                if self._closed:
+                    raise ClientClosed("client_closed", stage="quote",
+                                       delivery=DeliveryState.RESPONSE_RECEIVED)
+                self._market_cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
+            return rows
+        finally:
+            self._market_lock.release()
 
     def fetch_ticker(self, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:
@@ -734,9 +774,12 @@ class BrokerClient:
     @overload
     def _fetch_quote(self, plan: RegularDailyPlan) -> tuple[Candle, ...]: ...
 
+    @overload
+    def _fetch_quote(self, plan: MarketPlan) -> tuple[Market, ...]: ...
+
     def _fetch_quote(
-        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan,
-    ) -> Ticker | OrderBook | tuple[Candle, ...]:
+        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
+    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         failure: KTradeLinkError | None = None
         now = _now_ms("quote")
         try:
@@ -764,9 +807,9 @@ class BrokerClient:
         return self._decode(plan, request, response)
 
     def _decode(
-        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan,
+        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
         request: _transport.WireRequest, response: _transport.WireResponse,
-    ) -> Ticker | OrderBook | tuple[Candle, ...]:
+    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         received = DeliveryState.RESPONSE_RECEIVED
         if response.request is not request or response.status != 200:
             raise ResponseSchemaError("quote_response_unbound", delivery=received, stage="quote")
@@ -781,6 +824,8 @@ class BrokerClient:
             if response.regular_daily_api_matched is not True:
                 raise ResponseSchemaError("daily_api_id_mismatch", delivery=received, stage="quote")
             profile = _FETCH_OHLCV[self._broker]
+        elif type(plan) is MarketPlan:
+            profile = _METHODS["load_markets"][self._broker]
         elif type(plan) is OrderBookRequestPlan:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
@@ -800,6 +845,8 @@ class BrokerClient:
                 result = decode_kiwoom_regular_daily_candidate(
                     plan.symbol, plan.venue, "adjusted", text
                 )
+            elif type(plan) is MarketPlan:
+                result = decode_markets(plan, text)
             elif type(plan) is OrderBookRequestPlan:
                 result = decode_offline_order_book_response(
                     plan, http_status=response.status, json_text=text
@@ -816,6 +863,8 @@ class BrokerClient:
                                       stage="quote", detail=detail)
         if type(plan) is RegularDailyPlan:
             return select_daily(plan, result, continuation=response.daily_continuation)
+        if type(plan) is MarketPlan:
+            return result
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (type(result) is not expected_type or result.symbol != plan.symbol
                 or result.venue != plan.venue or result.broker != self._broker):

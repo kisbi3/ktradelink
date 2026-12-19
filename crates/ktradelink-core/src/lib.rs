@@ -13,7 +13,7 @@ pub use order_book::{BookLevel, CoreOrderBook, OrderBookInput};
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Native Python-extension contract. Version 4 adds a separate ka11081 decoder.
-pub const CONTRACT_VERSION: u32 = 4;
+pub const CONTRACT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
