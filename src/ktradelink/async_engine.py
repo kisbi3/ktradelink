@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timezone
 from functools import partial
 from os import getpid
+from threading import Event
 from typing import Any, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
@@ -132,21 +133,33 @@ class AsyncBrokerEngine:
             if len(self._pending) >= self._limit:
                 raise kt.RateLimitExceeded("async_read_capacity")
         assert self._pool is not None
-        # No suspension between admission and recording a job. Only the owning
-        # loop mutates _pending. Shield keeps cancellation from releasing a slot.
+        # submit() can fail after a worker has already dequeued the call.
+        # No worker may enter the SDK until the loop owns its completion.
+        registered = Event()
+        admitted = False
+
+        def gated(operation: Callable[[], _T]) -> _T:
+            registered.wait()
+            if not admitted:
+                raise kt.ClientClosed("async_submission_aborted")
+            return _invoke(operation)
+
         try:
-            job = loop.run_in_executor(self._pool, _invoke, read)
-        except Exception:
-            # Thread startup may fail after submission. Stop admission and
-            # discard any work that never reached a worker.
+            job = loop.run_in_executor(self._pool, gated, read)
+            self._pending.add(job)
+            job.add_done_callback(self._retire)
+            admitted = True
+        except BaseException as exc:
             self._engine.close()
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
-        else:
-            self._pending.add(job)
-            job.add_done_callback(self._retire)
-            return await asyncio.shield(job)
-        raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.UNKNOWN)
+            if not isinstance(exc, Exception):
+                raise
+        finally:
+            registered.set()
+        if not admitted:
+            raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.UNKNOWN)
+        return await asyncio.shield(job)
 
     async def aclose(self) -> None:
         """Stop admission, close registered clients, then drain even cancelled awaits."""

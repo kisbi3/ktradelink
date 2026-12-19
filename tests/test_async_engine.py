@@ -5,7 +5,7 @@ import copy
 import http.client
 import pickle
 from decimal import Decimal
-from threading import Event, get_ident
+from threading import Event, Thread, get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -297,3 +297,44 @@ def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkey
                     await engine.fetch_ticker("kis", "")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_abort_job_dequeued_before_submit_fails(monkeypatch, failure):
+    # ThreadPoolExecutor can queue an item before starting an additional
+    # worker. Model an existing worker taking it, then submit raising.
+    entered = Event()
+    finished = Event()
+    read = Mock(return_value=None)
+    monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
+    threads = []
+
+    def enqueue_then_fail(fn, *args):
+        def already_running():
+            entered.set()
+            try:
+                fn(*args)
+            except kt.ClientClosed:
+                pass
+            finally:
+                finished.set()
+
+        thread = Thread(target=already_running, daemon=True)
+        threads.append(thread)
+        thread.start()
+        assert entered.wait(3)
+        raise failure(MARKER)
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", max_concurrency=2) as engine:
+            monkeypatch.setattr(engine._pool, "submit", enqueue_then_fail)
+            expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
+            with pytest.raises(expected):
+                await engine.fetch_ticker("kis", SYMBOL)
+            assert finished.wait(3)
+            read.assert_not_called()
+            assert engine.closed and not engine._pending
+
+    asyncio.run(scenario())
+    threads[0].join(3)
+    assert not threads[0].is_alive()
