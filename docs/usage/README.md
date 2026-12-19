@@ -17,7 +17,9 @@ For time limits across authentication and data reads see
 
 [6개사 공통 시세 예제](six-brokers.ko.md) covers local playback for all six
 brokers and the distinction between replay and a broker paper account.
-The [paper readiness guide](paper-smoke.md) covers KIS and Kiwoom.
+[통합 엔진 사용법](broker-engine.ko.md) covers environment-scoped clients,
+typed reads and batch tickers. The [paper guide](paper-smoke.md) covers
+enrollment and separate ticker or book checks for KIS and Kiwoom.
 Use the [six-broker simulator](simulator.md) to reproduce failures and
 the [benchmark](benchmarks.md) for local CPU and allocation measurements.
 Rebuild the optional extension for native contract 6 before these checks.

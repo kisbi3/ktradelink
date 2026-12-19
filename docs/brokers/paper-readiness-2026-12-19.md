@@ -104,3 +104,30 @@ retains historical observations and contradictions.
   lists one server. The absence of a documented paper route leaves the
   check blocked. Meritz explicitly excludes mock trading in its
   [publisher README](https://github.com/meritz-securities/open-api/blob/9195cdcfbec8e27934f39a688c288837a40c9fe9/README.md#L155).
+
+## PR #57 — Read-only operator checks and enrollment
+
+Rechecked 2026-12-19 KST. No login or broker request was made. The
+[operator procedure](../usage/paper-smoke.md) handles one instrument
+and one method at a time. The engine also keeps the existing Kiwoom
+regular daily candidate under the separate daily evidence above.
+
+- KIS [FAQ](https://securities.koreainvestment.com/main/customer/support/_static/TF04fg000000.jsp?mctgr=04)
+  describes the app and website entry points. The
+  [publisher SDK](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/README.md)
+  describes account and ID linkage, API enrollment and distinct paper keys.
+  Rechecked the demo origin and both TRs at the same revision linked above.
+  KIS expiry timezone remains unresolved.
+- Kiwoom's service and mock pages above describe separate application,
+  IP registration, the paper tab, SMS and a one-time download. At
+  `9234fda16a6631588e210a608cabf66186dc40ef` the
+  [auth source](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/auth.py)
+  maps demo to the mock token origin. Rechecked
+  [ka10001](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/종목정보/get_domestic_stock_info.py)
+  and [ka10004](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/시세/get_domestic_stock_quote.py)
+  paths. Do not reinterpret unsupported signs as absolute prices.
+
+Enrollment pages do not publish immutable revisions. The operator book
+limit is a local cap on decoded output. The broker can return more depth.
+A successful offline check says nothing about credentials or production
+availability. No account or order operations are in scope.
