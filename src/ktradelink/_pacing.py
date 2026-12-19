@@ -84,9 +84,12 @@ class SharedRequestBudget:
             return
         try:
             now = monotonic_ns()
-            allowed = now >= deadline.value
-            if allowed and reserve:
-                deadline.value = now + interval * 1_000_000
-            yield allowed
+            if now >= deadline.value:
+                if reserve:
+                    deadline.value = now + interval * 1_000_000
+                yield True
+                return
         finally:
             lock.release()
+        # A refusal must not extend an earlier reservation through socket cleanup.
+        yield False

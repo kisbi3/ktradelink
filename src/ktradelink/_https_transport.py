@@ -826,6 +826,8 @@ class HttpsTransport:
     def _reserve_write(self, request: WireRequest, scope: ExitStack) -> bool:
         source = request.source
         if isinstance(source, AuthRequirements) and isinstance(self._pacer, SharedRequestBudget):
+            if self._pid != os.getpid():
+                return False
             # The sending worker owns this reservation, not the deadline waiter.
             return scope.enter_context(self._pacer._admission(
                 source.broker, source.environment, "token", source.token_path, reserve=True,

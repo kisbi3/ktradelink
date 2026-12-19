@@ -199,3 +199,27 @@ def test_parent_rechecks_after_tls_while_child_is_still_receiving(monkeypatch):
             pytest.fail("token worker did not finish")
     assert child.exitcode == 0
     assert budget.allows("toss", "live", "token", "/token")
+
+
+def test_refused_reservation_does_not_hold_the_slot_through_cleanup(monkeypatch):
+    budget = SharedRequestBudget()
+    clock = Clock(42)
+    monkeypatch.setattr(_pacing, "monotonic_ns", clock)
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    observations = []
+
+    def close_after_interval():
+        clock.now += 61_000_000_000
+        observations.append(budget.allows("kis", "paper", "token", "/token"))
+
+    token = connection()
+    token.connect.side_effect = lambda: _reserve(budget)
+    token.close.side_effect = close_after_interval
+    serve(monkeypatch, token)
+    with BrokerEngine(environment="paper", request_budget=budget) as engine:
+        add(engine, "kis")
+        with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as caught:
+            engine.fetch_ticker("kis", SYMBOL)
+        assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+    token.request.assert_not_called()
+    assert observations == [True]
