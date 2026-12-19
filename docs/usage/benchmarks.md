@@ -120,3 +120,27 @@ The separate synthetic cache measured 1.061 µs for a hit and 2.203 µs for
 replacement at p50. These are local processing times with no broker IO.
 Scheduling noise is visible in the tails. Use this as a reproducibility
 example only. There is no release threshold or before/after speedup claim.
+
+## Paired ticker measurements on Windows
+
+Measured [96c734e](https://github.com/kisbi3/ktradelink/commit/96c734ea692665e7ed0cc6ac6120a5dad5833daf)
+on Windows x86-64, AMD Ryzen 5 9600X, CPython 3.12.10, rustc 1.90.0,
+release profile and native contract 6. The local compiler differs from
+the CI pin. Seven fresh Python processes each used `--decoder-layers
+--samples 3000 --warmup 200`. Times are in microseconds. Each column
+reports the median of the seven corresponding process statistics.
+
+| Broker | Bytes | Rust p50 | Rust p95 | PyO3 p50 | PyO3 p95 | Wrapper p50 | Wrapper p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| KIS | 85 | 0.6 | 0.8 | 5.2 | 6.8 | 5.6 | 5.8 |
+| Kiwoom | 68 | 0.5 | 0.6 | 5.2 | 5.3 | 5.6 | 5.7 |
+| LS | 79 | 0.6 | 0.7 | 5.1 | 7.1 | 5.5 | 5.6 |
+| DB | 41 | 0.4 | 0.7 | 4.9 | 5.1 | 5.4 | 6.7 |
+| Toss | 69 | 0.5 | 0.8 | 5.1 | 7.6 | 5.5 | 6.0 |
+| Meritz | 82 | 0.6 | 0.8 | 5.2 | 8.0 | 5.6 | 5.9 |
+
+The direct extension call already accounts for most of the Python path's
+median time. Profile Python model and Decimal construction before changing
+the parser. The p95 measurements come from separate loops and show visible
+scheduling noise. They cannot be added or interpreted as nested timings.
+The Linux baseline above uses a different CPU, compiler and SDK revision.
