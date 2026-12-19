@@ -41,29 +41,34 @@ fn integer(value: Option<&Bound<'_, PyAny>>, field: &'static str) -> PyResult<Op
 /// six publisher-evidence offline candidates; do not make a replacement Ticker.
 fn into_python_ticker(py: Python<'_>, quote: &CoreTicker) -> PyResult<Py<PyAny>> {
     let q = quote.input();
-    let kwargs = PyDict::new(py);
-    kwargs.set_item("symbol", &q.symbol)?;
-    kwargs.set_item("venue", q.venue.as_str())?;
-    kwargs.set_item("broker", &q.broker)?;
-    kwargs.set_item("volume", q.volume)?;
-    kwargs.set_item("timestamp", q.timestamp)?;
-    kwargs.set_item("retrieved_at", q.retrieved_at)?;
-    kwargs.set_item("scope_description", q.scope_description.as_deref())?;
-    kwargs.set_item("info", PyDict::new(py))?; // No upstream JSON metadata.
+    // Pass the four required fields directly. Ticker supplies None for
+    // absent optional fields and creates its own empty metadata mapping.
     let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let last = q.prices.last.as_ref().map(|p| decimal.call1((p.as_str(),))).transpose()?;
+    let args = (&q.symbol, q.venue.as_str(), &q.broker, last);
+    let kwargs = PyDict::new(py);
     for (field, value) in [
-        ("last", &q.prices.last), ("open", &q.prices.open), ("high", &q.prices.high),
+        ("volume", q.volume), ("timestamp", q.timestamp), ("retrieved_at", q.retrieved_at),
+    ] {
+        if let Some(value) = value {
+            kwargs.set_item(field, value)?;
+        }
+    }
+    if let Some(scope) = &q.scope_description {
+        kwargs.set_item("scope_description", scope)?;
+    }
+    for (field, value) in [
+        ("open", &q.prices.open), ("high", &q.prices.high),
         ("low", &q.prices.low), ("previous_close", &q.prices.previous_close),
         ("bid", &q.prices.bid), ("ask", &q.prices.ask),
     ] {
-        match value {
-            Some(value) => kwargs.set_item(field, decimal.call1((value.as_str(),))?)?,
-            None => kwargs.set_item(field, py.None())?,
+        if let Some(value) = value {
+            kwargs.set_item(field, decimal.call1((value.as_str(),))?)?;
         }
     }
     // Python Ticker is the sole public value contract authority.
     let ticker = py.import("ktradelink.models")?.getattr("Ticker")?;
-    Ok(ticker.call((), Some(&kwargs))?.unbind())
+    Ok(ticker.call(args, (!kwargs.is_empty()).then_some(&kwargs))?.unbind())
 }
 
 #[allow(clippy::too_many_arguments)]
