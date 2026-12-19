@@ -94,11 +94,9 @@ def test_cli_covers_six_shapes_or_fails_before_reporting():
     assert set(report["cache"]) == {"replace", "hit"}
     metrics = list(report["cache"].values())
     assert set(report["brokers"]) == {"kis", "kiwoom", "ls", "db", "toss", "meritz"}
-    for broker, row in report["brokers"].items():
+    for row in report["brokers"].values():
         assert row.pop("quote_bytes") > 0
-        expected = {"decode", "sim_first", "sim_reuse"}
-        if broker != "meritz":
-            expected.add("token_build")
+        expected = {"decode", "sim_first", "sim_reuse", "token_build"}
         assert set(row) == expected
         metrics.extend(row.values())
     for metric in metrics:
