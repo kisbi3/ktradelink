@@ -1,6 +1,7 @@
 """Non-blocking, per-client write admission. Intervals are SDK policy."""
 
 import threading
+from contextlib import ExitStack
 from time import monotonic_ns
 
 # See docs/brokers/market-data-controls-2026-12-19.md. No global quota claim.
@@ -45,6 +46,8 @@ class SharedRequestBudget:
     Create once in the parent and pass it when starting child processes. Only
     monotonic deadlines and locks are shared, never a client, key or token.
     One budget covers all participating keys per broker/environment/group.
+    A token write holds its slot until the transport finishes, even when
+    the interval expires or the caller stops waiting first.
     """
 
     __slots__ = ("_slots",)
@@ -65,17 +68,29 @@ class SharedRequestBudget:
 
     def allows(self, broker: str, environment: str, purpose: str, path: str,
                *, reserve: bool = False) -> bool:
+        with ExitStack() as scope:
+            return self._try_admit(scope, broker, environment, purpose, path, reserve=reserve)
+
+    def _try_admit(self, scope: ExitStack, broker: str, environment: str,
+                   purpose: str, path: str, *, reserve: bool) -> bool:
+        """Try once inside a cleanup scope that the caller has already entered."""
         group, interval = _policy(broker, environment, purpose, path)
         lock, deadline = self._slots[broker, environment, group]
-        # Fail closed even if another process exits while owning a slot.
-        if not lock.acquire(False):
+        acquired = False
+
+        def release() -> None:
+            if acquired:
+                lock.release()
+
+        # Register before acquiring. An interrupted context entry can otherwise
+        # keep the lock alive for as long as the caller retains the traceback.
+        scope.callback(release)
+        acquired = lock.acquire(False)
+        if not acquired:
             return False
-        try:
-            now = monotonic_ns()
-            if now < deadline.value:
-                return False
-            if reserve:
-                deadline.value = now + interval * 1_000_000
-            return True
-        finally:
-            lock.release()
+        now = monotonic_ns()
+        if now < deadline.value:
+            return False
+        if reserve:
+            deadline.value = now + interval * 1_000_000
+        return True

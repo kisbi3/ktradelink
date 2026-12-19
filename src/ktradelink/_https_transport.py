@@ -18,6 +18,7 @@ import ssl
 import threading
 import time
 import weakref
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns as _elapsed_ns
@@ -196,7 +197,7 @@ _TOSS_TOKEN_WRITES: dict[bytes, int] = {}
 # in the same critical section as its final latest-token check, and a Toss
 # token send may not start writing while any slot is held, so no quote write
 # can begin after a newer token write began (ChatGPT review of PR #30, M1).
-_TOSS_QUOTE_WRITES: dict[bytes, int] = {}
+_TOSS_QUOTE_WRITES: dict[bytes, set[object]] = {}
 
 
 def _toss_client(pair: CredentialPair) -> bytes:
@@ -213,7 +214,7 @@ def _toss_token_write_is_latest(pair: CredentialPair, sequence: object) -> bool:
         return _TOSS_TOKEN_WRITES.get(_toss_client(pair)) == sequence
 
 
-def _claim_toss_quote_write(client: bytes, sequence: object) -> bool:
+def _claim_toss_quote_write(client: bytes, sequence: object, owner: object) -> bool:
     """Atomically re-check that ``sequence`` is still the latest Toss token send
     and register a quote write for ``client``. Release with
     ``_release_toss_quote_write``. No I/O happens under the lock."""
@@ -222,17 +223,17 @@ def _claim_toss_quote_write(client: bytes, sequence: object) -> bool:
     with _TOKEN_STATE_LOCK:
         if _TOSS_TOKEN_WRITES.get(client) != sequence:
             return False
-        _TOSS_QUOTE_WRITES[client] = _TOSS_QUOTE_WRITES.get(client, 0) + 1
+        _TOSS_QUOTE_WRITES.setdefault(client, set()).add(owner)
         return True
 
 
-def _release_toss_quote_write(client: bytes) -> None:
+def _release_toss_quote_write(client: bytes, owner: object) -> None:
     with _TOKEN_STATE_LOCK:
-        remaining = _TOSS_QUOTE_WRITES.get(client, 0) - 1
-        if remaining > 0:
-            _TOSS_QUOTE_WRITES[client] = remaining
-        else:
-            _TOSS_QUOTE_WRITES.pop(client, None)
+        owners = _TOSS_QUOTE_WRITES.get(client)
+        if owners is not None:
+            owners.discard(owner)
+            if not owners:
+                del _TOSS_QUOTE_WRITES[client]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -518,10 +519,24 @@ class _TokenSendAttestation:
 _TOKEN_STATE_LOCK = threading.Lock()
 _TOKEN_SEQUENCE = itertools.count(1)
 # (id(provider), identity), or ("toss", client digest) for Toss.
-_TOKENS_IN_FLIGHT: set[tuple[object, object]] = set()
+_TOKENS_IN_FLIGHT: dict[tuple[object, object], int] = {}
 _TOKEN_ATTESTATIONS: "weakref.WeakKeyDictionary[WireResponse, _TokenSendAttestation]" = (
     weakref.WeakKeyDictionary()
 )
+
+
+def _close_connection(conn: http.client.HTTPSConnection) -> None:
+    try:
+        conn.close()
+    except Exception:
+        # Never replace the original send outcome with a close error.
+        pass
+
+
+def _release_token_flight(key: tuple[object, object], sequence: int) -> None:
+    with _TOKEN_STATE_LOCK:
+        if _TOKENS_IN_FLIGHT.get(key) == sequence:
+            del _TOKENS_IN_FLIGHT[key]
 
 
 def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
@@ -817,6 +832,16 @@ class HttpsTransport:
             source.broker, source.environment, purpose, path, reserve=reserve
         )
 
+    def _admit_write(self, request: WireRequest, scope: ExitStack) -> bool:
+        source = request.source
+        if isinstance(source, AuthRequirements) and isinstance(self._pacer, SharedRequestBudget):
+            if self._pid != os.getpid():
+                return False
+            return self._pacer._try_admit(
+                scope, source.broker, source.environment, "token", source.token_path, reserve=True,
+            )
+        return self.allows(source, request.purpose, reserve=True)
+
     @staticmethod
     def _now_ms() -> int | None:
         try:
@@ -834,6 +859,31 @@ class HttpsTransport:
                     context: ssl.SSLContext) -> http.client.HTTPSConnection:
         """Keep connection creation bound to the transport that owns the worker."""
         return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
+
+    def _connect(self, host: str, port: int | None, attempt: _Attempt | None,
+                 scope: ExitStack) -> http.client.HTTPSConnection:
+        try:
+            # Unlike create_default_context(), this does not inspect SSLKEYLOGFILE.
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+            if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+                _reject(TransportFailure.TLS)
+            timeout = self._timeout_ms / 1_000
+            if attempt is not None:
+                timeout = min(timeout, attempt.remaining())
+                if not timeout:
+                    _reject(TransportFailure.DEADLINE)
+            conn = self._open_https(host, port=port, timeout=timeout, context=context)
+            scope.callback(_close_connection, conn)
+            conn.connect()
+            return conn
+        except TransportError:
+            raise
+        except ssl.SSLError:
+            failure = TransportFailure.TLS
+        except Exception:
+            failure = TransportFailure.CONNECT
+        _reject(failure)
 
     def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
@@ -865,6 +915,11 @@ class HttpsTransport:
             _reject(binding_failure)
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
+        with ExitStack() as scope:
+            return self._exchange(request, attempt, scope)
+
+    def _exchange(self, request: WireRequest, attempt: _Attempt | None,
+                  scope: ExitStack) -> WireResponse:
         parsed = urlsplit(request.origin)
         if parsed.hostname is None or request.credential_snapshot is None:
             _reject(TransportFailure.INVALID_REQUEST)
@@ -875,10 +930,8 @@ class HttpsTransport:
         regular_daily_api_matched = False
         quote_api_matched = False
         daily_continuation = DailyContinuation.NONE
-        flight_key = None
         sequence = None
         toss_client = None
-        quote_claimed = False
         toss_quote_client = None
         if request.purpose == "quote" and request.source.broker == "toss":
             toss_quote_client = _toss_client(request.credential_snapshot.pair)
@@ -893,14 +946,14 @@ class HttpsTransport:
             else:
                 key = (id(snapshot.owner), snapshot.identity)
             with _TOKEN_STATE_LOCK:
-                if key not in _TOKENS_IN_FLIGHT:
-                    _TOKENS_IN_FLIGHT.add(key)
-                    flight_key = key
-                    sequence = next(_TOKEN_SEQUENCE)
-            if flight_key is None:
-                _reject(TransportFailure.TOKEN_IN_FLIGHT)
+                if key in _TOKENS_IN_FLIGHT:
+                    _reject(TransportFailure.TOKEN_IN_FLIGHT)
+                sequence = next(_TOKEN_SEQUENCE)
+                # Install cleanup before publishing. An interrupted registration
+                # must never release a different sender that later won this key.
+                scope.callback(_release_token_flight, key, sequence)
+                _TOKENS_IN_FLIGHT[key] = sequence
 
-        conn = None
         response_status: int | None = None
         response_body: bytes | None = None
         before_write_ms: int | None = None
@@ -908,152 +961,118 @@ class HttpsTransport:
         diagnostic: GatewayStatus | None = None
         failure: TransportFailure | None = None
         state = DeliveryState.NOT_SENT
-        try:
+        conn = self._connect(parsed.hostname, parsed.port, attempt, scope)
+        # A slow handshake must not make a revoked/expired lease usable.
+        if sequence is not None:
+            before_write_ns = _elapsed_ns()
+        before_write_ms = self._now_ms()
+        if before_write_ms is None:
+            _reject(TransportFailure.INVALID_REQUEST)
+        binding_failure = _binding_failure(request, before_write_ms)
+        if binding_failure is not None:
+            _reject(binding_failure)
+        if attempt is not None and attempt.expired():
+            _reject(TransportFailure.DEADLINE)
+
+        # A refusal releases the slot before socket cleanup. An admitted
+        # token holds it until the worker has finished closing the connection.
+        with ExitStack() as admission:
+            if not self._admit_write(request, admission):
+                _reject(TransportFailure.LOCAL_LIMIT)
             try:
-                # Unlike create_default_context(), this does not inspect
-                # SSLKEYLOGFILE and cannot start ambient TLS session-key logging.
-                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                context.load_default_certs(ssl.Purpose.SERVER_AUTH)
-                # The SDK never disables system CA verification or hostname checking.
-                if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
-                    failure = TransportFailure.TLS
-                else:
-                    timeout = self._timeout_ms / 1_000
-                    if attempt is not None:
-                        timeout = min(timeout, attempt.remaining())
-                        if not timeout:
-                            _reject(TransportFailure.DEADLINE)
-                    conn = self._open_https(
-                        parsed.hostname, port=parsed.port, timeout=timeout,
-                        context=context,
-                    )
-                    conn.connect()  # handshake completed BEFORE request write
-            except TransportError:
-                raise
-            except ssl.SSLError:
-                failure = TransportFailure.TLS
-            except Exception:
-                failure = TransportFailure.CONNECT
-
-            if failure is not None:
-                _reject(failure)
-            if conn is None:
-                _reject(TransportFailure.CONNECT)
-            # A slow handshake must not make a revoked/expired lease usable.
-            if sequence is not None:
-                before_write_ns = _elapsed_ns()
-            before_write_ms = self._now_ms()
-            if before_write_ms is None:
-                failure = TransportFailure.INVALID_REQUEST
-            else:
-                failure = _binding_failure(request, before_write_ms)
-            if failure is None and attempt is not None and attempt.expired():
-                failure = TransportFailure.DEADLINE
-            if failure is None and not self.allows(request.source, request.purpose, reserve=True):
-                failure = TransportFailure.LOCAL_LIMIT
-            if failure is None and toss_client is not None:
-                assert sequence is not None
-                # From here Toss may issue a new token and invalidate the
-                # previous one, whatever this send's outcome turns out to be.
-                # Never start while a quote with the current token is writing.
-                with _TOKEN_STATE_LOCK:
-                    if _TOSS_QUOTE_WRITES.get(toss_client, 0) > 0:
-                        failure = TransportFailure.QUOTE_IN_FLIGHT
-                    elif attempt is not None and not attempt.admit(conn.sock):
-                        failure = TransportFailure.DEADLINE
-                    else:
-                        _TOSS_TOKEN_WRITES[toss_client] = sequence
-            if failure is None and toss_quote_client is not None:
-                assert request.bearer_lease is not None
-                if _claim_toss_quote_write(toss_quote_client,
-                                           request.bearer_lease.issue_sequence):
-                    quote_claimed = True
-                else:
-                    failure = TransportFailure.TOKEN_UNAVAILABLE
-            # Toss token admission is atomic with retirement above.
-            if failure is None and attempt is not None and toss_client is None:
-                if not attempt.admit(conn.sock):
-                    failure = TransportFailure.DEADLINE
-            if failure is None:
-                state = DeliveryState.UNKNOWN  # any write failure may be partial
+                if failure is None and toss_client is not None:
+                    assert sequence is not None
+                    # From here Toss may issue a new token and invalidate the
+                    # previous one, whatever this send's outcome turns out to be.
+                    # Never start while a quote with the current token is writing.
+                    with _TOKEN_STATE_LOCK:
+                        if _TOSS_QUOTE_WRITES.get(toss_client):
+                            failure = TransportFailure.QUOTE_IN_FLIGHT
+                        elif attempt is not None and not attempt.admit(conn.sock):
+                            failure = TransportFailure.DEADLINE
+                        else:
+                            _TOSS_TOKEN_WRITES[toss_client] = sequence
+                # The same prepared request can be sent concurrently. Each
+                # write owns a distinct claim, including during interruption.
+                owner = object() if toss_quote_client is not None else None
                 try:
-                    conn.request(
-                        request.method, target, body=request.body,
-                        headers=dict(request.headers),
-                    )
-                except Exception:
-                    failure = TransportFailure.WRITE
+                    if toss_quote_client is not None:
+                        assert request.bearer_lease is not None
+                        if not _claim_toss_quote_write(toss_quote_client,
+                                                       request.bearer_lease.issue_sequence, owner):
+                            failure = TransportFailure.TOKEN_UNAVAILABLE
+                    # Toss token admission is atomic with retirement above.
+                    if failure is None and attempt is not None and toss_client is None:
+                        if not attempt.admit(conn.sock):
+                            failure = TransportFailure.DEADLINE
+                    if failure is None:
+                        state = DeliveryState.UNKNOWN  # any write failure may be partial
+                        try:
+                            conn.request(
+                                request.method, target, body=request.body,
+                                headers=dict(request.headers),
+                            )
+                        except Exception:
+                            failure = TransportFailure.WRITE
                 finally:
-                    if quote_claimed:
-                        assert toss_quote_client is not None
-                        quote_claimed = False
-                        _release_toss_quote_write(toss_quote_client)
+                    if toss_quote_client is not None:
+                        _release_toss_quote_write(toss_quote_client, owner)
 
-            if failure is None:
-                try:
-                    response = conn.getresponse()
-                    response_status = response.status
-                    state = DeliveryState.RESPONSE_RECEIVED
-                    if attempt is not None:
-                        attempt.received(response_status)
-                except Exception:
-                    failure = TransportFailure.RESPONSE
+                if failure is None:
+                    try:
+                        response = conn.getresponse()
+                        response_status = response.status
+                        state = DeliveryState.RESPONSE_RECEIVED
+                        if attempt is not None:
+                            attempt.received(response_status)
+                    except Exception:
+                        failure = TransportFailure.RESPONSE
 
-            if failure is None:
-                if type(response_status) is not int or not 100 <= response_status <= 599:
-                    failure = TransportFailure.RESPONSE
-                else:
-                    failure = _http_kind(response_status)
-                    if request.source.broker == "meritz" and response_status == 500:
-                        failure = _meritz_failure(response)
-                        if attempt is not None and failure in (
-                            TransportFailure.MERITZ_INVALID, TransportFailure.MERITZ_EXPIRED
-                        ):
-                            attempt.reject_lease()
-                    elif failure is not None and self._diagnostics:
-                        diagnostic = _error_diagnostic(response, request)
+                if failure is None:
+                    if type(response_status) is not int or not 100 <= response_status <= 599:
+                        failure = TransportFailure.RESPONSE
+                    else:
+                        failure = _http_kind(response_status)
+                        if request.source.broker == "meritz" and response_status == 500:
+                            failure = _meritz_failure(response)
+                            if attempt is not None and failure in (
+                                TransportFailure.MERITZ_INVALID, TransportFailure.MERITZ_EXPIRED
+                            ):
+                                attempt.reject_lease()
+                        elif failure is not None and self._diagnostics:
+                            diagnostic = _error_diagnostic(response, request)
 
-            if failure is None:
-                try:
-                    if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan))
-                            and request.source.broker in ("kis", "kiwoom")):
-                        # Kiwoom requires the response ID. Check any KIS echo
-                        # defensively. Duplicate headers join with commas and fail.
-                        kis = request.source.broker == "kis"
-                        name = "tr_id" if kis else "api-id"
-                        expected_id = dict(request.source.public_headers)[name]
-                        actual_id = response.getheader(name)
-                        quote_api_matched = (kis and actual_id is None) or (
-                            type(actual_id) is str and actual_id == expected_id
-                        )
-                    if type(request.source) is RegularDailyPlan:
-                        # HTTPResponse joins duplicates with commas. Retain only a
-                        # single exact match, never a raw header or continuation key.
-                        api_id = response.getheader("api-id")
-                        regular_daily_api_matched = (
-                            type(api_id) is str and api_id == REGULAR_DAILY_API_ID
-                        )
-                        daily_continuation = continuation_hint(
-                            response.getheader("cont-yn"), response.getheader("next-key")
-                        )
-                    response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
-                except BodyTooLarge:
-                    failure = TransportFailure.OVERSIZED
-                except Exception:
-                    failure = TransportFailure.READ
-        finally:
-            if quote_claimed:
-                assert toss_quote_client is not None
-                _release_toss_quote_write(toss_quote_client)
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    # close failure must never disguise the original send outcome
-                    pass
-            if flight_key is not None:
-                with _TOKEN_STATE_LOCK:
-                    _TOKENS_IN_FLIGHT.discard(flight_key)
+                if failure is None:
+                    try:
+                        if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan))
+                                and request.source.broker in ("kis", "kiwoom")):
+                            # Kiwoom requires the response ID. Check any KIS echo
+                            # defensively. Duplicate headers join with commas and fail.
+                            kis = request.source.broker == "kis"
+                            name = "tr_id" if kis else "api-id"
+                            expected_id = dict(request.source.public_headers)[name]
+                            actual_id = response.getheader(name)
+                            quote_api_matched = (kis and actual_id is None) or (
+                                type(actual_id) is str and actual_id == expected_id
+                            )
+                        if type(request.source) is RegularDailyPlan:
+                            # HTTPResponse joins duplicates with commas. Retain only a
+                            # single exact match, never a raw header or continuation key.
+                            api_id = response.getheader("api-id")
+                            regular_daily_api_matched = (
+                                type(api_id) is str and api_id == REGULAR_DAILY_API_ID
+                            )
+                            daily_continuation = continuation_hint(
+                                response.getheader("cont-yn"), response.getheader("next-key")
+                            )
+                        response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
+                    except BodyTooLarge:
+                        failure = TransportFailure.OVERSIZED
+                    except Exception:
+                        failure = TransportFailure.READ
+            finally:
+                # Finish socket cleanup before releasing the shared token slot.
+                scope.close()
 
         # Outside except handlers: prevent original URL/header/payload exceptions
         # from being retained by the public error via __context__.

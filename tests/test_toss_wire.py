@@ -61,6 +61,28 @@ def _body(payload):
     return json.dumps(payload).encode()
 
 
+@pytest.mark.parametrize("interruption", ["before", "after", "replacement"])
+def test_interrupted_registration_cannot_strand_or_clear_another_send(monkeypatch, interruption):
+    class InterruptedRegistry(dict):
+        def __setitem__(self, key, sequence):
+            if interruption == "after":
+                super().__setitem__(key, sequence)
+            elif interruption == "replacement":
+                # Model another owner winning the same key before this scope unwinds.
+                super().__setitem__(key, sequence + 1)
+            raise KeyboardInterrupt
+
+    identity, provider = _setup()
+    registry = InterruptedRegistry()
+    monkeypatch.setattr(_https_transport, "_TOKENS_IN_FLIGHT", registry)
+    factory = MagicMock()
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    with pytest.raises(KeyboardInterrupt):
+        HttpsTransport(network_enabled=True).send(build_token_request(identity, provider))
+    assert len(registry) == int(interruption == "replacement")
+    factory.assert_not_called()
+
+
 def _token(n):
     return _body(GOOD | {"access_token": f"SYNTHETIC_TOSS_TOKEN_{n}"})
 
@@ -571,6 +593,45 @@ def test_a_token_send_during_a_quote_write_is_refused_before_writing(
     # The quote's token is still the latest: the refused send retired nothing.
     client = _https_transport._toss_client(provider.load(second).pair)
     assert _https_transport._TOSS_TOKEN_WRITES[client] == quote.bearer_lease.issue_sequence
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_interrupted_quote_claim_cannot_release_its_peer_or_block_issuance(
+        receive_token_response, monkeypatch, when):
+    provider, second, quote = _two_profiles(receive_token_response)
+    original = _https_transport._claim_toss_quote_write
+    first = _answering(200, b"")
+    other = _answering(200, b"")
+    token = _answering(200, _token(2))
+    blocked = _answering(200, _token(2))
+    sender = HttpsTransport(network_enabled=True)
+    monkeypatch.setattr(http.client, "HTTPSConnection",
+                        MagicMock(side_effect=[first, other, blocked, token]))
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 2_000)
+    request = build_token_request(second, provider)
+    checks = []
+
+    def interrupt(*args):
+        if when == "after":
+            assert original(*args)
+        raise KeyboardInterrupt
+
+    def during_first_write(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(_https_transport, "_claim_toss_quote_write", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                sender.send(quote)
+        with pytest.raises(TransportError) as caught:
+            sender.send(request)
+        checks.append(caught.value.kind)
+
+    first.request.side_effect = during_first_write
+    sender.send(quote)
+    assert checks == [TransportFailure.QUOTE_IN_FLIGHT]
+    assert _https_transport._TOSS_QUOTE_WRITES == {}
+    assert sender.send(request).status == 200
+    assert other.request.call_count == blocked.request.call_count == 0
+    assert token.request.call_count == 1
 
 
 def test_a_failed_quote_write_releases_its_claim(receive_token_response, monkeypatch):

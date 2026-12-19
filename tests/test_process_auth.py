@@ -64,7 +64,7 @@ def test_child_resets_workers_but_preserves_db_evidence_and_shared_pacing(monkey
     monkeypatch.setattr(wire, "_TOKEN_SEQUENCE", itertools.count(1))
     monkeypatch.setattr(wire, "_TOKEN_STATE_LOCK", threading.Lock())
     monkeypatch.setattr(wire, "_TOKEN_ATTESTATIONS", weakref.WeakKeyDictionary())
-    monkeypatch.setattr(wire, "_TOKENS_IN_FLIGHT", set())
+    monkeypatch.setattr(wire, "_TOKENS_IN_FLIGHT", {})
     monkeypatch.setattr(wire, "_TIMED_SLOTS", threading.BoundedSemaphore(0))
     monkeypatch.setattr(_pacing, "monotonic_ns", lambda: 42)
     budget = SharedRequestBudget()
@@ -72,9 +72,10 @@ def test_child_resets_workers_but_preserves_db_evidence_and_shared_pacing(monkey
     response, sequence = _issue(timed=False)
     assert sequence == 1
     codec._DB_ISSUED._pruned_through_ns = 42
-    wire._TOKENS_IN_FLIGHT.add(("toss", b"synthetic"))
+    wire._TOKENS_IN_FLIGHT["toss", b"synthetic"] = 2
     wire._TOSS_TOKEN_WRITES[b"synthetic"] = 2
-    wire._TOSS_QUOTE_WRITES[b"synthetic"] = 1
+    owner = object()
+    wire._TOSS_QUOTE_WRITES[b"synthetic"] = {owner}
 
     with wire._TOKEN_STATE_LOCK, codec._DB_ISSUED._lock:
         if real_fork:
@@ -99,5 +100,5 @@ def test_child_resets_workers_but_preserves_db_evidence_and_shared_pacing(monkey
         assert wire._token_send_attestation(response).sequence == 1
         assert ("toss", b"synthetic") in wire._TOKENS_IN_FLIGHT
         assert wire._TOSS_TOKEN_WRITES == {b"synthetic": 2}
-        assert wire._TOSS_QUOTE_WRITES == {b"synthetic": 1}
+        assert wire._TOSS_QUOTE_WRITES == {b"synthetic": {owner}}
         assert not wire._TIMED_SLOTS.acquire(blocking=False)

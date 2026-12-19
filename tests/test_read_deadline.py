@@ -6,6 +6,8 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _https_transport as wire
+from ktradelink import _pacing
+from ktradelink.engine import SharedRequestBudget
 from tests.test_public_fetch_ticker import (
     Clock,
     assert_clean,
@@ -87,6 +89,47 @@ def test_blocked_io_cannot_delay_return_or_publish_late_token(monkeypatch, ticks
     assert factory.call_count == 1
     assert token.request.call_count == (0 if boundary == "connect" else 1)
     assert not c._reusable_token()
+
+
+@pytest.mark.parametrize("boundary", ["connect", "request", "response", "close"])
+def test_shared_token_admission_belongs_to_worker_even_after_timeout(monkeypatch, ticks, boundary):
+    clock = Clock(42)
+    monkeypatch.setattr(_pacing, "monotonic_ns", clock)
+    budget = SharedRequestBudget()
+    entered, finish = threading.Event(), threading.Event()
+    attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    worker_done = attempt._done.wait
+    monkeypatch.setattr(wire, "_Attempt", lambda _: attempt)
+
+    def stop_waiting(timeout):
+        assert entered.wait(5)
+        return False
+
+    def stall(*args, **kwargs):
+        entered.set()
+        finish.wait(10)
+        return token_body("ls")
+
+    monkeypatch.setattr(attempt._done, "wait", stop_waiting)
+    token = connection(data=token_body("ls"))
+    if boundary == "response":
+        token.getresponse.return_value.read.side_effect = stall
+    else:
+        getattr(token, boundary).side_effect = stall
+    factory = serve(monkeypatch, token)
+    c = client(deadline_ms=5000, rate_limit=True, request_budget=budget)
+    try:
+        delivery = {"connect": kt.DeliveryState.NOT_SENT, "request": kt.DeliveryState.UNKNOWN}
+        timed_out(c, "token", delivery.get(boundary, kt.DeliveryState.RESPONSE_RECEIVED))
+        clock.now += 61_000_000_000
+        # A handshake that has not reached final admission cannot occupy the slot.
+        assert budget.allows("ls", "live", "token", "/token") is (boundary == "connect")
+    finally:
+        finish.set()
+        assert worker_done(5)
+    assert budget.allows("ls", "live", "token", "/token")
+    assert token.request.call_count == int(boundary != "connect")
+    assert factory.call_count == 1 and not c._reusable_token()
 
 
 def test_expired_token_response_is_not_saved(monkeypatch, ticks):
