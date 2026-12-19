@@ -2,13 +2,14 @@
 
 from dataclasses import FrozenInstanceError, fields
 from decimal import Decimal, localcontext
+from importlib import import_module
 
-import _ktradelink_native as native
 import pytest
 
 from ktradelink._native import build_ticker, core_version
 from ktradelink.models import Ticker
 
+native = import_module("_ktradelink_native")
 PRICE_FIELDS = ("last", "open", "high", "low", "previous_close", "bid", "ask")
 
 
@@ -29,15 +30,34 @@ def test_all_fields_equal_existing_python_constructor() -> None:
                   previous_close="69800", bid="70400", ask="70600")
     actual = quote(**values, volume=0, timestamp=None, retrieved_at=1793113200000)
     expected = Ticker(
-        "005930", "KRX", "synthetic", **{k: Decimal(v) for k, v in values.items()},
+        "005930", "KRX", "synthetic", Decimal("70500.00"),
+        open=Decimal("70000"), high=Decimal("71000"), low=Decimal("69000"),
+        previous_close=Decimal("69800"), bid=Decimal("70400"), ask=Decimal("70600"),
         volume=0, timestamp=None, retrieved_at=1793113200000,
     )
     assert actual == expected and hash(actual) == hash(expected)
     for field in fields(Ticker):
         assert getattr(actual, field.name) == getattr(expected, field.name)
+        with pytest.raises(FrozenInstanceError):
+            setattr(actual, field.name, None)
     assert actual.info == {}
-    with pytest.raises(FrozenInstanceError):
-        actual.last = Decimal(1)
+
+
+def test_every_sparse_price_and_integer_combination_matches_ticker_defaults() -> None:
+    prices = {name: f"{index}.00" for index, name in enumerate(PRICE_FIELDS)}
+    values = {**prices, "volume": 0, "timestamp": 1, "retrieved_at": 2}
+    defaults = Ticker("005930", "KRX", "synthetic", None)
+    for mask in range(1 << len(values)):
+        supplied = {key: value for bit, (key, value) in enumerate(values.items()) if mask & (1 << bit)}
+        actual = quote(**supplied)
+        assert type(actual) is Ticker
+        for field in fields(Ticker):
+            name = field.name
+            value = getattr(actual, name)
+            if name in prices and name in supplied:
+                assert value.as_tuple() == Decimal(prices[name]).as_tuple(), (mask, name)
+            else:
+                assert value == supplied.get(name, getattr(defaults, name)), (mask, name)
 
 
 @pytest.mark.parametrize("field", PRICE_FIELDS)

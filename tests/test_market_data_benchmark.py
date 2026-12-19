@@ -17,6 +17,7 @@ MARKER = "SYNTHETIC_PRIVATE_BENCHMARK_INPUT"
 @pytest.fixture(scope="module")
 def bench():
     spec = importlib.util.spec_from_file_location("benchmark_market_data", TOOL)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -131,3 +132,30 @@ def test_optional_layers_require_both_builds_or_emit_no_report(bench):
         for layer in ("rust_decode", "pyo3_decode", "decode"):
             assert 0 <= row[layer]["p50_ns"] <= row[layer]["p95_ns"]
         assert "python_peak_bytes" not in row["rust_decode"]
+
+
+def test_ticker_costs_exclude_rust_process_and_simulated_sessions(bench, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("ticker costs require only the installed extension")
+
+    with pytest.raises(ValueError, match="one benchmark mode"):
+        bench.run(20, 1, decoder_layers=True, ticker_costs=True)
+    assert run_tool("--decoder-layers", "--ticker-costs").returncode == 2
+    result = run_tool("--ticker-costs", "--samples", "20", "--warmup", "1")
+    if importlib.util.find_spec("_ktradelink_native") is None:
+        assert result.returncode == 1 and not result.stdout
+        assert "native module" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setattr(bench, "_cache_costs", unexpected)
+    monkeypatch.setattr(bench, "_rust_decode", unexpected)
+    monkeypatch.setattr(bench, "QuoteSimulator", unexpected)
+    for report in (json.loads(result.stdout), bench.run(20, 1, ticker_costs=True)):
+        assert report["schema"] == 3 and report["mode"] == "offline_synthetic"
+        assert "cache" not in report and set(report["brokers"]) == set(bench.BROKERS)
+        for broker, row in report["brokers"].items():
+            assert row.pop("quote_bytes") == len(bench._quote_body(broker, "005930").encode())
+            assert set(row) == {"decimal_last", "ticker_model", "pyo3_decode", "decode"}
+            for metric in row.values():
+                assert 0 <= metric["p50_ns"] <= metric["p95_ns"]
+                assert metric["python_peak_bytes"] >= 0

@@ -37,6 +37,25 @@ stdin and stdout are outside the timers. Only the Python layers include a
 Python allocation probe. Differences include separate build, clock, dispatch
 and allocation costs. Subtracting medians cannot isolate a pure FFI cost.
 
+### Measure Python ticker construction
+
+After installing the SDK and release extension, run
+`python tools/benchmark_market_data.py --ticker-costs --samples 3000 --warmup 200`.
+This mode uses schema 3 and needs no standalone Rust executable. Choose either
+`--ticker-costs` or `--decoder-layers` per invocation.
+
+| Metric | Timed call |
+| --- | --- |
+| `decimal_last` | Construct one Decimal from the fixed last-price text. The result check includes its exponent. |
+| `ticker_model` | Construct and validate the existing Python Ticker with a prepared Decimal. Include zero volume for KIS, Kiwoom, LS and Meritz. Leave volume absent for DB and Toss. |
+| `pyo3_decode` | Decode the corresponding synthetic JSON through the preloaded extension. |
+| `decode` | Decode the same input through the wrapper. |
+
+The first two calls use prebound Python arguments. Each runs independently
+of the other timers. These are controls for the cost of constructing values
+in Python. They do not measure individual steps inside the Rust call.
+The report omits token, cache and simulator measurements.
+
 ### Install and run the default workload
 
 ```bash
@@ -144,3 +163,35 @@ median time. Profile Python model and Decimal construction before changing
 the parser. The p95 measurements come from separate loops and show visible
 scheduling noise. They cannot be added or interpreted as nested timings.
 The Linux baseline above uses a different CPU, compiler and SDK revision.
+
+## Ticker argument conversion on Windows
+
+The binding now passes the four required Ticker arguments directly. It
+passes optional values only when present, including zero, and lets the
+Python model create its own empty metadata mapping. Rust decoding and
+Python validation are unchanged.
+
+Compared the [baseline binding](https://github.com/kisbi3/ktradelink/commit/a935effc6b2e0bb21318d91e8739797212300a80)
+and [updated binding](https://github.com/kisbi3/ktradelink/commit/61fbb3420f660434f1225902d00a73d321d822e5)
+using the same schema 3 harness, contract 6, Windows x86-64, AMD Ryzen 5
+9600X, CPython 3.12.10 and rustc 1.90.0 release builds. The baseline wheel
+was built at [main](https://github.com/kisbi3/ktradelink/commit/a72c3a7e365937eb01296645b7aad92ad47532e7)
+with identical native sources. Eight pairs of fresh processes alternated
+which build ran first. Each used 3,000 samples and 200 warmups per metric.
+All times are medians of the eight process p50 values, in microseconds.
+The two construction controls use the updated run.
+
+| Fixture | Decimal | Ticker | PyO3 before | PyO3 after | Wrapper before | Wrapper after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KIS | 0.10 | 2.60 | 5.10 | 4.15 | 5.55 | 4.60 |
+| Kiwoom | 0.10 | 2.70 | 5.10 | 4.10 | 5.50 | 4.60 |
+| LS | 0.10 | 2.50 | 5.00 | 4.10 | 5.50 | 4.60 |
+| DB | 0.10 | 2.40 | 4.90 | 3.75 | 5.30 | 4.20 |
+| Toss | 0.10 | 2.50 | 5.10 | 4.00 | 5.50 | 4.40 |
+| Meritz | 0.10 | 2.65 | 5.20 | 4.20 | 5.60 | 4.70 |
+
+The wrapper p50 fell in all 48 paired comparisons. The direct extension
+p50 fell in 46 of 48. The fixtures contain one price each. Payloads with
+more fields can benefit less. Individual p95 values varied between runs
+and the Decimal samples are close to timer resolution. These measurements
+exclude transport and broker latency and impose no CI timing thresholds.

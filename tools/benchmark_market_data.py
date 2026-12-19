@@ -94,7 +94,8 @@ def _rust_decode(broker: str, payload: str, samples: int, warmup: int) -> dict[s
     return {"p50_ns": median, "p95_ns": tail}
 
 
-def _broker_costs(broker: str, samples: int, warmup: int, *, decoder_layers: bool) -> dict:
+def _broker_costs(broker: str, samples: int, warmup: int, *, decoder_layers: bool,
+                  ticker_costs: bool = False) -> dict:
     payload = _quote_body(broker, _SYMBOL)
     decode = partial(_native.decode_ticker_candidate, broker, _SYMBOL, "KRX", payload)
     reference = decode()
@@ -102,6 +103,26 @@ def _broker_costs(broker: str, samples: int, warmup: int, *, decoder_layers: boo
             or reference.broker != broker or reference.venue != "KRX"
             or reference.last != Decimal("71000")):
         raise ValueError("unexpected synthetic quote")
+
+    costs: dict = {
+        "quote_bytes": len(payload.encode("utf-8")),
+        "decode": _measure(decode, lambda quote: quote == reference, samples, warmup),
+    }
+    if decoder_layers or ticker_costs:
+        binding = partial(_native._load_native()._decode_ticker_candidate,
+                          broker, _SYMBOL, "KRX", payload)
+        costs["pyo3_decode"] = _measure(binding, lambda quote: quote == reference, samples, warmup)
+    if ticker_costs:
+        # The six fixed fixtures have one price and either zero volume or
+        # no volume field. Keep input preparation outside both timers.
+        last = Decimal("71000")
+        args = (_SYMBOL, "KRX", broker, last)
+        model = partial(Ticker, *args) if broker in ("db", "toss") else partial(Ticker, *args, volume=0)
+        costs["ticker_model"] = _measure(model, lambda quote: quote == reference, samples, warmup)
+        costs["decimal_last"] = _measure(
+            partial(Decimal, "71000"), lambda price: price.compare_total(last) == 0, samples, warmup,
+        )
+        return costs
 
     def valid_read(result: Observation, *, issues: int) -> bool:
         return (result.outcome == "ok" and result.quote == reference
@@ -114,16 +135,9 @@ def _broker_costs(broker: str, samples: int, warmup: int, *, decoder_layers: boo
     if not valid_read(hot.read(), issues=1):
         raise ValueError("invalid priming read")
 
-    costs = {
-        "quote_bytes": len(payload.encode("utf-8")),
-        "decode": _measure(decode, lambda quote: quote == reference, samples, warmup),
-        "sim_first": _measure(first_read, partial(valid_read, issues=1), samples, warmup),
-        "sim_reuse": _measure(hot.read, partial(valid_read, issues=0), samples, warmup),
-    }
+    costs["sim_first"] = _measure(first_read, partial(valid_read, issues=1), samples, warmup)
+    costs["sim_reuse"] = _measure(hot.read, partial(valid_read, issues=0), samples, warmup)
     if decoder_layers:
-        binding = partial(_native._load_native()._decode_ticker_candidate,
-                          broker, _SYMBOL, "KRX", payload)
-        costs["pyo3_decode"] = _measure(binding, lambda quote: quote == reference, samples, warmup)
         costs["rust_decode"] = _rust_decode(broker, payload, samples, warmup)
     identity = CredentialIdentity(broker, "live", "benchmark")
     provider = InMemoryCredentialProvider()
@@ -139,12 +153,14 @@ def _broker_costs(broker: str, samples: int, warmup: int, *, decoder_layers: boo
     return costs
 
 
-def run(samples: int, warmup: int, *, decoder_layers: bool = False) -> dict:
+def run(samples: int, warmup: int, *, decoder_layers: bool = False, ticker_costs: bool = False) -> dict:
     if (type(samples) is not int or not 20 <= samples <= 10_000
             or type(warmup) is not int or not 1 <= warmup <= 1_000):
         raise ValueError("samples must be 20–10000 and warmup 1–1000")
-    return {
-        "schema": 2 if decoder_layers else 1,
+    if decoder_layers and ticker_costs:
+        raise ValueError("choose one benchmark mode")
+    report: dict = {
+        "schema": 3 if ticker_costs else 2 if decoder_layers else 1,
         "mode": "offline_synthetic",
         "python": sys.version.split()[0],
         "implementation": sys.implementation.name,
@@ -154,10 +170,14 @@ def run(samples: int, warmup: int, *, decoder_layers: bool = False) -> dict:
         "native_contract": _native._CONTRACT_VERSION,
         "samples": samples,
         "warmup": warmup,
-        "cache": _cache_costs(samples, warmup),
-        "brokers": {b: _broker_costs(b, samples, warmup, decoder_layers=decoder_layers)
-                    for b in BROKERS},
     }
+    if not ticker_costs:
+        report["cache"] = _cache_costs(samples, warmup)
+    report["brokers"] = {
+        b: _broker_costs(b, samples, warmup, decoder_layers=decoder_layers, ticker_costs=ticker_costs)
+        for b in BROKERS
+    }
+    return report
 
 
 def _deny_sockets(event: str, args: object) -> None:
@@ -167,20 +187,25 @@ def _deny_sockets(event: str, args: object) -> None:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, "Use --samples 20..10000, --warmup 1..1000 and optional --decoder-layers.\n")
+        self.exit(2, "Use --samples 20..10000, --warmup 1..1000 and at most one of "
+                     "--decoder-layers or --ticker-costs.\n")
 
 
 def main() -> int:
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--samples", type=int, default=300)
     parser.add_argument("--warmup", type=int, default=10)
-    parser.add_argument("--decoder-layers", action="store_true",
-                        help="Include the release Rust example and direct PyO3 timings.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--decoder-layers", action="store_true",
+                      help="Include the release Rust example and direct PyO3 timings.")
+    mode.add_argument("--ticker-costs", action="store_true",
+                      help="Measure Decimal, Ticker, PyO3 and wrapper calls separately.")
     args = parser.parse_args()
     if not 20 <= args.samples <= 10_000 or not 1 <= args.warmup <= 1_000:
         parser.error("invalid counts")
     try:
-        results = run(args.samples, args.warmup, decoder_layers=args.decoder_layers)
+        results = run(args.samples, args.warmup, decoder_layers=args.decoder_layers,
+                      ticker_costs=args.ticker_costs)
     except (FileNotFoundError, subprocess.SubprocessError):
         print("Build and verify the release benchmark_ticker example first.", file=sys.stderr)
         return 1
