@@ -23,7 +23,7 @@ classifiers = [
 dependencies = ["tzdata>=2024.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8,<10", "ruff>=0.8,<0.18", "mypy>=1.15,<3", "build>=1.2,<2"]
 
 [project.urls]
 Homepage = "https://github.com/kisbi3/ktradelink"
