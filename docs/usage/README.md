@@ -24,6 +24,10 @@ Use the [six-broker simulator](simulator.md) to reproduce failures and
 the [benchmark](benchmarks.md) for local CPU and allocation measurements.
 Rebuild the optional extension for native contract 6 before these checks.
 
+[비동기 시세 조회](async-engine.ko.md) covers bounded asyncio reads.
+[실시간 구독 상태 관리](streaming.ko.md) tracks intended and confirmed
+topics offline. It does not establish a WebSocket connection.
+
 ## 1. Current capability overview
 
 | Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | KRX `fetch_ohlcv` | Symbol grammar (ADR 0016) |
