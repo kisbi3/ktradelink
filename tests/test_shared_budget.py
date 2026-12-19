@@ -102,18 +102,20 @@ def test_ambiguous_token_write_blocks_a_second_engine(monkeypatch):
     monkeypatch.setattr(_pacing, "monotonic_ns", Clock(42))
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", Clock(NOW_MS))
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
-    factory = serve(monkeypatch, connection(request=OSError()))
+    factory = serve(monkeypatch, connection(request=OSError))
     with BrokerEngine(environment="paper", request_budget=budget) as first:
         add(first, "kiwoom")
         with pytest.raises(kt.TransportError) as caught:
             first.fetch_ticker("kiwoom", "005930")
         assert caught.value.delivery is kt.DeliveryState.UNKNOWN
+        del caught
     with BrokerEngine(environment="paper", request_budget=budget) as second:
         add(second, "kiwoom")
         with pytest.raises(kt.RateLimitExceeded) as limited:
             second.fetch_ticker("kiwoom", "005930")
         assert limited.value.stage == "token"
         assert limited.value.delivery is kt.DeliveryState.NOT_SENT
+        del limited
     assert factory.call_count == 1
 
 
@@ -154,13 +156,15 @@ def test_unfinished_token_blocks_another_engine_past_the_interval(monkeypatch, b
                 second.fetch_ticker(broker, SYMBOL)
             assert blocked.value.delivery is kt.DeliveryState.NOT_SENT
             assert blocked.value.stage == "token"
+            del blocked
             assert factory.call_count == 1
             assert budget.allows(broker, "live", "quote", "/price")
             assert budget.allows(broker, "paper", "token", "/token")
         finally:
             finish.set()
-        with pytest.raises(kt.TransportError, match="response_body_read_failed"):
-            job.result(timeout=5)
+        error = job.exception(timeout=5)
+        assert isinstance(error, kt.TransportError)
+        assert error.reason == "response_body_read_failed"
         # A new explicit call can reserve once both the send and interval end.
         assert budget.allows(broker, "live", "token", "/token")
         assert factory.call_count == 1
@@ -216,6 +220,7 @@ def test_parent_rechecks_after_tls_while_child_is_still_receiving(monkeypatch):
                 engine.fetch_ticker("toss", SYMBOL)
             assert entered.is_set() and caught.value.stage == "token"
             assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+            del caught
             assert not budget.allows("toss", "live", "token", "/token")
             assert factory.call_count == 1
             parent.request.assert_not_called()
@@ -252,8 +257,12 @@ def test_refused_reservation_does_not_hold_the_slot_through_cleanup(monkeypatch)
         with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as caught:
             engine.fetch_ticker("kis", SYMBOL)
         assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+        del caught
     token.request.assert_not_called()
     assert observations == [True]
+    # Both callbacks close over the budget. Release them before the mock's
+    # parent/child cycle is collected during a later semaphore registration.
+    token.connect.side_effect = token.close.side_effect = None
 
 
 @pytest.mark.parametrize("boundary", ["request", "getresponse", "read", "close"])
