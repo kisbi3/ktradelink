@@ -80,3 +80,58 @@ def test_meritz_offline_only_first_price_and_mandatory_echo():
     data["askp10"] = 0
     with pytest.raises(ValueError):
         decode()
+
+
+def toss_book(stamp="2024-02-29T09:00:00.123+09:00"):
+    return {"result": {"timestamp": stamp, "currency": "KRW",
+                       "bids": [{"price": "101.20", "volume": "0"},
+                                {"price": "100", "volume": "3"}],
+                       "asks": [{"price": "99", "volume": "5"}]}}
+
+
+def test_toss_explicit_composite_preserves_cross_and_update_time(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    from tests.test_public_db_toss import TOSS_TOKEN, _toss_client
+
+    quote = connection(data=body(toss_book()))
+    factory = serve(monkeypatch, connection(data=body(TOSS_TOKEN)), quote)
+    c = _toss_client()
+    with pytest.raises(kt.UnsupportedCapability):
+        c.fetch_order_book("0101N0")
+    factory.assert_not_called()
+    book = c.fetch_order_book("0101N0", venue="BROKER_COMPOSITE")
+    assert quote.request.call_args.args == ("GET", "/api/v1/orderbook?symbol=0101N0")
+    assert book.timestamp == 1709164800123
+    assert book.bids[0].price == Decimal("101.20") > book.asks[0].price
+    assert book.bids[0].quantity == 0 and len(book.bids) == 2
+    assert book.venue == "BROKER_COMPOSITE" and "KRX + NXT" in book.scope_description
+
+
+@pytest.mark.parametrize("stamp", [
+    "", "2025-02-29T00:00:00Z", "2024-02-29T09:00:00", "1969-12-31T23:59:59Z",
+    "2026-01-01T24:00:00Z", "2026-01-01T00:00:00.1234Z", 1, "2024-02-28T09:00:00+08:00",
+])
+def test_toss_rejects_unsupported_times(stamp):
+    pytest.importorskip("_ktradelink_native")
+    with pytest.raises(ValueError, match="timestamp"):
+        decode_order_book_candidate("toss", "005930", "BROKER_COMPOSITE", json.dumps(toss_book(stamp)))
+
+
+def test_toss_validates_full_book_and_currency():
+    pytest.importorskip("_ktradelink_native")
+
+    def decode(root):
+        return decode_order_book_candidate(
+            "toss", "005930", "BROKER_COMPOSITE", json.dumps(root), limit=1
+        )
+
+    book = decode(toss_book(None))
+    assert len(book.bids) == 1 and book.timestamp is None
+    for change in ({"currency": "USD"}, {"symbol": "000660"}, {"asks": None},
+                   {"bids": [{"price": "1", "volume": "1"}] * 2}):
+        invalid = toss_book()
+        invalid["result"].update(change)
+        with pytest.raises(ValueError):
+            decode(invalid)
+    with pytest.raises(ValueError):
+        decode(dict(toss_book(), error=None))

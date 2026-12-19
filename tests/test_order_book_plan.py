@@ -89,7 +89,7 @@ def test_order_book_route_differs_from_the_ticker_route() -> None:
     ("ls", "live", "no exchange selector"),
     ("ls", "paper", "environment"),
     ("db", "paper", "environment"),
-    ("toss", "live", "No evidenced order-book route"),
+    ("toss", "live", "Venue"),
     ("meritz", "live", "No evidenced order-book route"),
     ("shinhan", "live", "Unknown"),
     ("kis", "demo", "environment"),

@@ -323,7 +323,7 @@ fn caller_context_is_checked_before_parsing() {
     {
         let broker = Broker::Toss;
         let e = decode(broker, "005930", Venue::Krx, "{}", None).unwrap_err();
-        assert_eq!((e.field, e.kind), ("broker", DecodeKind::UnsupportedBroker));
+        assert_eq!((e.field, e.kind), ("venue", DecodeKind::UnsupportedVenue));
     }
 }
 

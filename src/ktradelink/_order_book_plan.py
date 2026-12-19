@@ -4,6 +4,7 @@ KIS (``FHKST01010200``), Kiwoom REST (``ka10004``) and DB HOGA are planned. Thei
 publisher examples select the KRX book explicitly. LS ``t1101`` can be decoded
 offline but is NOT planned, because its request documents no exchange
 selector (see docs/brokers/order-book-evidence-2026-11-05.md). Meritz stays offline only.
+Toss requires explicit BROKER_COMPOSITE and provides variable depth.
 
 Plans contain only public, non-secret values. This module never sends a
 request. The opt-in quote transport revalidates a plan before using it.
@@ -25,7 +26,7 @@ from ktradelink.models import OrderBook
 #: Default depth of the ten-rank routes.
 ORDER_BOOK_DEPTH = 10
 
-_PLANNED = ("kis", "kiwoom", "db")
+_PLANNED = ("kis", "kiwoom", "db", "toss")
 
 
 def book_depth(broker: str) -> int:
@@ -82,7 +83,7 @@ def plan_order_book_request(
         )
     if broker not in _PLANNED:
         raise QuotePlanUnavailable("No evidenced order-book route for this broker")
-    if venue != "KRX":
+    if venue != ("BROKER_COMPOSITE" if broker == "toss" else "KRX"):
         raise QuotePlanUnavailable("Venue not verified for this offline route")
     code = _checked_symbol(broker, symbol)
     checked_limit = _checked_limit(limit, broker)
@@ -102,6 +103,11 @@ def plan_order_book_request(
             ("custtype", "P"),
             ("tr_cont", ""),
         )
+    elif broker == "toss":
+        method = "GET"
+        path = "/api/v1/orderbook"
+        query = (("symbol", code),)
+        public_headers = ()
     elif broker == "db":
         method = "POST"
         path = "/api/v1/quote/kr-stock/inquiry/orderbook"

@@ -136,6 +136,7 @@ _FETCH_ORDER_BOOK = {
     "kis": _QuoteStatus("rt_cd", "0"),
     "kiwoom": _QuoteStatus("return_code", 0),
     "db": _QuoteStatus("rsp_cd", "00000"),
+    "toss": _QuoteStatus(None, None),
 }
 _FETCH_OHLCV = {"kiwoom": _QuoteStatus("return_code", 0)}
 _METHODS = {
@@ -192,13 +193,14 @@ def _capability(broker: str, environment: str, method: str) -> Capability:
         state, reason = UNSUPPORTED, "no_reviewed_token_and_quote_route"
     else:
         state, reason = DOCUMENTED_CANDIDATE, "publisher_documented_not_gateway_verified"
-    return Capability(broker, method, environment, "KRX", state, reason)
+    venue = "BROKER_COMPOSITE" if method == "fetch_order_book" and broker == "toss" else "KRX"
+    return Capability(broker, method, environment, venue, state, reason)
 
 
 def capabilities(broker: str) -> tuple[Capability, ...]:
-    """State by method and environment for ``broker`` (KRX only).
+    """State by method, venue and environment for the selected broker.
 
-    Anything not listed (other methods, NXT, BROKER_COMPOSITE) is unsupported.
+    Anything not listed is unsupported. Toss books are composite only.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -341,7 +343,8 @@ def _status_failure(
         if "result" not in root:
             return (ResponseSchemaError("quote_status_missing",
                                         delivery=received, stage="quote"), False)
-        if type(root["result"]) is not list:
+        expected_shape = dict if profile is _FETCH_ORDER_BOOK["toss"] else list
+        if type(root["result"]) is not expected_shape:
             return (ResponseSchemaError("quote_status_invalid",
                                         delivery=received, stage="quote"), False)
         return None
@@ -391,10 +394,36 @@ def _decoder_preflight(broker: str) -> bool:
     return True
 
 
+_TOSS_BOOK_SCOPE = "Toss domestic KRX + NXT price-aggregated book"
+
+
+def _toss_book_ready() -> bool:
+    try:
+        from ktradelink._native import decode_order_book_candidate
+
+        payload = '{"result":{"currency":"KRW","asks":[],"bids":[{"price":"99","volume":"0"}]}}'
+        book = decode_order_book_candidate("toss", "005930", "BROKER_COMPOSITE", payload)
+        if book != OrderBook("005930", "BROKER_COMPOSITE", "toss",
+                             (OrderBookLevel(Decimal(99), 0),), (),
+                             scope_description=_TOSS_BOOK_SCOPE):
+            return False
+    except Exception:
+        return False
+    try:
+        decode_order_book_candidate("toss", "005930", "KRX", payload)
+    except ValueError as error:
+        return str(error) == "venue: UnsupportedVenue"
+    except Exception:
+        return False
+    return False
+
+
 def _book_decoder_preflight(broker: str) -> bool:
     """Probe both sides, the output cap and rejection beyond it before any send."""
     if broker not in _FETCH_ORDER_BOOK:
         return False
+    if broker == "toss":
+        return _toss_book_ready()
     levels: dict[str, object] = {}
     root: dict[str, object]
     if broker == "kis":
@@ -634,12 +663,17 @@ class BrokerClient:
                          params: Mapping[str, object] | None = None) -> OrderBook:
         """Experimental KIS/Kiwoom/DB KRX book, best level first on each side.
 
-        All documented levels per side must validate before applying the per-side
-        cap. Symbol and venue describe the request. The response cannot
-        independently attest either. No time is inferred and nothing retries.
+        Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
+        depth. Validate the full source before capping each side. No retries.
         """
         _check_symbol(symbol, self._broker)
-        _check_venue(venue)
+        if self._broker == "toss":
+            if type(venue) is not str or venue not in _SPEC_VENUES:
+                raise InvalidVenue("unknown_venue")
+            if venue != "BROKER_COMPOSITE":
+                raise UnsupportedCapability("toss_requires_composite_book")
+        else:
+            _check_venue(venue)
         _check_params(params)
         if limit is not None and (type(limit) is not int or not 1 <= limit <= book_depth(self._broker)):
             raise InvalidParameter("order_book_limit_out_of_range")
@@ -876,7 +910,13 @@ class BrokerClient:
                                       stage="quote")
         if type(plan) is OrderBookRequestPlan and type(result) is OrderBook:
             depth = book_depth(self._broker) if plan.limit is None else plan.limit
-            if len(result.bids) != depth or len(result.asks) != depth:
+            if plan.broker == "toss":
+                if result.scope_description != _TOSS_BOOK_SCOPE or (
+                    plan.limit is not None and max(len(result.bids), len(result.asks)) > depth
+                ):
+                    raise ResponseSchemaError("composite_book_mismatch", delivery=received,
+                                              stage="quote")
+            elif len(result.bids) != depth or len(result.asks) != depth:
                 raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
                                           stage="quote")
         return result

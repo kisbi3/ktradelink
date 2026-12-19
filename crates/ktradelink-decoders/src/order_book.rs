@@ -3,6 +3,8 @@
 //! Evidence: docs/brokers/order-book-evidence-2026-11-05.md. No HTTP, auth,
 //! venue inference, timestamps, sorting, clamping or raw info forwarding.
 
+mod toss;
+
 use ktradelink_core::{BookLevel, CoreOrderBook, OrderBookInput, Price, Venue};
 use serde_json::{Map, Value};
 
@@ -218,9 +220,7 @@ pub fn decode_order_book_candidate(
         Broker::Ls => (&LS.asks, &LS.bids, LS.wire),
         Broker::Db => (&DB.asks, &DB.bids, DB.wire),
         Broker::Meritz => (&MERITZ.asks, &MERITZ.bids, MERITZ.wire),
-        Broker::Toss => {
-            return Err(error("broker", DecodeKind::UnsupportedBroker));
-        }
+        Broker::Toss => return toss::decode(symbol, venue, payload, limit),
     };
     if venue != Venue::Krx {
         return Err(error("venue", DecodeKind::UnsupportedVenue));
@@ -262,7 +262,8 @@ pub fn decode_order_book_candidate(
             required_identifier(row, "shrn_iscd", symbol)?;
             row
         }
-        _ => {
+        Broker::Toss => unreachable!("Toss uses the composite decoder"),
+        Broker::Ls => {
             required_status(root, "rsp_cd", "00000")?;
             let row = child_object(root, "t1101OutBlock")?;
             required_identifier(row, "shcode", symbol)?;

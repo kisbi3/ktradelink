@@ -74,3 +74,17 @@ verification of eligibility, split-adjustment, trading status or quote venue.
   Offline only. No device information or change to the authentication gate.
 - Library subset for both: unsigned prices, integral sizes, no rank skipping,
   full validation before truncation. Unknown zero-price semantics still fail.
+
+## Toss composite depth
+
+OpenAPI 1.2.32 and FAQ above, GET /api/v1/orderbook with singular symbol,
+MARKET_DATA shared with ticker. The domestic book is aggregated by price
+across KRX and NXT. No exchange selection, no guaranteed symbol echo and no
+fixed rank count. Require result.currency KRW, asks ascending and bids
+descending, each with string price and volume. Both arrays are mandatory.
+Preserve locked, crossed and one-sided books. The explicit 1–10 limit is
+a local cap, with no padding, and None returns the entire validated snapshot.
+Optional timestamp is the last update, parsed only for explicit +09:00 or Z
+at seconds through millisecond precision. Missing or null stays unset.
+Fractional quantities, negative prices, duplicate levels and ambiguous
+result/error envelopes fail. No synthesis of timestamps or venue.
