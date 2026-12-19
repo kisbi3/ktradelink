@@ -1,5 +1,8 @@
 # Six-broker ticker decoder evidence ledger (offline candidates)
 
+> The [2026-12-19 identity checks](ticker-identity-2026-12-19.md) supersede
+> the KIS and Meritz symbol rules and the optional Meritz status described below.
+
 - Collected/accessed: **2026-11-02**.
 - Scope: first read-only **ticker decoding** pass for **KIS, Kiwoom REST, LS, DB,
   Toss, Meritz** together.
