@@ -800,6 +800,16 @@ class HttpsTransport:
             return None
         return value
 
+    def _checked_binding_time(self, request: WireRequest) -> int:
+        """Sample the wall clock and check the exact credential and lease for this send."""
+        now_ms = self._now_ms()
+        if now_ms is None:
+            _reject(TransportFailure.INVALID_REQUEST)
+        failure = _binding_failure(request, now_ms)
+        if failure is not None:
+            _reject(failure)
+        return now_ms
+
     def __repr__(self) -> str:
         return "HttpsTransport(<redacted>)"
 
@@ -857,12 +867,7 @@ class HttpsTransport:
         request.__post_init__()
         if not self._enabled:
             _reject(TransportFailure.NOT_ENABLED)
-        now_ms = self._now_ms()
-        if now_ms is None:
-            _reject(TransportFailure.INVALID_REQUEST)
-        binding_failure = _binding_failure(request, now_ms)
-        if binding_failure is not None:
-            _reject(binding_failure)
+        self._checked_binding_time(request)
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
         scope = _SendScope()
@@ -911,15 +916,9 @@ class HttpsTransport:
         failure: TransportFailure | None = None
         state = DeliveryState.NOT_SENT
         conn = self._connect(parsed.hostname, parsed.port, attempt, scope)
-        # A slow handshake must not make a revoked/expired lease usable.
-        if sequence is not None:
-            before_write_ns = _elapsed_ns()
-        before_write_ms = self._now_ms()
-        if before_write_ms is None:
-            _reject(TransportFailure.INVALID_REQUEST)
-        binding_failure = _binding_failure(request, before_write_ms)
-        if binding_failure is not None:
-            _reject(binding_failure)
+        # Fail before charging a pacing interval for a change during TLS.
+        if self._pacer is not None:
+            self._checked_binding_time(request)
         if attempt is not None and attempt.expired():
             _reject(TransportFailure.DEADLINE)
 
@@ -929,6 +928,11 @@ class HttpsTransport:
             if not self._admit_write(request, admission):
                 _reject(TransportFailure.LOCAL_LIMIT)
             try:
+                # A reservation may straddle close, revocation or expiry. Recheck
+                # before Toss retirement and before a timed send becomes UNKNOWN.
+                if sequence is not None:
+                    before_write_ns = _elapsed_ns()
+                before_write_ms = self._checked_binding_time(request)
                 if failure is None and toss_client is not None:
                     assert sequence is not None
                     # From here Toss may issue a new token and invalidate the
