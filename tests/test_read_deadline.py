@@ -226,3 +226,14 @@ def test_pre_write_db_failure_does_not_consume_prior_token_confirmation(monkeypa
             c.fetch_ticker("005930")
         assert result.value.delivery is kt.DeliveryState.NOT_SENT
     assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_deadline_preserves_known_401_lease_invalidation(monkeypatch, ticks, status):
+    rejected = connection(status=status)
+    rejected.close.side_effect = lambda: setattr(ticks, "now", ticks.now + 1_000_000_000)
+    factory = serve(monkeypatch, connection(data=token_body("ls")), rejected)
+    c = client(deadline_ms=1000)
+    timed_out(c, "quote", kt.DeliveryState.RESPONSE_RECEIVED)
+    assert bool(c._reusable_token()) is (status != 401)
+    assert factory.call_count == 2

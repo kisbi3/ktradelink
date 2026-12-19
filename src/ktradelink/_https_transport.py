@@ -96,7 +96,8 @@ class TransportError(RuntimeError):
     """
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
-                 diagnostic: GatewayStatus | None = None):
+                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
+        self.unauthorized = unauthorized or kind is TransportFailure.UNAUTHORIZED
         self.kind = kind
         self.delivery = delivery
         self.diagnostic = diagnostic
@@ -561,6 +562,7 @@ class _Attempt:
         self.end_ns = end_ns
         self._lock = threading.Lock()
         self._done = threading.Event()
+        self._unauthorized = False
         self._cancelled = False
         self._worker_owns_slot = False
         self._socket: socket.socket | None = None
@@ -582,8 +584,11 @@ class _Attempt:
             self._state = DeliveryState.UNKNOWN
             return True
 
-    def received(self) -> None:
+    def received(self, status: object) -> None:
         with self._lock:
+            if self._cancelled:
+                return
+            self._unauthorized = type(status) is int and status == 401
             self._state = DeliveryState.RESPONSE_RECEIVED
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
@@ -638,7 +643,10 @@ class _Attempt:
             # starting the thread. Do not convert them to successful sends.
             self._cancel()
             raise
-        _reject(TransportFailure.DEADLINE, self._cancel())
+        # A known 401 still revokes the used lease even when diagnostics,
+        # socket cleanup or scheduling exhausted the caller's budget.
+        state = self._cancel()
+        raise TransportError(TransportFailure.DEADLINE, state, unauthorized=self._unauthorized)
 
     def _cancel(self) -> DeliveryState:
         with self._lock:
@@ -868,7 +876,7 @@ class HttpsTransport:
                     response_status = response.status
                     state = DeliveryState.RESPONSE_RECEIVED
                     if attempt is not None:
-                        attempt.received()
+                        attempt.received(response_status)
                 except Exception:
                     failure = TransportFailure.RESPONSE
 

@@ -868,7 +868,7 @@ class BrokerClient:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
             failure = _from_transport(error, "quote")
-            unauthorized = error.kind is TransportFailure.UNAUTHORIZED
+            unauthorized = error.unauthorized
         if failure is not None:
             if unauthorized:
                 self._drop_token(request.bearer_lease)
