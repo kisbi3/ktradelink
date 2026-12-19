@@ -99,6 +99,30 @@ def test_body_shorter_than_content_length_is_read_failure(monkeypatch):
     assert len(connections) == 1 and connections[0].closed
 
 
+@pytest.mark.parametrize("status,kind", [
+    (401, TransportFailure.UNAUTHORIZED),
+    (403, TransportFailure.FORBIDDEN),
+    (429, TransportFailure.RATE_LIMITED),
+    (500, TransportFailure.SERVER),
+])
+@pytest.mark.parametrize("missing", [0, 1])
+def test_error_status_survives_but_short_diagnostic_is_discarded(
+    monkeypatch, status, kind, missing,
+):
+    body = b'{"rsp_cd":"SYNTH99","rsp_msg":"synthetic message"}'
+    raw = b"HTTP/1.1 %d Error\r\nContent-Length: %d\r\n\r\n" % (status, len(body) + missing)
+    connections = _serve(monkeypatch, raw + body)
+    request = _token_request("ls")
+    with pytest.raises(TransportError) as caught:
+        HttpsTransport(network_enabled=True, collect_diagnostics=True).send(request)
+    error = caught.value
+    assert error.kind is kind and error.delivery is DeliveryState.RESPONSE_RECEIVED
+    assert error.rejects(request) is (status == 401)
+    assert (error.diagnostic is None) is bool(missing)
+    assert "SYNTH99" not in repr(error) and error.__context__ is None
+    assert len(connections) == 1 and connections[0].closed
+
+
 def test_exact_content_length_body_is_accepted(monkeypatch):
     raw = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(_COMPLETE_TOKEN) + _COMPLETE_TOKEN
     _serve(monkeypatch, raw)
