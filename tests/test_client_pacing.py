@@ -157,10 +157,11 @@ def test_close_while_reserving_a_write_stops_before_http(
             c.close()
         finally:
             resume.set()
-        with pytest.raises(kt.ClientClosed) as caught:
-            read.result(timeout=5)
-    assert (caught.value.stage, caught.value.delivery) == (stage, kt.DeliveryState.NOT_SENT)
-    assert_clean(caught.value)
+        # Reraising here would retain the budget through the caller's traceback.
+        error = read.exception(timeout=5)
+    assert isinstance(error, kt.ClientClosed)
+    assert (error.stage, error.delivery) == (stage, kt.DeliveryState.NOT_SENT)
+    assert_clean(error)
     assert factory.call_count == (1 if stage == "token" else 2)
     assert token.request.call_count == (0 if stage == "token" else 1)
     quote.request.assert_not_called()
@@ -276,6 +277,7 @@ def test_failed_final_clock_check_preserves_previous_toss_lease(ticks, monkeypat
         with pytest.raises(kt.TransportError) as caught:
             second._issue_token()
         assert (caught.value.stage, caught.value.delivery) == ("token", kt.DeliveryState.NOT_SENT)
+        del caught  # Release the traceback's references to shared locks.
         blocked.request.assert_not_called()
         blocked.close.assert_called_once()
         blocked.close.side_effect = None
