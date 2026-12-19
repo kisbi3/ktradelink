@@ -267,7 +267,8 @@ def save_example_token_response(
         access = _header_safe_token(access)
         if not 1 <= len(access) <= 8192:
             raise ValueError("invalid token length")
-        if expires is not None and expires.strftime(date_format) != expiry_text:
+        if expires is not None and (
+                date_format is None or expires.strftime(date_format) != expiry_text):
             raise ValueError("ambiguous date format")
         valid = True
     except (ValueError, TypeError, KeyError, OverflowError, AttributeError,
@@ -298,6 +299,8 @@ def save_example_token_response(
         # of a FRESHLY issued token (for DB see the re-issue check below).
         expires_at_ms = attestation.send_start_ms + lifetime_s * 1000
     else:
+        if expires is None:
+            raise TokenError(TokenFailure.INVALID_RESPONSE)
         try:
             expires_at_ms = int(expires.replace(tzinfo=expiry_timezone).timestamp() * 1000)
         except (ValueError, OverflowError, OSError):

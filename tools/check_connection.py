@@ -24,7 +24,7 @@ _ROUTES = {
 }
 _OFFSET = timezone(timedelta(hours=9))  # synthetic KIS clock only
 _NOW = int(datetime(2026, 12, 1, tzinfo=_OFFSET).timestamp() * 1000)
-_TOKENS = {
+_TOKENS: dict[str, dict[str, object]] = {
     "kis": dict(access_token="SYNTHETIC", access_token_token_expired="2026-12-01 12:00:00"),
     "kiwoom": dict(token="SYNTHETIC", expires_dt="20261201120000", return_code=0),
     "ls": dict(access_token="SYNTHETIC", expires_in=86400, scope="oob"),
