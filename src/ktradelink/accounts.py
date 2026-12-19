@@ -67,17 +67,14 @@ class AccountSource:
 class Holding:
     """A single reported row. Repeated symbols can represent different lots."""
 
-    symbol: str
     broker_symbol: str
     quantity: int
     available_quantity: int | None
 
     def __post_init__(self) -> None:
-        if (type(self.symbol) is not str or not _SYMBOL.fullmatch(self.symbol)
-                or type(self.broker_symbol) is not str
-                or (self.broker_symbol != self.symbol and not (
-                    _STOCK.fullmatch(self.broker_symbol) and self.broker_symbol[1:] == self.symbol
-                ))):
+        if type(self.broker_symbol) is not str or not (
+            _SYMBOL.fullmatch(self.broker_symbol) or _STOCK.fullmatch(self.broker_symbol)
+        ):
             raise InvalidParameter("invalid_holding_symbol")
         if type(self.quantity) is not int or self.quantity < 0 or (
             self.available_quantity is not None
@@ -105,8 +102,9 @@ class AccountPage:
             raise InvalidParameter("invalid_account_amount")
         tr = self.source.tr_id
         if tr == "kt00018" or tr in _BALANCE.values():
+            codes = _STOCK if tr == "kt00018" else _SYMBOL
             if type(self.holdings) is not tuple or any(
-                type(row) is not Holding or (row.broker_symbol != row.symbol) != (tr == "kt00018")
+                type(row) is not Holding or not codes.fullmatch(row.broker_symbol)
                 for row in self.holdings
             ):
                 raise InvalidParameter("invalid_account_holdings")
@@ -153,7 +151,7 @@ def _holdings(raw: object, *, kis: bool) -> tuple[Holding, ...]:
         symbol = row.get(code)
         if type(symbol) is not str or not (_SYMBOL if kis else _STOCK).fullmatch(symbol):
             raise ResponseSchemaError("invalid_holding_symbol")
-        rows.append(Holding(symbol if kis else symbol[1:], symbol, _shares(row.get(qty)),
+        rows.append(Holding(symbol, _shares(row.get(qty)),
                             _shares(row[available]) if available in row else None))
     return tuple(rows)
 

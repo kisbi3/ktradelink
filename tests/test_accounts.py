@@ -40,8 +40,8 @@ def test_kis_preserves_zero_separate_rows_and_optional_fields(env, code):
                   {"pdno": "0101N0", "hldg_qty": "5", "ord_psbl_qty": "0"})
     page = decode_account_page(source, raw)
     assert page.source == source
-    assert page.holdings == (Holding("0101N0", "0101N0", 0, None),
-                             Holding("0101N0", "0101N0", 5, 0))
+    assert page.holdings == (Holding("0101N0", 0, None),
+                             Holding("0101N0", 5, 0))
     assert page.deposit.as_tuple() == Decimal("0.00").as_tuple()
     assert page.orderable_cash is page.orderable_amount is None
     raw["output1"].clear()
@@ -82,7 +82,7 @@ def test_kiwoom_explicit_prefix_preserved(env):
     raw.update({"next-key": MARKER, "return_msg": MARKER})
     page = decode_account_page(source, raw)
     assert page.source.requested_venue == "KRX"
-    assert page.holdings == (Holding("005930", "A005930", 3, 1),)
+    assert page.holdings == (Holding("A005930", 3, 1),)
     assert page.deposit is None
     assert MARKER not in repr(page)
     assert not hasattr(page, "info")
@@ -169,12 +169,12 @@ def test_broker_refusal_has_no_raw_data(source, data):
 
 def test_invalid_public_value_objects_rejected():
     with pytest.raises(kt.InvalidParameter):
-        Holding("005930", "A000660", 1, None)
+        Holding("A000660_NX", 1, None)
     with pytest.raises(kt.InvalidParameter):
-        Holding("005930", "005930", True, None)
+        Holding("005930", True, None)
     with pytest.raises(kt.InvalidParameter):
         AccountPage(CASH, deposit=Decimal("NaN"))
     with pytest.raises(kt.InvalidParameter):
-        AccountPage(KIS, holdings=(Holding("005930", "A005930", 4, 1),))
+        AccountPage(KIS, holdings=(Holding("A005930", 4, 1),))
     with pytest.raises(kt.InvalidParameter):
         AccountPage(CASH, deposit=Decimal(4), orderable_cash=Decimal(4))
