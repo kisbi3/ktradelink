@@ -519,15 +519,16 @@ class _TokenSendAttestation:
 _TOKEN_STATE_LOCK = threading.Lock()
 _TOKEN_SEQUENCE = itertools.count(1)
 # (id(provider), identity), or ("toss", client digest) for Toss.
-_TOKENS_IN_FLIGHT: set[tuple[object, object]] = set()
+_TOKENS_IN_FLIGHT: dict[tuple[object, object], int] = {}
 _TOKEN_ATTESTATIONS: "weakref.WeakKeyDictionary[WireResponse, _TokenSendAttestation]" = (
     weakref.WeakKeyDictionary()
 )
 
 
-def _release_token_flight(key: tuple[object, object]) -> None:
+def _release_token_flight(key: tuple[object, object], sequence: int) -> None:
     with _TOKEN_STATE_LOCK:
-        _TOKENS_IN_FLIGHT.discard(key)
+        if _TOKENS_IN_FLIGHT.get(key) == sequence:
+            del _TOKENS_IN_FLIGHT[key]
 
 
 def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
@@ -916,9 +917,11 @@ class HttpsTransport:
             with _TOKEN_STATE_LOCK:
                 if key in _TOKENS_IN_FLIGHT:
                     _reject(TransportFailure.TOKEN_IN_FLIGHT)
-                _TOKENS_IN_FLIGHT.add(key)
-                scope.callback(_release_token_flight, key)
                 sequence = next(_TOKEN_SEQUENCE)
+                # Install cleanup before publishing. An interrupted registration
+                # must never release a different sender that later won this key.
+                scope.callback(_release_token_flight, key, sequence)
+                _TOKENS_IN_FLIGHT[key] = sequence
 
         conn = None
         response_status: int | None = None

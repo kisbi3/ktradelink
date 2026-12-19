@@ -61,6 +61,28 @@ def _body(payload):
     return json.dumps(payload).encode()
 
 
+@pytest.mark.parametrize("interruption", ["before", "after", "replacement"])
+def test_interrupted_registration_cannot_strand_or_clear_another_send(monkeypatch, interruption):
+    class InterruptedRegistry(dict):
+        def __setitem__(self, key, sequence):
+            if interruption == "after":
+                super().__setitem__(key, sequence)
+            elif interruption == "replacement":
+                # Model another owner winning the same key before this scope unwinds.
+                super().__setitem__(key, sequence + 1)
+            raise KeyboardInterrupt
+
+    identity, provider = _setup()
+    registry = InterruptedRegistry()
+    monkeypatch.setattr(_https_transport, "_TOKENS_IN_FLIGHT", registry)
+    factory = MagicMock()
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    with pytest.raises(KeyboardInterrupt):
+        HttpsTransport(network_enabled=True).send(build_token_request(identity, provider))
+    assert len(registry) == int(interruption == "replacement")
+    factory.assert_not_called()
+
+
 def _token(n):
     return _body(GOOD | {"access_token": f"SYNTHETIC_TOSS_TOKEN_{n}"})
 
