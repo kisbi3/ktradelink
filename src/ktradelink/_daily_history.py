@@ -69,16 +69,10 @@ class RegularDailyPlan:
     auth: AuthRequirements
 
 
-def plan_regular_daily(
-    broker: str, symbol: str, *, venue: str, environment: str,
+def daily_bounds(
     since_ms: int | None, until_ms: int | None, limit: int | None,
-) -> RegularDailyPlan | None:
-    """Return None when a valid interval contains no label requiring a bar."""
-    if (type(broker) is not str or broker != "kiwoom" or type(venue) is not str
-            or venue != "KRX" or type(environment) is not str):
-        raise QuotePlanUnavailable("Regular daily route unavailable")
-    origin = _origin(broker, environment)
-    _checked_symbol(broker, symbol)
+) -> tuple[date, date] | None:
+    """Inclusive Seoul midnight labels in a half-open UTC millisecond interval."""
     if (type(since_ms) is not int or type(until_ms) is not int or not 0 <= since_ms < until_ms
             or (limit is not None and (type(limit) is not int or limit < 1))):
         raise QuotePlanUnavailable("Invalid daily interval or limit")
@@ -93,6 +87,24 @@ def plan_regular_daily(
             first += timedelta(days=1)
     except (OverflowError, ValueError, KeyError):
         raise QuotePlanUnavailable("Unrepresentable daily interval") from None
+    return first, last
+
+
+def plan_regular_daily(
+    broker: str, symbol: str, *, venue: str, environment: str,
+    since_ms: int | None, until_ms: int | None, limit: int | None,
+) -> RegularDailyPlan | None:
+    """Return None when a valid interval contains no label requiring a bar."""
+    if (type(broker) is not str or broker != "kiwoom" or type(venue) is not str
+            or venue != "KRX" or type(environment) is not str):
+        raise QuotePlanUnavailable("Regular daily route unavailable")
+    origin = _origin(broker, environment)
+    _checked_symbol(broker, symbol)
+    bounds = daily_bounds(since_ms, until_ms, limit)
+    if bounds is None:
+        return None
+    first, last = bounds
+    assert since_ms is not None and until_ms is not None
 
     # Skip a closure-only window before preflight or token acquisition.
     # An included trailing closure still sets the adjustment base date.
