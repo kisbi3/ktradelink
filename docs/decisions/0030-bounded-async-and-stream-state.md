@@ -36,6 +36,16 @@ through `asyncio.shield` without freeing capacity early.
 Track market topics, session identity and externally confirmed changes
 without opening a socket. Reconnect requires an explicit transition within
 the finite schedule. Mark gaps and invalidate stale acknowledgements.
+
+Current membership alone cannot identify an event queued before a local
+unsubscribe. The caller may reselect the topic without changing confirmed
+membership. Use `tag_event` at enqueue and `is_current_event` at dequeue.
+Retain at most one tag per desired topic, shared across events. Drop that
+tag on unsubscribe, even if a removal is later rejected. Invalidate all
+tags on a new confirmation, disconnect or close. This preserves the existing
+`is_current` membership check and requires no artificial acknowledgement.
+Tags carry no payload and cannot prove upstream event order or freshness.
+
 A local topic cannot establish publisher support, an entitlement or an
 endpoint. See the [streaming guide](../usage/streaming.ko.md) for the
 unresolved Kiwoom documentation conflict and other limitations.
