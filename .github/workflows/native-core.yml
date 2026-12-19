@@ -34,6 +34,7 @@ on:
       - "tools/check_connection.py"
       - "tools/paper_smoke.py"
       - "tools/simulate_quotes.py"
+      - "tools/simulate_trades.py"
       - "tools/benchmark_market_data.py"
       - "docs/decisions/0025*"
       - "docs/usage/paper-smoke.md"
@@ -78,6 +79,7 @@ on:
       - "tools/check_connection.py"
       - "tools/paper_smoke.py"
       - "tools/simulate_quotes.py"
+      - "tools/simulate_trades.py"
       - "tools/benchmark_market_data.py"
       - "docs/decisions/0025*"
       - "docs/usage/paper-smoke.md"
@@ -160,6 +162,7 @@ jobs:
           python tools/paper_smoke.py --broker kis
           python tools/paper_smoke.py --broker kiwoom
           python tools/simulate_quotes.py --scenario all --json
+          python tools/simulate_trades.py
           python tools/simulate_quotes.py --scenario all --template paper --json
           python tools/benchmark_market_data.py --samples 20 --warmup 1
       - name: Build Python package and verify isolated installation

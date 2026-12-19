@@ -90,6 +90,13 @@ from decimal import Decimal
 from pathlib import Path
 import _ktradelink_native
 import ktradelink
+from ktradelink import simulation
+from ktradelink.models import OrderBook, OrderBookLevel
+engine = simulation.PaperEngine("kis", initial_cash=Decimal("100"))
+engine.submit("005930", "buy", 1, client_order_id="entry", max_spend=Decimal("100"))
+book = OrderBook("005930", "KRX", "kis", (), (OrderBookLevel(Decimal("99"), 1),))
+assert engine.on_book(book, sequence=1)[0].quantity == 1
+assert engine.balance().cash == 1 and engine.position("005930").quantity == 1
 from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
 from ktradelink._daily_history import plan_regular_daily
 from ktradelink._daily_replay import OfflineDailyPage, replay_daily_pages

@@ -230,3 +230,36 @@ def test_randomized_cash_identity_and_visible_liquidity(engine):
         bal, pos = e.balance(), e.position(A)
         assert bal.cash + pos.cost_basis == 100000 + bal.realized_pnl
         assert bal.cash == bal.available_cash >= 0 and pos.quantity == pos.available >= 0
+
+
+def test_synthetic_demo():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    demo = Path(__file__).resolve().parents[1] / "tools" / "simulate_trades.py"
+    # No socket or key prompts are permitted even when running as a script.
+    script = """
+import runpy, sys
+def offline(event, args):
+    if event.startswith('socket.') or event.startswith('builtins.input'):
+        raise AssertionError(event)
+sys.addaudithook(offline)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(demo)],
+                            capture_output=True, text=True)
+    assert not result.stderr
+    if not importlib.util.find_spec("_ktradelink_native"):
+        assert result.returncode == 1
+        assert result.stdout.strip() == "blocked native_matcher_unavailable"
+        return
+    assert result.returncode == 0
+    lines = result.stdout.splitlines()
+    assert len(lines) == len(BROKERS)
+    for line, broker in zip(lines, BROKERS, strict=True):
+        assert f"broker={broker} " in line
+        assert line.endswith("bought=3 cancelled=2 sold=3 cash=1013.384 fees=0.616 "
+                             "realized_pnl=13.384 sent=no")
