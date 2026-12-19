@@ -370,15 +370,19 @@ def test_direct_interrupt_during_close_preserves_known_rejection(
     assert factory.call_count == 2
 
 
-@pytest.mark.parametrize("deadline_ms", [None, 5000])
-@pytest.mark.parametrize("stage,status", [
-    ("token", 401), ("token", 200), ("quote", 401), ("quote", 429), ("quote", 200),
-])
+@pytest.mark.parametrize("deadline_ms,stage,status,interrupt", [
+    (timeout, stage, status, False)
+    for timeout in (None, 5000)
+    for stage, status in (("token", 401), ("token", 200), ("quote", 401),
+                          ("quote", 429), ("quote", 200))
+] + [(None, "token", 200, True), (None, "quote", 401, True)])
 def test_handled_failure_releases_requests_without_cyclic_gc(
-    monkeypatch, ticks, deadline_ms, stage, status,
+    monkeypatch, ticks, deadline_ms, stage, status, interrupt,
 ):
     # HTTP 200 with an empty object exercises the body-error path.
     exchanges = [connection(status=status)]
+    if interrupt:
+        exchanges[0].close.side_effect = KeyboardInterrupt
     if stage == "quote":
         exchanges.insert(0, connection(data=token_body("ls")))
     serve(monkeypatch, *exchanges)
@@ -401,8 +405,10 @@ def test_handled_failure_releases_requests_without_cyclic_gc(
         with client(deadline_ms=deadline_ms) as c:
             try:
                 c.fetch_ticker("005930")
+            except KeyboardInterrupt:
+                assert interrupt
             except kt.KTradeLinkError as error:
-                assert error.stage == stage
+                assert not interrupt and error.stage == stage
             else:
                 pytest.fail("expected the synthetic request to fail")
             for worker in workers:

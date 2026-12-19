@@ -1,7 +1,6 @@
 """No credential data, sessions or payloads are sent between processes."""
 
 import multiprocessing
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -292,6 +291,4 @@ def test_interrupt_releases_token_even_with_retained_traceback(monkeypatch, boun
         assert not wire._TOKENS_IN_FLIGHT
         assert interrupted.value.__traceback__ is not None
         token.close.assert_called_once()
-        # ExitStack can retain its own frame when close() is interrupted.
-        traceback.clear_frames(interrupted.value.__traceback__)
         del interrupted

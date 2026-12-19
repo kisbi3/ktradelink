@@ -453,18 +453,41 @@ _TOKEN_ATTESTATIONS: "weakref.WeakKeyDictionary[WireResponse, _TokenSendAttestat
 )
 
 
-def _close_connection(conn: http.client.HTTPSConnection) -> None:
-    try:
-        conn.close()
-    except Exception:
-        # Never replace the original send outcome with a close error.
-        pass
+@dataclass(slots=True, repr=False)
+class _SendScope:
+    """Own the connection and optional token claim until both are released."""
 
+    connection: http.client.HTTPSConnection | None = None
+    flight: tuple[tuple[object, object], int] | None = None
 
-def _release_token_flight(key: tuple[object, object], sequence: int) -> None:
-    with _TOKEN_STATE_LOCK:
-        if _TOKENS_IN_FLIGHT.get(key) == sequence:
-            del _TOKENS_IN_FLIGHT[key]
+    def claim(self, key: tuple[object, object]) -> int:
+        with _TOKEN_STATE_LOCK:
+            if key in _TOKENS_IN_FLIGHT:
+                _reject(TransportFailure.TOKEN_IN_FLIGHT)
+            sequence = next(_TOKEN_SEQUENCE)
+            # Register before publication. Only release our own send.
+            self.flight = (key, sequence)
+            _TOKENS_IN_FLIGHT[key] = sequence
+            return sequence
+
+    def close(self) -> None:
+        # Close directly. Re-raising a callback interrupt from ExitStack can
+        # keep the request in a traceback cycle even after the caller returns.
+        try:
+            conn, self.connection = self.connection, None
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    # Preserve the send outcome on ordinary close failures.
+                    pass
+        finally:
+            if self.flight is not None:
+                key, sequence = self.flight
+                with _TOKEN_STATE_LOCK:
+                    if _TOKENS_IN_FLIGHT.get(key) == sequence:
+                        del _TOKENS_IN_FLIGHT[key]
+                self.flight = None
 
 
 def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
@@ -786,7 +809,7 @@ class HttpsTransport:
         return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
 
     def _connect(self, host: str, port: int | None, attempt: _Attempt | None,
-                 scope: ExitStack) -> http.client.HTTPSConnection:
+                 scope: _SendScope) -> http.client.HTTPSConnection:
         try:
             # Unlike create_default_context(), this does not inspect SSLKEYLOGFILE.
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -799,7 +822,7 @@ class HttpsTransport:
                 if not timeout:
                     _reject(TransportFailure.DEADLINE)
             conn = self._open_https(host, port=port, timeout=timeout, context=context)
-            scope.callback(_close_connection, conn)
+            scope.connection = conn
             conn.connect()
             return conn
         except TransportError:
@@ -842,11 +865,15 @@ class HttpsTransport:
             _reject(binding_failure)
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
-        with ExitStack() as scope:
+        scope = _SendScope()
+        try:
             return self._exchange(request, attempt, scope, receipt)
+        finally:
+            # Also clean up if TLS or final admission failed before the write.
+            scope.close()
 
     def _exchange(self, request: WireRequest, attempt: _Attempt | None,
-                  scope: ExitStack, receipt: ResponseReceipt) -> WireResponse:
+                  scope: _SendScope, receipt: ResponseReceipt) -> WireResponse:
         # Timed observations must be ordered against caller cancellation.
         observer = attempt if attempt is not None else receipt
         parsed = urlsplit(request.origin)
@@ -874,14 +901,7 @@ class HttpsTransport:
                 key = ("toss", toss_client)
             else:
                 key = (id(snapshot.owner), snapshot.identity)
-            with _TOKEN_STATE_LOCK:
-                if key in _TOKENS_IN_FLIGHT:
-                    _reject(TransportFailure.TOKEN_IN_FLIGHT)
-                sequence = next(_TOKEN_SEQUENCE)
-                # Install cleanup before publishing. An interrupted registration
-                # must never release a different sender that later won this key.
-                scope.callback(_release_token_flight, key, sequence)
-                _TOKENS_IN_FLIGHT[key] = sequence
+            sequence = scope.claim(key)
 
         response_status: int | None = None
         response_body: bytes | None = None
