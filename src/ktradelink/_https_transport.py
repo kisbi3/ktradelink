@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import itertools
 import json
+import socket
 import ssl
 import threading
 import time
@@ -19,6 +20,7 @@ import weakref
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns as _elapsed_ns
+from typing import Never
 from urllib.parse import urlencode, urlsplit
 
 from ktradelink._credential_runtime import (
@@ -67,6 +69,8 @@ class TransportFailure(Enum):
     TOKEN_IN_FLIGHT = "token_exchange_already_in_flight"
     QUOTE_IN_FLIGHT = "toss_quote_write_in_flight"
     EVIDENCE_MISSING = "broker_wire_contract_not_verified"
+    DEADLINE = "deadline_exceeded"
+    CAPACITY = "deadline_worker_unavailable"
     CONNECT = "https_connect_failed"
     TLS = "tls_handshake_failed"
     WRITE = "request_write_failed_or_unknown"
@@ -92,14 +96,15 @@ class TransportError(RuntimeError):
     """
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
-                 diagnostic: GatewayStatus | None = None):
+                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
+        self.unauthorized = unauthorized or kind is TransportFailure.UNAUTHORIZED
         self.kind = kind
         self.delivery = delivery
         self.diagnostic = diagnostic
         super().__init__(kind.value)
 
 
-def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> None:
+def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
     raise TransportError(kind, delivery)
 
 
@@ -118,6 +123,8 @@ def _token_wire(
     URL-query sample is never built. TLS verification is never disabled.
     Every other broker fails closed.
     """
+    fields: tuple[tuple[str, str], ...]
+    body: bytes | None
     key_name, secret_name = auth.credential_field_names
     if auth.broker in ("kis", "kiwoom") and auth.token_request_format == "json":
         body = json.dumps({
@@ -230,6 +237,7 @@ class WireRequest:
 
     def __post_init__(self) -> None:
         if type(self.source) in _QUOTE_PLANS:
+            canonical: _QuotePlan | None = None
             try:
                 if type(self.source) is MarketPlan:
                     canonical = plan_markets(
@@ -247,14 +255,14 @@ class WireRequest:
                         venue=self.source.venue, environment=self.source.environment,
                         limit=self.source.limit,
                     )
-                else:
+                elif type(self.source) is QuoteRequestPlan:
                     canonical = plan_ticker_request(
                         self.source.broker, self.source.symbol,
                         venue=self.source.venue, environment=self.source.environment,
                     )
             except (TypeError, ValueError):
                 _reject(TransportFailure.INVALID_REQUEST)
-            if self.source != canonical or self.purpose != "quote":
+            if canonical is None or self.source != canonical or self.purpose != "quote":
                 _reject(TransportFailure.INVALID_REQUEST)
             if (self.method, self.origin, self.path, self.query) != (
                 canonical.method, canonical.origin, canonical.path, canonical.query
@@ -262,15 +270,15 @@ class WireRequest:
                 _reject(TransportFailure.INVALID_REQUEST)
         elif type(self.source) is AuthRequirements:
             try:
-                canonical = authentication_requirements(
+                auth = authentication_requirements(
                     self.source.broker, environment=self.source.environment
                 )
             except (TypeError, ValueError):
                 _reject(TransportFailure.INVALID_REQUEST)
-            if self.source != canonical or self.purpose != "token":
+            if self.source != auth or self.purpose != "token":
                 _reject(TransportFailure.INVALID_REQUEST)
             if (self.method, self.origin, self.path, self.query) != (
-                "POST", canonical.token_origin, canonical.token_path, ()
+                "POST", auth.token_origin, auth.token_path, ()
             ):
                 _reject(TransportFailure.INVALID_REQUEST)
         else:
@@ -332,7 +340,8 @@ class WireRequest:
         # Validate the entire wire shape, not only its destination. No arbitrary
         # Host/framing headers, alternate symbols, or unrelated secret payloads.
         pair = self.credential_snapshot.pair
-        if self.purpose == "token":
+        expected_body: bytes | None
+        if isinstance(self.source, AuthRequirements):
             if self.bearer_lease is not None or self.token_cache is not None:
                 _reject(TransportFailure.INVALID_REQUEST)
             expected_body, expected_headers = _token_wire(self.source, pair)
@@ -491,13 +500,15 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
         return _TOKEN_ATTESTATIONS.get(response)
 
 
-def _error_diagnostic(response: object, request: WireRequest) -> GatewayStatus | None:
+def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
     """Redacted status envelope of an HTTP error body; the body is discarded."""
     try:
         body = response.read(MAX_RESPONSE_BYTES + 1)
     except Exception:
         return None
     if type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES:
+        return None
+    if request.credential_snapshot is None:
         return None
     pair = request.credential_snapshot.pair
     secrets = [pair.client_key, pair.client_secret]
@@ -518,12 +529,16 @@ def _wall_clock_ms() -> int:
 
 def _binding_failure(request: WireRequest, now_ms: int) -> TransportFailure | None:
     snapshot = request.credential_snapshot
+    if snapshot is None or type(snapshot.owner) is not InMemoryCredentialProvider:
+        return TransportFailure.INVALID_REQUEST
     provider = snapshot.owner
     try:
         provider.require_current(snapshot)
     except CredentialError:
         return TransportFailure.STALE_CREDENTIAL
     if request.purpose == "quote":
+        if request.token_cache is None or request.bearer_lease is None:
+            return TransportFailure.INVALID_REQUEST
         try:
             current_lease = request.token_cache.get(provider, snapshot.identity, now_ms=now_ms)
         except CredentialError:
@@ -534,6 +549,121 @@ def _binding_failure(request: WireRequest, now_ms: int) -> TransportFailure | No
                 snapshot.pair, current_lease.issue_sequence):
             return TransportFailure.TOKEN_UNAVAILABLE
     return None
+
+
+# Limit even orphaned DNS calls. No queue or automatic retry on exhaustion.
+_TIMED_SLOTS = threading.BoundedSemaphore(32)
+
+
+class _Attempt:
+    """One bounded send. Cancellation and write admission share one lock."""
+
+    def __init__(self, end_ns: int):
+        self.end_ns = end_ns
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._unauthorized = False
+        self._cancelled = False
+        self._worker_owns_slot = False
+        self._socket: socket.socket | None = None
+        self._state = DeliveryState.NOT_SENT
+        self._result: WireResponse | TransportError | None = None
+
+    def remaining(self) -> float:
+        return max(0, self.end_ns - _elapsed_ns()) / 1_000_000_000
+
+    def expired(self) -> bool:
+        with self._lock:
+            return self._cancelled or not self.remaining()
+
+    def admit(self, sock: socket.socket | None) -> bool:
+        with self._lock:
+            if self._cancelled or not self.remaining():
+                return False
+            self._socket = sock
+            self._state = DeliveryState.UNKNOWN
+            return True
+
+    def received(self, status: object) -> None:
+        with self._lock:
+            if self._cancelled:
+                return
+            self._unauthorized = type(status) is int and status == 401
+            self._state = DeliveryState.RESPONSE_RECEIVED
+
+    def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
+        # An interrupted Thread.start() may have launched a worker. Exactly
+        # one side takes responsibility for releasing the slot.
+        with self._lock:
+            if self._cancelled:
+                return
+            self._worker_owns_slot = True
+        # No decoder or cache mutation in the worker. Never propagate its
+        # traceback or exception context back to the caller.
+        result: WireResponse | TransportError | None = None
+        try:
+            result = sender._send_once(request, self)
+        except TransportError as exc:
+            result = TransportError(exc.kind, exc.delivery, exc.diagnostic)
+        except Exception:
+            result = TransportError(TransportFailure.RESPONSE, self._state)
+        finally:
+            with self._lock:
+                self._socket = None
+                if not self._cancelled:
+                    self._result = result
+            _TIMED_SLOTS.release()
+            self._done.set()
+
+    def send(self, sender: "HttpsTransport", request: WireRequest) -> WireResponse:
+        if not self.remaining():
+            _reject(TransportFailure.DEADLINE)
+        if not _TIMED_SLOTS.acquire(blocking=False):
+            _reject(TransportFailure.CAPACITY)
+        try:
+            try:
+                threading.Thread(target=self._run, args=(sender, request), daemon=True).start()
+            except Exception:
+                started = False
+            else:
+                started = True
+            if not started:
+                state = self._cancel()
+                _reject(TransportFailure.CAPACITY, state)
+            finished = self._done.wait(self.remaining())
+            with self._lock:
+                if finished and self.remaining():
+                    if isinstance(self._result, TransportError):
+                        raise self._result
+                    if self._result is None:
+                        _reject(TransportFailure.RESPONSE, self._state)
+                    return self._result
+        except BaseException:
+            # Also cover Ctrl-C, caller timeouts, and cancellation while
+            # starting the thread. Do not convert them to successful sends.
+            self._cancel()
+            raise
+        # A known 401 still revokes the used lease even when diagnostics,
+        # socket cleanup or scheduling exhausted the caller's budget.
+        state = self._cancel()
+        raise TransportError(TransportFailure.DEADLINE, state, unauthorized=self._unauthorized)
+
+    def _cancel(self) -> DeliveryState:
+        with self._lock:
+            if self._cancelled:
+                return self._state
+            self._cancelled = True
+            if not self._worker_owns_slot:
+                _TIMED_SLOTS.release()
+            state, sock = self._state, self._socket
+        # Interrupt a slow write/header/body. A resolver may still unwind
+        # later, but cannot pass admit() or cause another request.
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+        return state
 
 
 class HttpsTransport:
@@ -596,8 +726,13 @@ class HttpsTransport:
     def __repr__(self) -> str:
         return "HttpsTransport(<redacted>)"
 
-    def send(self, request: WireRequest) -> WireResponse:
-        """One HTTPS attempt; no reconnect, refresh, retry, or downstream decode."""
+    def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
+        """One attempt. An optional absolute monotonic deadline spans multiple sends."""
+        if deadline_ns is None:
+            return self._send_once(request, None)
+        return _Attempt(deadline_ns).send(self, request)
+
+    def _send_once(self, request: WireRequest, attempt: _Attempt | None) -> WireResponse:
         if type(request) is not WireRequest:
             _reject(TransportFailure.INVALID_REQUEST)
         # Defend against mutated/fabricated request objects, not hostile Python.
@@ -613,6 +748,8 @@ class HttpsTransport:
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
         parsed = urlsplit(request.origin)
+        if parsed.hostname is None or request.credential_snapshot is None:
+            _reject(TransportFailure.INVALID_REQUEST)
         target = request.path
         if request.query:
             target += "?" + urlencode(request.query)
@@ -628,6 +765,7 @@ class HttpsTransport:
             toss_quote_client = _toss_client(request.credential_snapshot.pair)
         if request.purpose == "token":
             snapshot = request.credential_snapshot
+            key: tuple[object, object]
             if request.source.broker == "toss":
                 # One token per client on the Toss side: serialise on the
                 # client itself, across providers and profiles.
@@ -661,42 +799,62 @@ class HttpsTransport:
                 if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
                     failure = TransportFailure.TLS
                 else:
+                    timeout = self._timeout_ms / 1_000
+                    if attempt is not None:
+                        timeout = min(timeout, attempt.remaining())
+                        if not timeout:
+                            _reject(TransportFailure.DEADLINE)
                     conn = http.client.HTTPSConnection(
-                        parsed.hostname, port=parsed.port, timeout=self._timeout_ms / 1_000,
+                        parsed.hostname, port=parsed.port, timeout=timeout,
                         context=context,
                     )
                     conn.connect()  # handshake completed BEFORE request write
+            except TransportError:
+                raise
             except ssl.SSLError:
                 failure = TransportFailure.TLS
             except Exception:
                 failure = TransportFailure.CONNECT
 
-            if failure is None:
-                # A slow handshake must not make a revoked/expired lease usable.
-                if sequence is not None:
-                    before_write_ns = _elapsed_ns()
-                before_write_ms = self._now_ms()
-                if before_write_ms is None:
-                    failure = TransportFailure.INVALID_REQUEST
-                else:
-                    failure = _binding_failure(request, before_write_ms)
+            if failure is not None:
+                _reject(failure)
+            if conn is None:
+                _reject(TransportFailure.CONNECT)
+            # A slow handshake must not make a revoked/expired lease usable.
+            if sequence is not None:
+                before_write_ns = _elapsed_ns()
+            before_write_ms = self._now_ms()
+            if before_write_ms is None:
+                failure = TransportFailure.INVALID_REQUEST
+            else:
+                failure = _binding_failure(request, before_write_ms)
+            if failure is None and attempt is not None and attempt.expired():
+                failure = TransportFailure.DEADLINE
             if failure is None and not self.allows(request.source, request.purpose, reserve=True):
                 failure = TransportFailure.LOCAL_LIMIT
             if failure is None and toss_client is not None:
+                assert sequence is not None
                 # From here Toss may issue a new token and invalidate the
                 # previous one, whatever this send's outcome turns out to be.
                 # Never start while a quote with the current token is writing.
                 with _TOKEN_STATE_LOCK:
                     if _TOSS_QUOTE_WRITES.get(toss_client, 0) > 0:
                         failure = TransportFailure.QUOTE_IN_FLIGHT
+                    elif attempt is not None and not attempt.admit(conn.sock):
+                        failure = TransportFailure.DEADLINE
                     else:
                         _TOSS_TOKEN_WRITES[toss_client] = sequence
             if failure is None and toss_quote_client is not None:
+                assert request.bearer_lease is not None
                 if _claim_toss_quote_write(toss_quote_client,
                                            request.bearer_lease.issue_sequence):
                     quote_claimed = True
                 else:
                     failure = TransportFailure.TOKEN_UNAVAILABLE
+            # Toss token admission is atomic with retirement above.
+            if failure is None and attempt is not None and toss_client is None:
+                if not attempt.admit(conn.sock):
+                    failure = TransportFailure.DEADLINE
             if failure is None:
                 state = DeliveryState.UNKNOWN  # any write failure may be partial
                 try:
@@ -708,6 +866,7 @@ class HttpsTransport:
                     failure = TransportFailure.WRITE
                 finally:
                     if quote_claimed:
+                        assert toss_quote_client is not None
                         quote_claimed = False
                         _release_toss_quote_write(toss_quote_client)
 
@@ -716,6 +875,8 @@ class HttpsTransport:
                     response = conn.getresponse()
                     response_status = response.status
                     state = DeliveryState.RESPONSE_RECEIVED
+                    if attempt is not None:
+                        attempt.received(response_status)
                 except Exception:
                     failure = TransportFailure.RESPONSE
 
@@ -755,6 +916,7 @@ class HttpsTransport:
                     failure = TransportFailure.READ
         finally:
             if quote_claimed:
+                assert toss_quote_client is not None
                 _release_toss_quote_write(toss_quote_client)
             if conn is not None:
                 try:

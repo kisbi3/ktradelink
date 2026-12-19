@@ -55,7 +55,7 @@ with kt.connect(
   the earliest rows. With the example bounds, even `limit=1` requests prices
   adjusted as of November 3 and returns only November 2. A later base date
   can change earlier prices. Raw, intraday and composite requests are blocked.
-- Known KRX closures in 2020–2026 are skipped when counting required dates.
+- Known KRX closures in 2020–2027 are skipped when counting required dates.
   Outside that range, even weekend labels still need a bar. A closing date
   at the end of the window stays the adjustment base. Changing `limit` or
   skipping closed dates never moves that base.

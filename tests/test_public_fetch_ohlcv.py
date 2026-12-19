@@ -313,3 +313,12 @@ def test_mapped_auth_failure_precedes_bad_continuation(https, native):
     with pytest.raises(kt.AuthenticationError):
         client().fetch_ohlcv(**QUERY)
     assert https.call_count == 2
+
+
+def test_calendar_rollover_skips_only_documented_closures():
+    with client(enabled=False) as offline:
+        start = _session_anchor("2026-12-31")
+        end = _session_anchor("2027-01-04")
+        assert offline.fetch_ohlcv("005930", since=start, until=end, adjustment="adjusted") == ()
+        with pytest.raises(kt.NetworkDisabled):
+            offline.fetch_ohlcv("005930", since=start, until=end + 1, adjustment="adjusted")

@@ -29,7 +29,7 @@ def ticks(monkeypatch):
 
 
 @pytest.mark.parametrize("broker,environment,spacing", [
-    ("kis", "live", 50), ("kis", "paper", 500), ("ls", "live", 100),
+    ("kis", "live", 56), ("kis", "paper", 1_000), ("ls", "live", 100),
     ("db", "live", 200), ("kiwoom", "live", 334), ("kiwoom", "paper", 334),
     ("toss", "live", 67),
 ])
@@ -72,6 +72,11 @@ def test_unknown_token_write_charges_token_budget(ticks, monkeypatch, broker):
         assert_clean(error.value)
         assert factory.call_count == 1
     ticks.now = 60_000_000_000
+    if broker == "db":
+        with pytest.raises(kt.AuthenticationError, match="db_prior_token_uncertain"):
+            c.fetch_ticker("005930")
+        assert factory.call_count == 1
+        return
     with pytest.raises(kt.TransportError) as second:
         c.fetch_ticker("005930")
     assert second.value.delivery is kt.DeliveryState.UNKNOWN
@@ -211,3 +216,16 @@ def test_close_cannot_leave_a_lease_installed_by_an_in_flight_response(ticks, mo
             saved.set()
         closing.result(timeout=5)
     assert c.closed and not c._cache._entries and not c._cache._deadlines
+
+
+@pytest.mark.parametrize(("environment", "maximum"), [("live", 18), ("paper", 1)])
+def test_kis_cross_route_writes_in_one_second(ticks, environment, maximum):
+    pacer = WritePacer()
+    accepted = []
+    for ms in range(1000):
+        ticks.now = ms * 1_000_000
+        path = "/price" if ms % 3 else "/book"
+        if pacer.allows("kis", environment, "quote", path, reserve=True):
+            accepted.append(ms)
+    assert len(accepted) == maximum
+    assert accepted[0] == 0

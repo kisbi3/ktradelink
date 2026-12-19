@@ -28,7 +28,9 @@ from ktradelink._offline_session import (
     execute_offline_quote,
 )
 from ktradelink._request_plan import authentication_requirements, plan_ticker_request
-from ktradelink.models import Candle, OrderBook, OrderBookLevel, Ticker
+from ktradelink.catalog import MarketCatalog
+from ktradelink.diagnostics import diagnose
+from ktradelink.models import Candle, Market, OrderBook, OrderBookLevel, Ticker
 
 
 def main() -> None:
@@ -37,6 +39,17 @@ def main() -> None:
     assert version("ktradelink") == ktradelink.__version__
     assert (installed.parent / "py.typed").is_file()
     assert version("tzdata")
+    sample = Market("toss", "KOSDAQ", "0101N0", "synthetic", "ETF", False, "KR0000000000")
+    index = MarketCatalog.from_markets([sample], environment="live")
+    assert index.find(sample.symbol)[0].details == sample
+    with ktradelink.connect("kiwoom", environment="paper", deadline_ms=1000,
+                            credentials=ktradelink.Credentials("SYNTHETIC", "SYNTHETIC")) as client:
+        try:
+            client.fetch_ticker("005930")
+        except ktradelink.NetworkDisabled as error:
+            assert diagnose(error).category == "network_disabled"
+        else:
+            raise AssertionError("network gate missing")
     # Emulate a machine with no OS IANA database, without changing the host.
     reset_tzpath(())
     ZoneInfo.clear_cache()
