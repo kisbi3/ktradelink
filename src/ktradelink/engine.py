@@ -1,6 +1,7 @@
 """Scoped broker sessions and explicit multi-broker market-data reads."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import timezone
 from os import getpid
@@ -114,7 +115,7 @@ class BrokerEngine:
     def brokers(self) -> tuple[str, ...]:
         self._check_process()
         with self._lock:
-            return tuple(self._clients)
+            return () if self._closed else tuple(self._clients)
 
     def __reduce_ex__(self, protocol: SupportsIndex) -> Never:
         raise TypeError("BrokerEngine cannot be pickled or copied")
@@ -137,15 +138,21 @@ class BrokerEngine:
         # Never acquire an inherited lock. BrokerClient.close also handles fork.
         if self._pid != getpid():
             self._closed = True
-            clients, self._clients = self._clients, {}
+            clients = self._clients
         else:
             with self._lock:
-                if self._closed:
-                    return
+                # A preselected batch and a prepared send both bypass _client.
+                # Stop all of them before any client's cleanup can block.
+                clients = self._clients
+                for client in clients.values():
+                    client._stop_admission()
                 self._closed = True
-                clients, self._clients = self._clients, {}
-        for client in clients.values():
-            client.close()
+        # Attempt every close in registration order. Retain unfinished cleanup
+        # for a later close if interrupted. Completed clients are idempotent.
+        with ExitStack() as cleanup:
+            for client in reversed(clients.values()):
+                cleanup.callback(client.close)
+        self._clients = {}
 
     def add_broker(
         self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
