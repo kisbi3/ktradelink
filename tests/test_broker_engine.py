@@ -1,0 +1,300 @@
+"""All broker HTTP calls in this file terminate at a synthetic TLS boundary."""
+
+import copy
+import http.client
+import pickle
+import socket
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
+from unittest.mock import Mock
+
+import pytest
+
+import ktradelink as kt
+from ktradelink import engine
+from ktradelink.engine import BrokerEngine, TickerResult
+from ktradelink.models import Candle, Market, OrderBook, Ticker
+from tests import test_load_markets as listings
+from tests import test_meritz_client as meritz
+from tests import test_public_fetch_ohlcv as daily
+from tests import test_public_fetch_order_book as books
+from tests.test_public_db_toss import DB_QUOTE, DB_TOKEN, TOSS_QUOTE, TOSS_TOKEN
+from tests.test_public_fetch_ticker import (
+    HOSTS,
+    KST_TEST_OFFSET,
+    NOW_MS,
+    QUOTE_BODIES,
+    TOKEN_BODIES,
+    Clock,
+    body,
+    connection,
+    serve,
+)
+
+SYMBOL = "005930"
+BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
+TOKENS = dict(TOKEN_BODIES, db=DB_TOKEN, toss=TOSS_TOKEN, meritz=meritz.TOKEN)
+QUOTES = dict(QUOTE_BODIES, db=DB_QUOTE, toss=TOSS_QUOTE, meritz=meritz.QUOTE)
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def block(*args, **kwargs):
+        pytest.fail("unexpected network")
+    monkeypatch.setattr(socket, "socket", block)
+    monkeypatch.setattr(http.client, "HTTPSConnection", block)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: NOW_MS)
+    clock = Clock(0)
+    monkeypatch.setattr("ktradelink._pacing.monotonic_ns", clock)
+    return clock
+
+
+@pytest.fixture
+def native():
+    pytest.importorskip("_ktradelink_native")
+
+
+def add(scope, broker, enabled=True):
+    device = meritz.DEVICE if broker == "meritz" else None
+    credentials = kt.Credentials("SYNTHETIC_KEY_" + broker, "SYNTHETIC_SECRET_" + broker,
+                                 meritz_mac_address=device)
+    scope.add_broker(
+        broker, credentials=credentials, allow_network=enabled, accept_unverified=enabled,
+        kis_expiry_timezone=KST_TEST_OFFSET if broker == "kis" else None,
+        db_production_key_acknowledged=broker == "db",
+        db_no_prior_token_acknowledged=broker == "db",
+    )
+
+
+def response(data):
+    return connection(data=body(data))
+
+
+@pytest.mark.parametrize("value", [None, "demo", "simulation", "", "PAPER", True, []])
+def test_environment_is_explicit(value):
+    with pytest.raises(TypeError):
+        BrokerEngine()
+    with pytest.raises(kt.InvalidParameter):
+        BrokerEngine(environment=value)
+
+
+@pytest.mark.parametrize("value", [None, True, 0, -1, 60_001, 1.0])
+def test_deadline_required(value):
+    with pytest.raises(kt.InvalidParameter):
+        BrokerEngine(environment="live", deadline_ms=value)
+
+
+def test_no_default_network_duplicate_or_copy(monkeypatch):
+    created = []
+    factory = kt.connect
+
+    def record(*args, **kwargs):
+        assert kwargs["rate_limit"] is True and kwargs["deadline_ms"] == 500
+        created.append(factory(*args, **kwargs))
+        return created[-1]
+
+    monkeypatch.setattr(kt, "connect", record)
+    with BrokerEngine(environment="paper", deadline_ms=500) as scope:
+        scope.add_broker("kiwoom", credentials=kt.Credentials("SYNTHETIC_KEY", "SYNTHETIC_SECRET"))
+        add(scope, "kis", False)
+        assert scope.brokers == ("kiwoom", "kis")
+        assert scope.environment == "paper" and "SYNTHETIC" not in repr(scope)
+        with pytest.raises(AttributeError):
+            scope.environment = "live"
+        with pytest.raises(kt.InvalidParameter, match="already_registered"):
+            add(scope, "kiwoom")
+        with pytest.raises(kt.NetworkDisabled):
+            scope.fetch_ticker("kiwoom", SYMBOL)
+        for op in (copy.copy, copy.deepcopy, pickle.dumps):
+            with pytest.raises(TypeError):
+                op(scope)
+        assert len(created) == 2 and not any(c.closed for c in created)
+    assert all(c.closed for c in created) and scope.closed and scope.brokers == ()
+    scope.close()
+    with pytest.raises(kt.ClientClosed):
+        add(scope, "kis")
+    with pytest.raises(kt.ClientClosed):
+        scope.fetch_ticker("kiwoom", SYMBOL)
+    with pytest.raises(kt.ClientClosed):
+        scope.__enter__()
+
+
+def test_inherited_engine_detaches_without_inherited_lock(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kiwoom")
+    child = scope._clients["kiwoom"]
+    monkeypatch.setattr(engine, "getpid", lambda: -1)
+    with scope._lock:
+        with pytest.raises(kt.ClientClosed, match="inherited"):
+            scope.fetch_ticker("kiwoom", SYMBOL)
+        scope.close()
+    assert scope.closed and child.closed
+
+
+@pytest.mark.parametrize("broker", ["ls", "db", "toss", "meritz"])
+def test_paper_excludes_unreviewed_brokers_before_connect(monkeypatch, broker):
+    factory = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(kt, "connect", factory)
+    with BrokerEngine(environment="paper") as scope:
+        with pytest.raises(kt.UnsupportedCapability, match="paper_route"):
+            add(scope, broker)
+        assert not scope.brokers
+    factory.assert_not_called()
+
+
+def test_registration_preserves_all_explicit_gates():
+    creds = kt.Credentials("SYNTHETIC_KEY", "SYNTHETIC_SECRET")
+    with BrokerEngine(environment="live") as scope:
+        with pytest.raises(kt.InvalidParameter, match="timezone"):
+            scope.add_broker("kis", credentials=creds)
+        with pytest.raises(kt.UnsupportedCapability, match="acknowledged"):
+            scope.add_broker("ls", credentials=creds, allow_network=True)
+        for broker in ("db", "meritz"):
+            with pytest.raises(kt.UnsupportedCapability):
+                scope.add_broker(broker, credentials=creds, allow_network=True,
+                                 accept_unverified=True)
+        assert not scope.brokers
+
+
+@pytest.mark.parametrize("selection", [
+    (), None, [], "kis", ("kis", "kis"), ("kis", "kiwoom"), ("kis", "db"), ("kis", []),
+    ("kis", "other"), ("kis", "ls"), ("kis",) * 7,
+])
+def test_validate_whole_selection_before_first_write(selection):
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kis")
+        with pytest.raises(kt.KTradeLinkError) as caught:
+            scope.fetch_tickers(SYMBOL, brokers=selection)
+        assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+
+
+def test_validate_later_broker_before_first_write():
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kis")
+        add(scope, "kiwoom", False)
+        with pytest.raises(kt.NetworkDisabled):
+            scope.fetch_tickers(SYMBOL, brokers=scope.brokers)
+        with pytest.raises(kt.UnsupportedCapability):
+            scope.fetch_tickers("0101N0", brokers=scope.brokers)
+        with pytest.raises(kt.UnsupportedCapability):
+            scope.fetch_tickers(SYMBOL, brokers=scope.brokers, venue="NXT")
+
+
+def test_method_and_venue_gates():
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kis")
+        with pytest.raises(kt.UnsupportedCapability):
+            scope.fetch_ohlcv("kis", SYMBOL, adjustment="adjusted")
+        with pytest.raises(kt.UnsupportedCapability):
+            scope.load_markets("kis", market="KOSPI")
+    with BrokerEngine(environment="live") as scope:
+        add(scope, "ls")
+        add(scope, "toss")
+        with pytest.raises(kt.UnsupportedCapability):
+            scope.fetch_order_book("ls", SYMBOL)
+        with pytest.raises(kt.UnsupportedCapability, match="composite"):
+            scope.fetch_order_book("toss", SYMBOL)
+
+
+def test_six_broker_dispatch_through_real_clients_and_decoders(monkeypatch, native):
+    wires = [response(data) for b in BROKERS for data in (TOKENS[b], QUOTES[b])]
+    factory = serve(monkeypatch, *wires)
+    with BrokerEngine(environment="live") as scope:
+        for broker in reversed(BROKERS):
+            add(scope, broker)
+        assert factory.call_count == 0
+        rows = scope.fetch_tickers(SYMBOL, brokers=BROKERS)
+    assert factory.call_count == 12
+    assert tuple(r.broker for r in rows) == BROKERS
+    for i, row in enumerate(rows):
+        assert type(row) is TickerResult and row.error is None, row
+        assert type(row.ticker) is Ticker and row.environment == "live"
+        assert (row.ticker.broker, row.ticker.symbol, row.ticker.venue) == (row.broker, SYMBOL, "KRX")
+        auth, read = wires[2*i:2*i+2]
+        auth.request.assert_called_once()
+        read.request.assert_called_once()
+        assert "SYNTHETIC_KEY_" + row.broker in repr(auth.request.call_args)
+        for other in set(BROKERS) - {row.broker}:
+            assert "SYNTHETIC_KEY_" + other not in repr((auth.request.call_args, read.request.call_args))
+    with pytest.raises(FrozenInstanceError):
+        rows[0].broker = "other"
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom"])
+def test_paper_ticker_and_book_reuse_token_with_shared_pacing(monkeypatch, offline, native, broker):
+    factory = serve(monkeypatch, response(TOKENS[broker]), response(QUOTES[broker]),
+                    books.connection(books.payload(broker)))
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, broker)
+        assert scope.fetch_ticker(broker, SYMBOL).broker == broker
+        with pytest.raises(kt.RateLimitExceeded):
+            scope.fetch_order_book(broker, SYMBOL, limit=1)
+        assert factory.call_count == 2
+        offline.now += 1_000_000_000
+        book = scope.fetch_order_book(broker, SYMBOL, limit=1)
+        assert type(book) is OrderBook and len(book.asks) == 1
+    assert factory.call_count == 3
+    assert all((c.args[0], c.kwargs["port"]) == HOSTS[broker, "paper"]
+               for c in factory.call_args_list)
+
+
+def test_partial_failure_is_sanitised_and_never_retried(monkeypatch, native):
+    bad = connection(401, b"SYNTHETIC_PRIVATE")
+    factory = serve(monkeypatch, bad, response(TOKENS["kis"]), response(QUOTES["kis"]))
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kis")
+        add(scope, "kiwoom")
+        failed, ok = scope.fetch_tickers(SYMBOL, brokers=("kiwoom", "kis"))
+    assert failed.broker == "kiwoom" and failed.ticker is None
+    assert (failed.error.category, failed.error.stage) == ("authentication", "token")
+    assert ok.ticker.broker == "kis" and ok.error is None
+    assert "SYNTHETIC" not in repr(failed)
+    assert [c.args[0] for c in factory.call_args_list] == [
+        HOSTS[b, "paper"][0] for b in ("kiwoom", "kis", "kis")
+    ]
+    bad.request.assert_called_once()
+
+
+def test_other_typed_methods_reach_reviewed_routes(monkeypatch, native):
+    factory = serve(monkeypatch, daily.token(), daily.connection(daily.page("20261103", "20261102")),
+                    listings.token(), listings.response(listings.ROW))
+    with BrokerEngine(environment="paper") as scope:
+        add(scope, "kiwoom")
+        candles = scope.fetch_ohlcv("kiwoom", **daily.QUERY)
+        assert len(candles) == 2 and type(candles[0]) is Candle
+    with BrokerEngine(environment="live") as scope:
+        add(scope, "toss")
+        markets = scope.load_markets("toss", market="KOSPI")
+        assert len(markets) == 1 and type(markets[0]) is Market
+    assert factory.call_count == 4
+
+
+def test_invalid_result_cannot_mix_data_and_diagnostics():
+    error = engine.diagnose(kt.BrokerRejected("ignored"))
+    ticker = Ticker(SYMBOL, "KRX", "kis", Decimal("1"))
+    for broker, environment, value, failure in (
+        ("kis", "paper", ticker, error), ("kis", "paper", None, None),
+        ("kiwoom", "paper", ticker, None), ("kis", "paper", None, "raw message"),
+        ("kis", "mock", None, error), ("unknown", "paper", ticker, None),
+    ):
+        with pytest.raises(kt.InvalidParameter):
+            TickerResult(broker, environment, value, failure)
+
+
+def test_live_and_paper_instances_do_not_share_tokens_or_pacing(monkeypatch, native):
+    wires = []
+    markers = ("SYNTHETIC_PAPER_ONLY", "SYNTHETIC_LIVE_ONLY")
+    for marker in markers:
+        wires.extend([response(dict(TOKENS["kiwoom"], token=marker)), response(QUOTES["kiwoom"])])
+    factory = serve(monkeypatch, *wires)
+    with BrokerEngine(environment="paper") as paper, BrokerEngine(environment="live") as live:
+        for i, scope in enumerate((paper, live)):
+            scope.add_broker("kiwoom", credentials=kt.Credentials("KEY_" + markers[i],
+                             "SECRET_" + markers[i]), allow_network=True, accept_unverified=True)
+            assert scope.fetch_ticker("kiwoom", SYMBOL).symbol == SYMBOL
+            call = wires[i*2+1].request.call_args
+            assert call.kwargs["headers"]["authorization"] == "Bearer " + markers[i]
+            assert markers[1-i] not in repr(call)
+    assert [c.args[0] for c in factory.call_args_list] == [
+        HOSTS["kiwoom", env][0] for env in ("paper", "paper", "live", "live")
+    ]
