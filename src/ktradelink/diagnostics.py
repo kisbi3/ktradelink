@@ -23,6 +23,7 @@ _KINDS = {
     errors.UnsupportedCapability: "unsupported",
 }
 _REASONS = (
+    "symbol_must_be_six_uppercase_alphanumerics",
     "async_read_capacity", "async_worker_unavailable", "async_read_failed",
     "deadline_exceeded", "deadline_worker_unavailable", "native_decoder_unavailable",
     "local_rate_limit", "http_rate_limited", "https_connect_failed", "tls_handshake_failed",
