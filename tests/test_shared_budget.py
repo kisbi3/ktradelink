@@ -2,13 +2,14 @@
 
 import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
 import ktradelink as kt
 from ktradelink import _pacing
 from ktradelink.engine import BrokerEngine, SharedRequestBudget
-from tests.test_broker_engine import add
+from tests.test_broker_engine import BROKERS, SYMBOL, add
 from tests.test_public_fetch_ticker import NOW_MS, Clock, connection, serve
 
 
@@ -91,3 +92,44 @@ def test_shared_budget_cannot_disable_pacing():
     with pytest.raises(kt.InvalidParameter):
         kt.connect("kiwoom", environment="paper", credentials=kt.Credentials("TEST", "TEST"),
                    rate_limit=False, request_budget=SharedRequestBudget())
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+def test_unfinished_token_blocks_another_engine_past_the_interval(monkeypatch, broker):
+    clock = Clock(42)
+    monkeypatch.setattr(_pacing, "monotonic_ns", clock)
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    budget = SharedRequestBudget()
+    entered, finish = Event(), Event()
+
+    def stalled_body(limit):
+        entered.set()
+        finish.wait(10)
+        raise OSError("synthetic read failure")
+
+    pending = connection()
+    pending.getresponse.return_value.read.side_effect = stalled_body
+    factory = serve(monkeypatch, pending, connection(status=429))
+    with (BrokerEngine(environment="live", request_budget=budget) as first,
+          BrokerEngine(environment="live", request_budget=budget) as second,
+          ThreadPoolExecutor(max_workers=1) as pool):
+        add(first, broker)
+        add(second, broker)
+        job = pool.submit(first.fetch_ticker, broker, SYMBOL)
+        try:
+            assert entered.wait(5)
+            clock.now += 61_000_000_000
+            with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as blocked:
+                second.fetch_ticker(broker, SYMBOL)
+            assert blocked.value.delivery is kt.DeliveryState.NOT_SENT
+            assert blocked.value.stage == "token"
+            assert factory.call_count == 1
+            assert budget.allows(broker, "live", "quote", "/price")
+            assert budget.allows(broker, "paper", "token", "/token")
+        finally:
+            finish.set()
+        with pytest.raises(kt.TransportError, match="response_body_read_failed"):
+            job.result(timeout=5)
+        # A new explicit call can reserve once both the send and interval end.
+        assert budget.allows(broker, "live", "token", "/token")
+        assert factory.call_count == 1

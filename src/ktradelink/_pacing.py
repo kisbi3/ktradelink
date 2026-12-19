@@ -1,6 +1,8 @@
 """Non-blocking, per-client write admission. Intervals are SDK policy."""
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from time import monotonic_ns
 
 # See docs/brokers/market-data-controls-2026-12-19.md. No global quota claim.
@@ -45,6 +47,8 @@ class SharedRequestBudget:
     Create once in the parent and pass it when starting child processes. Only
     monotonic deadlines and locks are shared, never a client, key or token.
     One budget covers all participating keys per broker/environment/group.
+    A token write holds its slot until the transport finishes, even when
+    the interval expires or the caller stops waiting first.
     """
 
     __slots__ = ("_slots",)
@@ -65,17 +69,24 @@ class SharedRequestBudget:
 
     def allows(self, broker: str, environment: str, purpose: str, path: str,
                *, reserve: bool = False) -> bool:
+        with self._admission(broker, environment, purpose, path, reserve=reserve) as allowed:
+            return allowed
+
+    @contextmanager
+    def _admission(self, broker: str, environment: str, purpose: str, path: str,
+                   *, reserve: bool) -> Iterator[bool]:
+        """Try once. The caller chooses how long to retain an admitted slot."""
         group, interval = _policy(broker, environment, purpose, path)
         lock, deadline = self._slots[broker, environment, group]
         # Fail closed even if another process exits while owning a slot.
         if not lock.acquire(False):
-            return False
+            yield False
+            return
         try:
             now = monotonic_ns()
-            if now < deadline.value:
-                return False
-            if reserve:
+            allowed = now >= deadline.value
+            if allowed and reserve:
                 deadline.value = now + interval * 1_000_000
-            return True
+            yield allowed
         finally:
             lock.release()

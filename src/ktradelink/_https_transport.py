@@ -18,6 +18,7 @@ import ssl
 import threading
 import time
 import weakref
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns as _elapsed_ns
@@ -524,6 +525,11 @@ _TOKEN_ATTESTATIONS: "weakref.WeakKeyDictionary[WireResponse, _TokenSendAttestat
 )
 
 
+def _release_token_flight(key: tuple[object, object]) -> None:
+    with _TOKEN_STATE_LOCK:
+        _TOKENS_IN_FLIGHT.discard(key)
+
+
 def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
     """The transport's record for a token response it received, else None.
 
@@ -817,6 +823,15 @@ class HttpsTransport:
             source.broker, source.environment, purpose, path, reserve=reserve
         )
 
+    def _reserve_write(self, request: WireRequest, scope: ExitStack) -> bool:
+        source = request.source
+        if isinstance(source, AuthRequirements) and isinstance(self._pacer, SharedRequestBudget):
+            # The sending worker owns this reservation, not the deadline waiter.
+            return scope.enter_context(self._pacer._admission(
+                source.broker, source.environment, "token", source.token_path, reserve=True,
+            ))
+        return self.allows(source, request.purpose, reserve=True)
+
     @staticmethod
     def _now_ms() -> int | None:
         try:
@@ -865,6 +880,11 @@ class HttpsTransport:
             _reject(binding_failure)
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
+        with ExitStack() as scope:
+            return self._exchange(request, attempt, scope)
+
+    def _exchange(self, request: WireRequest, attempt: _Attempt | None,
+                  scope: ExitStack) -> WireResponse:
         parsed = urlsplit(request.origin)
         if parsed.hostname is None or request.credential_snapshot is None:
             _reject(TransportFailure.INVALID_REQUEST)
@@ -875,7 +895,6 @@ class HttpsTransport:
         regular_daily_api_matched = False
         quote_api_matched = False
         daily_continuation = DailyContinuation.NONE
-        flight_key = None
         sequence = None
         toss_client = None
         quote_claimed = False
@@ -893,12 +912,11 @@ class HttpsTransport:
             else:
                 key = (id(snapshot.owner), snapshot.identity)
             with _TOKEN_STATE_LOCK:
-                if key not in _TOKENS_IN_FLIGHT:
-                    _TOKENS_IN_FLIGHT.add(key)
-                    flight_key = key
-                    sequence = next(_TOKEN_SEQUENCE)
-            if flight_key is None:
-                _reject(TransportFailure.TOKEN_IN_FLIGHT)
+                if key in _TOKENS_IN_FLIGHT:
+                    _reject(TransportFailure.TOKEN_IN_FLIGHT)
+                _TOKENS_IN_FLIGHT.add(key)
+                scope.callback(_release_token_flight, key)
+                sequence = next(_TOKEN_SEQUENCE)
 
         conn = None
         response_status: int | None = None
@@ -949,7 +967,7 @@ class HttpsTransport:
                 failure = _binding_failure(request, before_write_ms)
             if failure is None and attempt is not None and attempt.expired():
                 failure = TransportFailure.DEADLINE
-            if failure is None and not self.allows(request.source, request.purpose, reserve=True):
+            if failure is None and not self._reserve_write(request, scope):
                 failure = TransportFailure.LOCAL_LIMIT
             if failure is None and toss_client is not None:
                 assert sequence is not None
@@ -1051,9 +1069,6 @@ class HttpsTransport:
                 except Exception:
                     # close failure must never disguise the original send outcome
                     pass
-            if flight_key is not None:
-                with _TOKEN_STATE_LOCK:
-                    _TOKENS_IN_FLIGHT.discard(flight_key)
 
         # Outside except handlers: prevent original URL/header/payload exceptions
         # from being retained by the public error via __context__.
