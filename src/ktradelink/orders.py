@@ -13,7 +13,10 @@ from uuid import UUID
 from ktradelink._public_client import ENVIRONMENTS, KNOWN_BROKERS, _check_symbol
 from ktradelink.errors import InvalidParameter, InvalidVenue
 
-__all__ = ["OrderIntent", "OrderRef", "OrderReport", "OrderStatus"]
+__all__ = [
+    "OrderIntent", "OrderRef", "OrderReport", "OrderStatus",
+    "kis_daily_report", "kiwoom_unfilled_report",
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -33,6 +36,8 @@ class OrderRef:
             raise InvalidParameter("unknown_environment")
         if type(self.venue) is not str or self.venue not in ("KRX", "NXT"):
             raise InvalidVenue("order_requires_single_venue")
+        if self.environment == "paper" and self.venue == "NXT":
+            raise InvalidVenue("paper_order_requires_krx")
         _check_symbol(self.symbol, self.broker)
         if type(self.local_id) is not UUID or self.local_id.int == 0:
             raise InvalidParameter("invalid_local_order_reference")
@@ -135,3 +140,56 @@ class OrderReport:
             raise InvalidParameter("contradictory_full_fill")
         if self.status is OrderStatus.REJECTED and filled not in (None, 0):
             raise InvalidParameter("contradictory_rejection")
+
+
+def _shares(text: str | None) -> int | None:
+    # A bounded offline subset. No trimming, coercion, signed values or floats.
+    if text is None:
+        return None
+    if type(text) is not str or not (1 <= len(text) <= 20 and text.isascii() and text.isdigit()):
+        raise InvalidParameter("invalid_report_quantity_text")
+    return int(text)
+
+
+def kis_daily_report(
+    *, ref: OrderRef, rt_cd: str, pdno: str, ord_qty: str | None,
+    tot_ccld_qty: str | None, rmn_qty: str | None,
+) -> OrderReport:
+    """Project selected fields of one pre-correlated KIS daily output1 row.
+
+    Caller must verify order identity, scope and venue independently. A
+    successful query and even a zero remainder do not establish order status.
+    """
+    if type(ref) is not OrderRef or ref.broker != "kis":
+        raise InvalidParameter("wrong_order_report_broker")
+    if type(rt_cd) is not str or rt_cd != "0":
+        raise InvalidParameter("order_query_success_unconfirmed")
+    if type(pdno) is not str or pdno != ref.symbol:
+        raise InvalidParameter("order_report_symbol_mismatch")
+    return OrderReport(
+        ref=ref, status=OrderStatus.UNKNOWN, ordered=_shares(ord_qty),
+        cumulative_filled=_shares(tot_ccld_qty), remaining=_shares(rmn_qty),
+    )
+
+
+def kiwoom_unfilled_report(
+    *, ref: OrderRef, return_code: int, stk_cd: str, stex_tp: str,
+    ord_stt: str | None, ord_qty: str | None, oso_qty: str | None,
+) -> OrderReport:
+    """Project fields of one pre-correlated Kiwoom ka10075 oso row.
+
+    Only the documented receipt label is mapped. Never subtract the
+    unfilled quantity from the original or treat cntr_qty as cumulative.
+    """
+    if type(ref) is not OrderRef or ref.broker != "kiwoom":
+        raise InvalidParameter("wrong_order_report_broker")
+    if type(return_code) is not int or return_code != 0:
+        raise InvalidParameter("order_query_success_unconfirmed")
+    if type(stk_cd) is not str or stk_cd != ref.symbol:
+        raise InvalidParameter("order_report_symbol_mismatch")
+    if type(stex_tp) is not str or stex_tp != {"KRX": "1", "NXT": "2"}[ref.venue]:
+        raise InvalidParameter("order_report_venue_mismatch")
+    if ord_stt is not None and type(ord_stt) is not str:
+        raise InvalidParameter("invalid_order_status_text")
+    status = OrderStatus.RECEIVED if ord_stt == "접수" else OrderStatus.UNKNOWN
+    return OrderReport(ref=ref, status=status, ordered=_shares(ord_qty), remaining=_shares(oso_qty))

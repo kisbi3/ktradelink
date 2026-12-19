@@ -43,7 +43,7 @@ def test_common_values_do_not_add_broker_capabilities(broker):
 
 @pytest.mark.parametrize("kwargs", [
     {"local_id": "raw"}, {"local_id": UUID(int=0)}, {"broker": "other"},
-    {"environment": "demo"}, {"venue": "BROKER_COMPOSITE"},
+    {"environment": "demo"}, {"venue": "BROKER_COMPOSITE"}, {"venue": "NXT"},
     {"symbol": "A005930"}, {"symbol": " 005930"}, {"symbol": "005930_NX"},
     {"broker": "kiwoom", "symbol": "0101N0"},
 ])
@@ -54,7 +54,7 @@ def test_invalid_ref(kwargs):
 
 @pytest.mark.parametrize("target", [
     None, REF, replace(TARGET, environment="live"), replace(TARGET, broker="ls"),
-    replace(TARGET, symbol="000660"), replace(TARGET, venue="NXT"), "raw",
+    replace(TARGET, symbol="000660"), "raw",
 ])
 def test_target_is_distinct_and_scoped(target):
     with pytest.raises(kt.InvalidParameter):
@@ -102,3 +102,9 @@ def test_unknown_outcome_never_becomes_execution_and_cancellation_preserves_fill
 def test_inconsistent_observations_are_rejected(status, ordered, filled, left):
     with pytest.raises(kt.InvalidParameter):
         OrderReport(ref=REF, status=status, ordered=ordered, cumulative_filled=filled, remaining=left)
+
+
+def test_distinct_live_venues_cannot_reference_each_other():
+    with pytest.raises(kt.InvalidParameter):
+        OrderIntent(ref=replace(REF, environment="live"), action="cancel", quantity=1,
+                    target=replace(TARGET, environment="live", venue="NXT"))
