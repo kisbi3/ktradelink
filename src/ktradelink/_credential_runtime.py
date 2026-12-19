@@ -11,6 +11,7 @@ writes a lease as one step. Nothing here coordinates across processes.
 import threading
 from dataclasses import dataclass, field
 from enum import Enum
+from os import getpid
 from time import monotonic_ns
 from typing import Protocol
 
@@ -113,16 +114,32 @@ class CredentialProvider(Protocol):
     def load(self, identity: CredentialIdentity) -> CredentialSnapshot: ...
 
 
-class InMemoryCredentialProvider:
+class _ProcessLocalStore:
+    """Check ownership before touching a lock that may have no owner after fork."""
+
+    __slots__ = ("_pid", "_mutex")
+
+    def __init__(self, *, reentrant: bool) -> None:
+        self._pid = getpid()
+        self._mutex = threading.RLock() if reentrant else threading.Lock()
+
+    @property
+    def _lock(self):
+        if self._pid != getpid():
+            raise CredentialError(CredentialFailure.STALE)
+        return self._mutex
+
+
+class InMemoryCredentialProvider(_ProcessLocalStore):
     """Instance-local store; callers opt in to supplying every secret explicitly."""
 
-    __slots__ = ("_entries", "_revision", "_lock")
+    __slots__ = ("_entries", "_revision")
 
     def __init__(self) -> None:
+        # Cache operations hold this across load() or require_current().
+        super().__init__(reentrant=True)
         self._entries: dict[CredentialIdentity, CredentialSnapshot] = {}
         self._revision = 0
-        # Cache operations hold this across load() or require_current().
-        self._lock = threading.RLock()
 
     def put(self, identity: CredentialIdentity, pair: CredentialPair) -> CredentialSnapshot:
         if type(identity) is not CredentialIdentity or type(pair) is not CredentialPair:
@@ -186,7 +203,7 @@ class BearerLease:
         return "BearerLease(<redacted>)"
 
 
-class InMemoryTokenCache:
+class InMemoryTokenCache(_ProcessLocalStore):
     """Strict broker/environment/profile/provider/revision binding; no refresh.
 
     Send order is kept as a per-(provider, identity) high-watermark that
@@ -201,16 +218,16 @@ class InMemoryTokenCache:
     order is always provider, then cache.
     """
 
-    __slots__ = ("_entries", "_high_water", "_lock", "_deadlines")
+    __slots__ = ("_entries", "_high_water", "_deadlines")
 
     def __init__(self, *, bound_elapsed: bool = False) -> None:
+        super().__init__(reentrant=False)
         # Public clients use both clocks. Offline replays use supplied time only.
         self._deadlines: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], int] | None = (
             {} if bound_elapsed else None
         )
         self._entries: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], BearerLease] = {}
         self._high_water: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], int] = {}
-        self._lock = threading.Lock()
 
     def put(
         self, provider: InMemoryCredentialProvider, snapshot: CredentialSnapshot,

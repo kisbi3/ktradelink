@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import itertools
 import json
+import os
 import socket
 import ssl
 import threading
@@ -613,7 +614,25 @@ def _binding_failure(request: WireRequest, now_ms: int) -> TransportFailure | No
 
 
 # Limit even orphaned DNS calls. No queue or automatic retry on exhaustion.
-_TIMED_SLOTS = threading.BoundedSemaphore(32)
+_MAX_TIMED_WORKERS = 32
+_TIMED_SLOTS = threading.BoundedSemaphore(_MAX_TIMED_WORKERS)
+
+
+def _after_fork_child() -> None:
+    """Only the forking thread survived. Never wait on a copied lock or slot."""
+    global _TOKEN_STATE_LOCK, _TIMED_SLOTS, _TOKEN_ATTESTATIONS
+    _TOKEN_STATE_LOCK = threading.Lock()
+    _TIMED_SLOTS = threading.BoundedSemaphore(_MAX_TIMED_WORKERS)
+    _TOKEN_ATTESTATIONS = weakref.WeakKeyDictionary()
+    _TOKENS_IN_FLIGHT.clear()
+    _TOSS_QUOTE_WRITES.clear()
+    _TOSS_TOKEN_WRITES.clear()
+    # Continue _TOKEN_SEQUENCE above all inherited DB observations. Restarting
+    # at 1 could misidentify a duplicate token as the original response.
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 class _Attempt:
@@ -776,7 +795,7 @@ class HttpsTransport:
     envelope into ``TransportError.diagnostic``; the body is then discarded.
     """
 
-    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer")
+    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer", "_pid")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
                  collect_diagnostics: bool = False, rate_limit: bool = False,
@@ -787,6 +806,7 @@ class HttpsTransport:
                 or (request_budget is not None and (
                     type(request_budget) is not SharedRequestBudget or not rate_limit))):
             _reject(TransportFailure.INVALID_REQUEST)
+        self._pid = os.getpid()
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
@@ -795,6 +815,8 @@ class HttpsTransport:
             self._pacer = WritePacer()
 
     def allows(self, source, purpose: str, *, reserve: bool = False) -> bool:
+        if self._pid != os.getpid():
+            return False
         path = source.token_path if purpose == "token" else source.path
         return self._pacer is None or self._pacer.allows(
             source.broker, source.environment, purpose, path, reserve=reserve
@@ -820,6 +842,8 @@ class HttpsTransport:
 
     def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
+        if self._pid != os.getpid():
+            _reject(TransportFailure.INVALID_REQUEST)
         try:
             if deadline_ns is None:
                 return self._send_once(request, None)

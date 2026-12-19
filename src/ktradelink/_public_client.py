@@ -528,7 +528,7 @@ class BrokerClient:
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return self._closed or self._token_owner_pid != getpid()
 
     @property
     def capabilities(self) -> tuple[Capability, ...]:
@@ -536,7 +536,7 @@ class BrokerClient:
 
     def __repr__(self) -> str:
         network = "enabled" if self._network else "disabled"
-        state = ", closed" if self._closed else ""
+        state = ", closed" if self.closed else ""
         return (f"BrokerClient(broker={self._broker!r}, environment={self._environment!r}, "
                 f"network={network}{state})")
 
@@ -709,9 +709,8 @@ class BrokerClient:
             invalid = False
         if invalid:
             raise InvalidParameter("invalid_daily_interval_or_limit")
-        if self._closed:
-            raise ClientClosed("client_closed")
         if plan is None:
+            self._require_open()
             return ()
         self._require_network()
         if not self._daily_decoder_ready:
@@ -721,19 +720,22 @@ class BrokerClient:
         self._ensure_token(plan, end)
         return self._fetch_quote(plan, end)
 
-    def _require_network(self) -> None:
-        # Includes load_markets before its cache lookup and state lock.
+    def _require_open(self) -> None:
+        # Also guard local results that bypass authentication and the network.
         if self._token_owner_pid != getpid():
             self.close()
             raise ClientClosed("client_inherited_from_another_process")
         if self._closed:
             raise ClientClosed("client_closed")
+
+    def _require_network(self) -> None:
+        self._require_open()
         if not self._network:
             raise NetworkDisabled("network_not_enabled")
 
     def _token_ready(self) -> bool:
         """Local status snapshot. Never refresh or mutate a lease here."""
-        if self._closed or not self._network or self._token_owner_pid != getpid():
+        if self.closed or not self._network:
             return False
         lease = self._cache.peek(
             self._provider, self._identity, now_ms=_now_ms("token"),

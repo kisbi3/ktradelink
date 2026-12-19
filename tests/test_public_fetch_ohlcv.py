@@ -121,6 +121,22 @@ def test_no_implicit_adjustment_network_or_label(https):
     https.assert_not_called()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_inherited_client_refuses_even_a_closed_market_window(https, monkeypatch, enabled):
+    session = client(enabled=enabled)
+    window = QUERY | {"since": _session_anchor("2026-10-31"), "until": MON}
+    assert session.fetch_ohlcv(**window) == ()
+    provider = session._provider
+    session._state_lock = None
+    monkeypatch.setattr(_public_client, "getpid", lambda: -1)
+    assert session.closed
+    with pytest.raises(kt.ClientClosed, match="client_inherited_from_another_process") as caught:
+        session.fetch_ohlcv(**window)
+    assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+    assert session._provider is not provider
+    https.assert_not_called()
+
+
 @pytest.mark.parametrize("mode", ["missing", "wrong_type", "ignores_symbol", "loses_precision"])
 def test_unusable_native_seam_fails_before_any_send(mode, https, monkeypatch):
     from decimal import Decimal
