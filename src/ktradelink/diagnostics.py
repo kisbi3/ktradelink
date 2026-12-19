@@ -27,6 +27,7 @@ _REASONS = (
     "local_rate_limit", "http_rate_limited", "https_connect_failed", "tls_handshake_failed",
     "request_write_failed_or_unknown", "response_headers_unavailable", "response_body_read_failed",
     "response_body_exceeds_library_limit", "token_request_in_flight", "market_list_in_flight",
+    "client_inherited_from_another_process",
     "quote_api_id_mismatch", "quote_symbol_unverified", "quote_signed_price",
     "quote_signed_zero", "quote_rejected_by_decoder", "quote_provenance_mismatch",
     "broker_environment_mismatch", "broker_credentials_rejected", "broker_ip_mismatch",

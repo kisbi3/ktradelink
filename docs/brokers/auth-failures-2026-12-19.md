@@ -49,3 +49,24 @@ codes. Meritz has no enabled public token route.
 
 Run `python -m pytest -q tests/test_auth_failures.py tests/test_body_error_mapping.py`
 with the local package on the import path.
+
+## Process ownership
+
+The [Toss OpenAPI schema](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json)
+rechecked 2026-12-19 reports version 1.2.32, SHA-256 prefix `c5575957e7e6c898`.
+A new token invalidates the previous token for the same client. A fork can
+copy the parent's cached bearer and its locks while leaving the two token
+registries unable to see each other's later requests.
+
+All public clients bind to their creating process. An inherited client
+fails with `ClientClosed("client_inherited_from_another_process")` before a
+network operation or listing cache lookup. Closing in the child detaches
+its copies of the credentials, token cache and market cache without
+acquiring inherited client locks. No PID is included in diagnostics.
+
+Use a single token owner per Toss client ID. Independent clients on separate
+processes or machines, other SDKs and concurrent forks during a send remain
+outside this check. There is no shared lock, token store or revocation
+request. DB's prior-token acknowledgement still needs independent evidence
+across processes. The simulated process-change tests do not establish that
+forking a multithreaded Python application is safe.

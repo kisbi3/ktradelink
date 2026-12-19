@@ -101,3 +101,38 @@ def test_unusable_header_characters_never_enter_cache(monkeypatch, broker, bad):
     data = body({**TOKEN_BODIES[broker], key: TOKEN + bad})
     _assert_failure(monkeypatch, broker, data, kt.ResponseSchemaError,
                     "token_response_invalid_or_unverified", "schema")
+
+
+@pytest.mark.parametrize("broker,method,options", [
+    ("toss", "load_markets", {"market": "KOSPI"}),
+    ("toss", "fetch_ticker", {"symbol": "005930"}),
+    ("toss", "fetch_order_book", {"symbol": "005930", "venue": "BROKER_COMPOSITE"}),
+    ("db", "fetch_ticker", {"symbol": "005930"}),
+    ("kis", "fetch_ticker", {"symbol": "005930"}),
+    ("kiwoom", "fetch_ticker", {"symbol": "005930"}),
+    ("ls", "fetch_ticker", {"symbol": "005930"}),
+    ("toss", "close", {}),
+])
+def test_inherited_client_detaches_before_locks_or_cache(monkeypatch, broker, method, options):
+    factory = serve(monkeypatch)
+    acks = {"db_production_key_acknowledged": True,
+            "db_no_prior_token_acknowledged": True} if broker == "db" else {}
+    session = client(broker, **acks)
+    provider, cache = session._provider, session._cache
+    session._market_cache["KOSPI"] = (10**25, ())
+    # Stand in for a fork without a real subprocess or risking a hung test.
+    session._state_lock = session._token_lock = session._market_lock = None
+    monkeypatch.setattr(_public_client, "getpid", lambda: session._token_owner_pid + 1)
+    if method == "close":
+        session.close()
+    else:
+        with pytest.raises(kt.ClientClosed) as caught:
+            getattr(session, method)(**options)
+        assert diagnose(caught.value).code == "client_inherited_from_another_process"
+        assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+        assert_clean(caught.value)
+    session.close()
+    assert session.closed
+    assert session._provider is not provider and session._cache is not cache
+    assert not session._market_cache and not session._reusable_token()
+    factory.assert_not_called()
