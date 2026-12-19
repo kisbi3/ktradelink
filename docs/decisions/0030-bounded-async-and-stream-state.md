@@ -23,6 +23,9 @@ the worker into the SDK. Close clears completed jobs even if their callbacks
 have yet to run.
 On shutdown, a previously queued job that reaches a closed gate returns
 `ClientClosed` with `NOT_SENT`. A job already inside the SDK can finish.
+If client cleanup raises, still shut down the executor and drain admitted
+jobs before propagating the error. A later `aclose()` on the owning loop
+can finish the interrupted client cleanup.
 
 Workers return results or static error fields. Create the public exception on
 the loop to avoid copying worker tracebacks, messages or decoder details.

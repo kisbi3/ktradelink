@@ -1,13 +1,15 @@
 """Scoped broker sessions and explicit multi-broker market-data reads."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import timezone
 from os import getpid
-from threading import Lock
+from threading import RLock
 from typing import Never, Self, SupportsIndex
 
 import ktradelink as kt
+from ktradelink._credential_runtime import EngineLifetime
 from ktradelink._pacing import SharedRequestBudget
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import (
@@ -83,7 +85,7 @@ class BrokerEngine:
     select another broker implicitly. Use as a context manager.
     """
 
-    __slots__ = ("_clients", "_closed", "_deadline_ms", "_environment", "_lock", "_pid",
+    __slots__ = ("_clients", "_lifetime", "_deadline_ms", "_environment", "_lock", "_pid",
                  "_budget")
 
     def __init__(self, *, environment: str, deadline_ms: int = 10_000,
@@ -98,9 +100,9 @@ class BrokerEngine:
         self._environment = environment
         self._deadline_ms = deadline_ms
         self._clients: dict[str, kt.BrokerClient] = {}
-        self._closed = False
+        self._lifetime = EngineLifetime()
         self._pid = getpid()
-        self._lock = Lock()
+        self._lock = RLock()
 
     @property
     def environment(self) -> str:
@@ -108,13 +110,13 @@ class BrokerEngine:
 
     @property
     def closed(self) -> bool:
-        return self._closed or self._pid != getpid()
+        return self._lifetime.closed or self._pid != getpid()
 
     @property
     def brokers(self) -> tuple[str, ...]:
         self._check_process()
         with self._lock:
-            return tuple(self._clients)
+            return () if self.closed else tuple(self._clients)
 
     def __reduce_ex__(self, protocol: SupportsIndex) -> Never:
         raise TypeError("BrokerEngine cannot be pickled or copied")
@@ -126,7 +128,7 @@ class BrokerEngine:
 
     def __enter__(self) -> Self:
         self._check_process()
-        if self._closed:
+        if self.closed:
             raise kt.ClientClosed("engine_closed")
         return self
 
@@ -134,18 +136,27 @@ class BrokerEngine:
         self.close()
 
     def close(self) -> None:
-        # Never acquire an inherited lock. BrokerClient.close also handles fork.
-        if self._pid != getpid():
-            self._closed = True
-            clients, self._clients = self._clients, {}
-        else:
-            with self._lock:
-                if self._closed:
+        # One assignment stops even preselected reads and prepared sends.
+        self._lifetime.closed = True
+        guard = self._lock if self._pid == getpid() else nullcontext()
+        clients: dict[str, kt.BrokerClient] = {}
+        try:
+            # Detach before cleanup so a nested close never reacquires a
+            # client's state lock. Never wait on inherited locks after fork.
+            with guard:
+                clients = self._clients
+                if not clients:
                     return
-                self._closed = True
-                clients, self._clients = self._clients, {}
-        for client in clients.values():
-            client.close()
+                self._clients = {}
+            with ExitStack() as cleanup:
+                for client in reversed(clients.values()):
+                    cleanup.callback(client.close)
+        except BaseException:
+            # No new registrations are possible. A later close can retry.
+            if clients:
+                with guard:
+                    self._clients = clients
+            raise
 
     def add_broker(
         self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
@@ -156,7 +167,7 @@ class BrokerEngine:
         """Register one client without sending. Duplicate registrations are rejected."""
         self._check_process()
         with self._lock:
-            if self._closed:
+            if self.closed:
                 raise kt.ClientClosed("engine_closed")
             _check_route(broker, self.environment, "fetch_ticker")
             if broker in self._clients:
@@ -173,12 +184,21 @@ class BrokerEngine:
                     or client.network_enabled is not allow_network):
                 client.close()
                 raise kt.UnsupportedCapability("broker_environment_mismatch")
-            self._clients[broker] = client
+            client._provider.bind_engine(self._lifetime)
+            # A nested registration or close can run during construction.
+            if self._clients.setdefault(broker, client) is not client:
+                client.close()
+                raise kt.InvalidParameter("broker_already_registered")
+            if self.closed:
+                if self._clients.get(broker) is not client:
+                    client.close()
+                self.close()
+                raise kt.ClientClosed("engine_closed")
 
     def _client(self, broker: str, method: str) -> kt.BrokerClient:
         self._check_process()
         with self._lock:
-            if self._closed:
+            if self.closed:
                 raise kt.ClientClosed("engine_closed")
             _check_route(broker, self.environment, method)
             client = self._clients.get(broker)

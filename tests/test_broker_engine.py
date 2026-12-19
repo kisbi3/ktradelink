@@ -5,6 +5,7 @@ import http.client
 import pickle
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from unittest.mock import Mock
@@ -13,6 +14,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import engine
+from ktradelink._credential_runtime import CredentialError, InMemoryCredentialProvider
 from ktradelink._https_transport import HttpsTransport
 from ktradelink.catalog import Listing
 from ktradelink.engine import BrokerEngine, TickerResult
@@ -321,6 +323,251 @@ def test_no_default_network_duplicate_or_copy(monkeypatch):
         scope.fetch_ticker("kiwoom", SYMBOL)
     with pytest.raises(kt.ClientClosed):
         scope.__enter__()
+
+
+def test_closing_stops_later_batch_reads_before_first_client_cleanup(monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    started, closing, release = threading.Event(), threading.Event(), threading.Event()
+    first, later = connection(status=401), connection(status=401)
+    factory = serve(monkeypatch, first, later)
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis")
+    add(scope, "kiwoom")
+    provider = scope._clients["kis"]._provider
+    clear = InMemoryCredentialProvider.clear
+
+    def wait_for_close():
+        started.set()
+        assert closing.wait(5)
+        return first.getresponse.return_value
+
+    def blocked_clear(self, identity):
+        if self is provider:
+            closing.set()
+            assert release.wait(5)
+        clear(self, identity)
+
+    first.getresponse.side_effect = wait_for_close
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", blocked_clear)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        read = pool.submit(scope.fetch_tickers, SYMBOL, brokers=("kis", "kiwoom"))
+        assert started.wait(5)
+        cleanup = pool.submit(scope.close)
+        try:
+            results = read.result(timeout=5)
+            assert scope.closed and not scope.brokers
+        finally:
+            release.set()
+        cleanup.result(timeout=5)
+    assert [row.broker for row in results] == ["kis", "kiwoom"]
+    assert results[0].error.category == "authentication"
+    assert results[1].error.category == "closed"
+    assert results[1].error.delivery == kt.DeliveryState.NOT_SENT.value
+    assert factory.call_count == 1
+    later.request.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_engine_shutdown_blocks_a_peer_already_in_handshake(monkeypatch, stage):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis", False)
+    add(scope, "kiwoom")
+    first, peer = scope._clients.values()
+    provider, identity = peer._provider, peer._identity
+    snapshot = provider.load(identity)
+    connected, retiring, release = threading.Event(), threading.Event(), threading.Event()
+    clear = InMemoryCredentialProvider.clear
+
+    def pause(self, key):
+        if self is first._provider:
+            retiring.set()
+            assert release.wait(5)
+        clear(self, key)
+
+    def handshake():
+        connected.set()
+        assert retiring.wait(5)
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", pause)
+    blocked = connection()
+    blocked.connect.side_effect = handshake
+    earlier = [response(TOKENS["kiwoom"])] if stage == "quote" else []
+    factory = serve(monkeypatch, *earlier, blocked)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        read = pool.submit(scope.fetch_ticker, "kiwoom", SYMBOL)
+        assert connected.wait(5)
+        cleanup = pool.submit(scope.close)
+        try:
+            error = read.exception(timeout=5)
+            assert isinstance(error, kt.ClientClosed)
+            assert (error.stage, error.delivery) == (stage, kt.DeliveryState.NOT_SENT)
+            assert peer.closed and not peer._token_ready()
+            with pytest.raises(CredentialError):
+                provider.load(identity)
+            with pytest.raises(CredentialError):
+                provider.put(identity, snapshot.pair)
+        finally:
+            release.set()
+        cleanup.result(timeout=5)
+    blocked.request.assert_not_called()
+    blocked.close.assert_called_once()
+    assert factory.call_count == len(earlier) + 1
+    assert not provider._entries and not peer._cache._entries
+
+
+def test_interrupted_cleanup_closes_peers_and_can_be_finished(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis")
+    add(scope, "kiwoom")
+    first, second = scope._clients.values()
+    clear = InMemoryCredentialProvider.clear
+    calls = []
+
+    def interrupt_once(provider, identity):
+        calls.append(identity.broker)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        clear(provider, identity)
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", interrupt_once)
+    with pytest.raises(KeyboardInterrupt):
+        scope.close()
+    assert scope.closed and not scope.brokers
+    assert first.closed and second.closed
+    assert not second._provider._entries
+    with pytest.raises(kt.ClientClosed):
+        scope.fetch_ticker("kiwoom", SYMBOL)
+    scope.close()
+    scope.close()
+    assert calls == ["kis", "kiwoom", "kis"]
+    assert not first._provider._entries and not scope._clients
+
+
+def test_interrupted_retirement_cannot_leave_a_selected_client_open(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis")
+    add(scope, "kiwoom")
+    first, second = scope._clients.values()
+    retire = InMemoryCredentialProvider.retire
+
+    def interrupt(provider):
+        if provider is second._provider:
+            monkeypatch.setattr(InMemoryCredentialProvider, "retire", retire)
+            raise KeyboardInterrupt
+        retire(provider)
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "retire", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        scope.close()
+    assert scope.closed and first.closed and second.closed and not scope.brokers
+    with pytest.raises(kt.ClientClosed):
+        second.fetch_ticker(SYMBOL)
+    with pytest.raises(CredentialError):
+        second._provider.load(second._identity)
+    scope.close()
+    assert not first._provider._entries and not second._provider._entries
+
+
+@pytest.mark.parametrize("stage", ["registration", "cleanup"])
+def test_nested_close_does_not_deadlock_or_lose_cleanup(monkeypatch, stage):
+    scope = BrokerEngine(environment="paper")
+    created = []
+    connect = kt.connect
+    clear = InMemoryCredentialProvider.clear
+
+    def register(*args, **kwargs):
+        client = connect(*args, **kwargs)
+        created.append(client)
+        if stage == "registration":
+            scope.close()
+        return client
+
+    def nested(provider, identity):
+        if stage == "cleanup":
+            monkeypatch.setattr(InMemoryCredentialProvider, "clear", clear)
+            scope.close()
+            raise KeyboardInterrupt
+        clear(provider, identity)
+
+    monkeypatch.setattr(kt, "connect", register)
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", nested)
+    errors = []
+
+    def run():
+        try:
+            if stage == "registration":
+                with pytest.raises(kt.ClientClosed):
+                    add(scope, "kiwoom")
+            else:
+                add(scope, "kiwoom")
+                with pytest.raises(KeyboardInterrupt):
+                    scope.close()
+                scope.close()
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive()
+    if errors:
+        raise errors[0]
+    assert scope.closed and not scope._clients
+    assert created[0].closed and not created[0]._provider._entries
+
+
+def test_concurrent_close_preserves_interrupted_cleanup(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kiwoom")
+    client = scope._clients["kiwoom"]
+    started, release = threading.Event(), threading.Event()
+    clear = InMemoryCredentialProvider.clear
+
+    def interrupt(provider, identity):
+        monkeypatch.setattr(InMemoryCredentialProvider, "clear", clear)
+        started.set()
+        assert release.wait(5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", interrupt)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        closing = pool.submit(scope.close)
+        try:
+            assert started.wait(5)
+            detached = scope._clients
+            scope.close()
+            # An empty observer must never publish a replacement mapping
+            # that could overwrite another closer's restored work.
+            assert scope._clients is detached
+        finally:
+            release.set()
+        with pytest.raises(KeyboardInterrupt):
+            closing.result(timeout=5)
+    assert client.closed and client._provider._entries
+    scope.close()
+    assert not client._provider._entries and not scope._clients
+
+
+def test_reentrant_registration_keeps_one_client_and_clears_the_other(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    connect = kt.connect
+    created = []
+
+    def register(*args, **kwargs):
+        client = connect(*args, **kwargs)
+        created.append(client)
+        if len(created) == 1:
+            add(scope, "kiwoom")
+        return client
+
+    monkeypatch.setattr(kt, "connect", register)
+    with scope:
+        with pytest.raises(kt.InvalidParameter, match="already_registered"):
+            add(scope, "kiwoom")
+        assert scope._clients["kiwoom"] is created[1]
+        assert created[0].closed and not created[1].closed
+    assert all(c.closed and not c._provider._entries for c in created)
 
 
 def test_inherited_engine_detaches_without_inherited_lock(monkeypatch):

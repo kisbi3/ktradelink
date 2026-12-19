@@ -475,7 +475,7 @@ class BrokerClient:
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_deadline_ms", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
-                 "_token_owner_pid", "_token_lock", "_state_lock", "_closed", "_decoder_ready",
+                 "_token_owner_pid", "_token_lock", "_state_lock", "_cleared", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
@@ -502,7 +502,7 @@ class BrokerClient:
         self._token_owner_pid = getpid()
         self._token_lock = threading.Lock()
         self._state_lock = threading.Lock()
-        self._closed = False
+        self._cleared = False
         self._decoder_ready = False
         self._book_decoder_ready = False
         self._daily_decoder_ready = False
@@ -523,7 +523,7 @@ class BrokerClient:
 
     @property
     def closed(self) -> bool:
-        return self._closed or self._token_owner_pid != getpid()
+        return self._provider.retired or self._token_owner_pid != getpid()
 
     @property
     def capabilities(self) -> tuple[Capability, ...]:
@@ -552,24 +552,28 @@ class BrokerClient:
         This removes references only; Python cannot erase strings from memory.
         A token already issued stays valid at the broker until it expires.
         """
+        self._provider.retire()
         if self._token_owner_pid != getpid():
             # A fork can copy locks held by vanished threads. Detach this
             # child's private copies without entering any inherited locks.
-            if not self._closed:
-                self._closed = True
+            if not self._cleared:
                 self._market_cache = {}
                 self._provider = InMemoryCredentialProvider()
+                self._provider.retire()
                 self._cache = InMemoryTokenCache(bound_elapsed=True)
+                self._cleared = True
             return
         with self._state_lock:
-            if self._closed:
+            if self._cleared:
                 return
-            self._closed = True
             self._market_cache.clear()
             # A concurrent put either completes before clear (then revoke drops
             # it) or sees a stale snapshot under the provider lock.
-            self._provider.clear(self._identity)
-            self._cache.revoke(self._provider, self._identity)
+            try:
+                self._provider.clear(self._identity)
+            finally:
+                self._cache.revoke(self._provider, self._identity)
+            self._cleared = True
 
     def _deadline(self) -> int | None:
         if self._deadline_ms is None:
@@ -594,7 +598,7 @@ class BrokerClient:
             raise UnsupportedCapability("market_list_not_enabled")
         self._require_network()
         with self._state_lock:
-            if self._closed:
+            if self.closed:
                 raise ClientClosed("client_closed")
             cached = self._market_cache.get(market)
             if not reload and cached is not None and monotonic_ns() < cached[0]:
@@ -608,7 +612,7 @@ class BrokerClient:
             self._ensure_token(plan, end)
             rows = self._fetch_quote(plan, end)
             with self._state_lock:
-                if self._closed:
+                if self.closed:
                     raise ClientClosed("client_closed", stage="quote",
                                        delivery=DeliveryState.RESPONSE_RECEIVED)
                 self._market_cache[market] = (monotonic_ns() + 86_400_000_000_000, rows)
@@ -720,7 +724,7 @@ class BrokerClient:
         if self._token_owner_pid != getpid():
             self.close()
             raise ClientClosed("client_inherited_from_another_process")
-        if self._closed:
+        if self.closed:
             raise ClientClosed("client_closed")
 
     def _require_network(self) -> None:
