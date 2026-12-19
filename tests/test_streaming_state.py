@@ -76,6 +76,78 @@ def test_venues_and_channels_do_not_collapse():
     assert not s.is_current(change, BOOK) and s.is_current(remove, BOOK)
 
 
+@pytest.mark.parametrize("propose_removal", [False, True])
+def test_reselecting_a_topic_never_revives_queued_events(propose_removal):
+    s = state()
+    session = start(s)
+    for topic in (TRADE, BOOK, OTHER):
+        s.subscribe(topic)
+    confirmed = s.propose(session)
+    assert s.tag_event(confirmed, TRADE) is None
+    s.acknowledge(confirmed, accepted=True)
+    old = s.tag_event(confirmed, TRADE)
+    book = s.tag_event(confirmed, BOOK)
+    assert old.change is confirmed and old.topic == TRADE
+    assert s.is_current_event(old) and s.is_current_event(book)
+    s.subscribe(replace(TRADE))
+    assert s.tag_event(confirmed, TRADE) is old
+
+    s.unsubscribe(replace(TRADE))
+    assert not s.is_current_event(old) and s.tag_event(confirmed, TRADE) is None
+    removal = s.propose(session) if propose_removal else None
+    s.subscribe(TRADE)
+    if removal is not None:
+        assert s.tag_event(confirmed, TRADE) is None
+        s.acknowledge(removal, accepted=False)
+    assert s.propose(session) is None and s.is_current(confirmed, TRADE)
+    current = s.tag_event(confirmed, TRADE)
+    assert current is not old and s.is_current_event(current)
+    assert not s.is_current_event(old)
+    assert s.tag_event(confirmed, BOOK) is book and s.is_current_event(book)
+
+
+def test_event_tags_follow_confirmations_and_never_cross_a_gap():
+    s = state()
+    session = start(s)
+    s.subscribe(TRADE)
+    first = s.propose(session)
+    s.acknowledge(first, accepted=True)
+    tag = s.tag_event(first, TRADE)
+    s.subscribe(BOOK)
+    second = s.propose(session)
+    assert s.is_current_event(tag)
+    assert s.tag_event(first, BOOK) is None and s.tag_event(second, TRADE) is None
+    s.acknowledge(second, accepted=True)
+    assert not s.is_current_event(tag) and s.tag_event(first, TRADE) is None
+    next_tag = s.tag_event(second, TRADE)
+    assert s.is_current_event(next_tag)
+    s.disconnect(session, now_ms=1)
+    assert not s.is_current_event(next_tag) and s.tag_event(second, TRADE) is None
+    resumed = s.begin(now_ms=11)
+    s.ready(resumed)
+    third = s.propose(resumed)
+    s.acknowledge(third, accepted=True)
+    fresh = s.tag_event(third, TRADE)
+    assert s.is_current_event(fresh) and not s.is_current_event(next_tag)
+    s.close()
+    assert not s.is_current_event(fresh) and s.tag_event(third, TRADE) is None
+
+
+def test_event_tag_copies_and_foreign_handles_cannot_pass():
+    a, b = state(), state()
+    session = start(a)
+    a.subscribe(TRADE)
+    change = a.propose(session)
+    a.acknowledge(change, accepted=True)
+    tag = a.tag_event(change, TRADE)
+    assert not b.is_current_event(tag)
+    for other in (None, change, TRADE, copy.copy(tag), replace(tag), replace(tag, topic=OTHER)):
+        assert not a.is_current_event(other)
+    assert a.is_current_event(tag)
+    with pytest.raises(FrozenInstanceError):
+        tag.topic = BOOK
+
+
 def test_change_in_flight_cannot_overwrite_later_intent():
     s = state()
     session = start(s)

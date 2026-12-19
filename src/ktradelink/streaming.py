@@ -17,7 +17,9 @@ from ktradelink.errors import (
     RateLimitExceeded,
 )
 
-__all__ = ["StreamGap", "StreamSession", "SubscriptionChange", "SubscriptionState", "Topic"]
+__all__ = [
+    "StreamEventTag", "StreamGap", "StreamSession", "SubscriptionChange", "SubscriptionState", "Topic",
+]
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -62,6 +64,14 @@ class SubscriptionChange:
         object.__setattr__(self, "_members", frozenset(self.desired))
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class StreamEventTag:
+    """Local queue marker shared while a topic stays selected in one confirmed revision."""
+
+    change: SubscriptionChange
+    topic: Topic
+
+
 @dataclass(frozen=True, slots=True)
 class StreamGap:
     """Continuity was lost. A reconnect never promises to fill this gap."""
@@ -104,6 +114,7 @@ class SubscriptionState:
         self._desired: set[Topic] = set()
         self._pending: SubscriptionChange | None = None
         self._confirmed: SubscriptionChange | None = None
+        self._event_tags: dict[Topic, StreamEventTag] = {}
 
     def __reduce_ex__(self, protocol: SupportsIndex) -> Never:
         raise TypeError("SubscriptionState cannot be pickled or copied")
@@ -155,6 +166,8 @@ class SubscriptionState:
         if type(topic) is not Topic:
             raise InvalidParameter("invalid_stream_topic")
         self._desired.discard(topic)
+        # Reselecting a topic can leave the confirmed change unchanged.
+        self._event_tags.pop(topic, None)
 
     def begin(self, *, now_ms: int) -> StreamSession:
         """Start a local generation. A prior disconnect consumes one retry slot."""
@@ -209,14 +222,32 @@ class SubscriptionState:
             raise InvalidParameter("invalid_subscription_ack")
         if accepted:
             self._confirmed = change
+            self._event_tags.clear()
         self._pending = None
 
     def is_current(self, change: SubscriptionChange, topic: Topic) -> bool:
-        """Check a locally tagged event against the latest confirmed revision."""
+        """Check membership now. For queued events, pair tag_event with is_current_event."""
         return (
             self._confirmed is not None and change is self._confirmed and type(topic) is Topic
             and topic in self._desired and topic in change._members
             and (self._pending is None or topic in self._pending._members)
+        )
+
+    def tag_event(self, change: SubscriptionChange, topic: Topic) -> StreamEventTag | None:
+        """At enqueue time, return a local tag only for a currently eligible topic."""
+        if not self.is_current(change, topic):
+            return None
+        tag = self._event_tags.get(topic)
+        if tag is None:
+            tag = StreamEventTag(change, topic)
+            self._event_tags[topic] = tag
+        return tag
+
+    def is_current_event(self, tag: StreamEventTag | None) -> bool:
+        """At dequeue time, require continuous selection and the original tag object."""
+        return (
+            type(tag) is StreamEventTag and self.is_current(tag.change, tag.topic)
+            and self._event_tags.get(tag.topic) is tag
         )
 
     def disconnect(self, session: StreamSession, *, now_ms: int) -> StreamGap:
@@ -232,6 +263,7 @@ class SubscriptionState:
         return self._last_gap
 
     def _invalidate(self) -> None:
+        self._event_tags.clear()
         self._pending = None
         self._confirmed = None
         self._session = None
