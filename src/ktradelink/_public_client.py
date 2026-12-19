@@ -871,6 +871,11 @@ class BrokerClient:
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         received = DeliveryState.RESPONSE_RECEIVED
         _require_bound_response(request, response)
+        # A mismatched transaction cannot authorize a cache change, even if
+        # its HTTP 200 body looks like a documented authentication failure.
+        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
+                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
+            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         try:
             text = response.json_text
         except _transport.TransportError:
@@ -890,18 +895,14 @@ class BrokerClient:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+            symbol=plan.symbol if isinstance(plan, (QuoteRequestPlan, OrderBookRequestPlan)) else None,
             order_book=type(plan) is OrderBookRequestPlan,
-            quote_api_matched=response.quote_api_matched,
         )
         if status_result is not None:
             failure, drop_token = status_result
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
-        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
-                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
-            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:

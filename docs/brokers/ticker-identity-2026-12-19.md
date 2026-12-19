@@ -81,11 +81,24 @@ identify those pages. Compare the complete header value with the expected
 TR for the method. Discard the value. For KIS, compare `tr_id` when present.
 Requiring a KIS response header is not supported by the evidence reviewed.
 
+The public client binds each token and quote response to the exact request
+object that it sent. Even a transport-attested token from another request
+with identical credentials cannot populate the cache for this call.
+For KIS and Kiwoom ticker and book reads, validate the transaction header
+before interpreting HTTP-200 body errors. A mismatched header or conflicting
+symbol cannot revoke a token. A KIS success status alongside a
+[known failure code](../decisions/0017-broker-body-error-mapping.md) also
+fails without returning a price or changing the lease.
+
 The public client additionally requires a matching KIS or Kiwoom ticker
 symbol on success. This is a conservative SDK constraint even where the
 field is optional in the guide. It can reject otherwise valid responses.
-The order book does not gain a symbol echo requirement. Neither method
-infers a venue from an API ID. Error envelopes are classified first.
+The [book evidence](order-book-evidence-2026-11-05.md) establishes no
+symbol echo requirement. As a local consistency check, reject an unexpected
+`output1.stck_shrn_iscd` (KIS) or root `stk_cd` (Kiwoom) that contradicts
+the request, including a non-string value. Absence remains acceptable.
+Matching these optional extra fields does not establish book provenance.
+Neither method infers a venue from an API ID.
 
 For Kiwoom ticker price strings, the SDK separates signed zero from other
 signed decimal values in diagnostics. It accepts neither as an unsigned

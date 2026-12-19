@@ -17,6 +17,7 @@ from ktradelink.errors import DeliveryState, ResponseSchemaError
     ("quote_symbol_unverified", "check_response_source"),
     ("token_response_unbound", "check_response_source"),
     ("quote_response_unbound", "check_response_source"),
+    ("quote_status_conflict", "check_response_source"),
     ("broker_rate_limit_exceeded", "check_request_budget"),
     ("local_rate_limit", "check_request_budget"),
     ("native_decoder_unavailable", "check_native_install"),

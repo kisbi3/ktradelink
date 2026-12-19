@@ -63,6 +63,11 @@ _KIWOOM_BODY_CODES: dict[int, BodyErrorDecision] = {
 }
 
 
+def kis_quote_failure(code: object) -> BodyErrorDecision | None:
+    """Look up only documented KIS failures, including on a contradictory success."""
+    return _KIS_BODY_CODES.get(code) if type(code) is str else None
+
+
 def classify_quote_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision:
@@ -73,10 +78,7 @@ def classify_quote_body_error(
     dropping the cached token or leaking upstream text.
     """
     if broker == "kis":
-        code = root.get("msg_cd")
-        if type(code) is str:
-            return _KIS_BODY_CODES.get(code, _DEFAULT_REJECTION)
-        return _DEFAULT_REJECTION
+        return kis_quote_failure(root.get("msg_cd")) or _DEFAULT_REJECTION
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is int:  # excludes bool
