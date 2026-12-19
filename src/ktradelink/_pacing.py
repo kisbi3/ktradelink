@@ -4,7 +4,7 @@ import threading
 from time import monotonic_ns
 
 # See docs/brokers/market-data-controls-2026-12-19.md. No global quota claim.
-_QUOTE_MS = {"kis": 56, "kiwoom": 334, "ls": 100, "db": 200, "toss": 67}
+_QUOTE_MS = {"kis": 56, "kiwoom": 334, "ls": 100, "db": 200, "toss": 67, "meritz": 100}
 
 
 def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str, int]:

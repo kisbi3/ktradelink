@@ -1,9 +1,9 @@
 """Private, explicit opt-in HTTPS wire transport; no automatic broker access.
 
-This module can assemble KIS/Kiwoom/LS/DB/Toss *candidate* token/quote
+This module can assemble KIS/Kiwoom/LS/DB/Toss/Meritz *candidate* token/quote
 requests from publisher evidence, but actual broker contract/provenance is
 NOT verified.
-Meritz stays blocked.
+Meritz requires an operator-supplied device field and supports ticker reads only.
 Network I/O is disabled by default and never exercised in CI. No redirects,
 proxies, retries, account calls or orders. Not a public fetch_ticker adapter.
 """
@@ -108,8 +108,12 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-# Meritz stays out: every Meritz error is HTTP 500 and its quote needs a MAC.
-_SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss"))
+_SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
+
+
+def _check_device(broker: str, pair: CredentialPair) -> None:
+    if (broker == "meritz") != (pair.meritz_mac_address is not None):
+        _reject(TransportFailure.EVIDENCE_MISSING)
 
 
 def _token_wire(
@@ -125,6 +129,7 @@ def _token_wire(
     """
     fields: tuple[tuple[str, str], ...]
     body: bytes | None
+    _check_device(auth.broker, pair)
     key_name, secret_name = auth.credential_field_names
     if auth.broker in ("kis", "kiwoom") and auth.token_request_format == "json":
         body = json.dumps({
@@ -133,8 +138,11 @@ def _token_wire(
             secret_name: pair.client_secret,
         }, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
         return body, (("content-type", "application/json;charset=UTF-8"),)
-    if (auth.broker in ("ls", "db") and auth.token_request_format == "form"
-            and auth.scope == "oob"):
+    if auth.token_request_format == "form" and (
+        (auth.broker in ("ls", "db") and auth.scope == "oob")
+        or (auth.broker == "meritz" and auth.scope == "login"
+            and (key_name, secret_name) == ("client_id", "client_secret"))
+    ):
         fields = (
             ("grant_type", "client_credentials"),
             (key_name, pair.client_key),
@@ -340,6 +348,7 @@ class WireRequest:
         # Validate the entire wire shape, not only its destination. No arbitrary
         # Host/framing headers, alternate symbols, or unrelated secret payloads.
         pair = self.credential_snapshot.pair
+        _check_device(self.source.broker, pair)
         expected_body: bytes | None
         if isinstance(self.source, AuthRequirements):
             if self.bearer_lease is not None or self.token_cache is not None:
@@ -355,6 +364,10 @@ class WireRequest:
             )
             if self.source.broker == "kis":
                 expected_headers += (("appkey", pair.client_key), ("appsecret", pair.client_secret))
+            if self.source.broker == "meritz":
+                if type(self.source) is not QuoteRequestPlan or pair.meritz_mac_address is None:
+                    _reject(TransportFailure.EVIDENCE_MISSING)
+                expected_headers += (("mac_address", pair.meritz_mac_address),)
             expected_body = (self.source.json_body.encode("utf-8")
                              if self.source.json_body is not None else None)
         if self.body != expected_body or self.headers != expected_headers:
@@ -435,6 +448,7 @@ def build_quote_request(
     if (identity.broker, identity.environment) != (plan.broker, plan.environment):
         _reject(TransportFailure.INVALID_REQUEST)
     credential = provider.load(identity)
+    _check_device(plan.broker, credential.pair)
     lease = tokens.get(provider, identity, now_ms=now_ms)
     if lease.snapshot is not credential:
         _reject(TransportFailure.INVALID_REQUEST)
@@ -443,6 +457,11 @@ def build_quote_request(
         _reject(TransportFailure.TOKEN_UNAVAILABLE)
     headers = list(plan.public_headers)
     headers.append(("authorization", f"Bearer {lease.access_token}"))
+    if plan.broker == "meritz":
+        device = credential.pair.meritz_mac_address
+        if device is None or type(plan) is not QuoteRequestPlan:
+            _reject(TransportFailure.EVIDENCE_MISSING)
+        headers.append(("mac_address", device))
     if plan.broker == "kis":
         headers.extend((
             ("appkey", credential.pair.client_key),
@@ -513,6 +532,8 @@ def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) 
         return None
     pair = request.credential_snapshot.pair
     secrets = [pair.client_key, pair.client_secret]
+    if pair.meritz_mac_address is not None:
+        secrets.append(pair.meritz_mac_address)
     if request.bearer_lease is not None:
         secrets.append(request.bearer_lease.access_token)
     try:
