@@ -158,6 +158,33 @@ def test_unknown_outcome_never_becomes_execution_and_cancellation_preserves_fill
     assert replace(unknown, status=OrderStatus.FILLED).cumulative_filled is None
 
 
+@pytest.mark.parametrize("action", ["amend", "cancel"])
+@pytest.mark.parametrize("status", [OrderStatus.REJECTED, OrderStatus.UNKNOWN])
+def test_change_request_report_does_not_rewrite_partial_target(action, status):
+    partial = OrderReport(ref=TARGET, status=OrderStatus.PARTIALLY_FILLED, ordered=9,
+                          cumulative_filled=3, remaining=6)
+    options = dict(order_type="limit", limit_price=Decimal("12.30")) if action == "amend" else {}
+    intent = OrderIntent(ref=REF, action=action, quantity=4, target=TARGET, **options)
+    change = OrderReport(ref=intent.ref, status=status)
+    assert change.ref != partial.ref and partial.ref == intent.target
+    assert (change.ordered, change.cumulative_filled, change.remaining) == (None, None, None)
+    assert (partial.status, partial.cumulative_filled, partial.remaining) == (
+        OrderStatus.PARTIALLY_FILLED, 3, 6,
+    )
+
+
+@pytest.mark.parametrize("status", [OrderStatus.AMENDED, OrderStatus.CANCELLED])
+@pytest.mark.parametrize("remaining", [None, 0, 2])
+def test_reported_change_preserves_only_observed_quantities(status, remaining):
+    report = OrderReport(ref=TARGET, status=status, ordered=9, cumulative_filled=3,
+                         remaining=remaining)
+    assert report.status is status and report.cumulative_filled == 3
+    assert report.remaining == remaining
+    assert replace(report, cumulative_filled=None).cumulative_filled is None
+    with pytest.raises(kt.InvalidParameter, match="reported_shares_exceed_order"):
+        replace(report, remaining=7)
+
+
 @pytest.mark.parametrize(("status", "ordered", "filled", "left"), [
     ("filled", 5, 5, 0), (OrderStatus.FILLED, 1, 0, 0), (OrderStatus.FILLED, 5, 4, 0),
     (OrderStatus.FILLED, 5, None, 1), (OrderStatus.PARTIALLY_FILLED, 5, 5, None),

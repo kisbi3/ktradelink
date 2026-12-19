@@ -25,6 +25,12 @@ python tools/check_connection.py --broker kiwoom --environment paper --json
 ```
 
 Windows PowerShell에서는 활성화 명령으로 `.venv\Scripts\Activate.ps1`을 사용합니다.
+설치 후 `python -m pytest -q tests/test_offline_guides.py`로 문서 예제
+8개를 확인할 수 있습니다. 네이티브 모듈이 없으면 기본 6개사 현재가 재생
+예제 한 건만 건너뜁니다. 해당 예제에서는 여섯 줄 모두 첫 열이
+`simulation`이고 마지막 두 열이 `005930 71000`입니다. 나머지 예제는
+네트워크 차단과 모델 상태를 단언문으로 검사합니다.
+
 `python tools/check_connection.py --json > preflight.jsonl`로 각 조합의 결과만
 남길 수 있습니다. 원본 요청이나 응답은 기록하지 않습니다. 도구는 별도 프로세스로
 실행하세요. CLI는 소켓을 차단합니다. 각 점검용 클라이언트에는 전용 가짜 HTTPS 연결을

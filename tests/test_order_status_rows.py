@@ -24,6 +24,14 @@ def test_query_success_and_zero_remaining_are_not_final_order_status():
     assert missing.status is OrderStatus.UNKNOWN
 
 
+@pytest.mark.parametrize("filled,left", [("2", "3"), ("2", None), (None, "0"), ("5", "0")])
+def test_kis_quantity_patterns_do_not_create_amend_cancel_or_fill_status(filled, left):
+    report = kis_daily_report(**dict(KIS_ROW, rmn_qty=left, tot_ccld_qty=filled))
+    assert report.status is OrderStatus.UNKNOWN
+    assert report.cumulative_filled == (None if filled is None else int(filled))
+    assert report.remaining == (None if left is None else int(left))
+
+
 def test_receipt_does_not_infer_any_fills():
     report = kiwoom_unfilled_report(**KIWOOM_ROW)
     assert report.ref is KIWOOM and report.status is OrderStatus.RECEIVED

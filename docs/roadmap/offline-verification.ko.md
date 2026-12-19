@@ -1,14 +1,24 @@
 # 증권사 접속 전 SDK 검증 계획
 
-**먼저 할 일은 네이티브 모듈의 버전 오류 처리와 값 모델 명세를 바로잡는 것이다.**
-두 문제 모두 키나 증권사 응답 없이 재현할 수 있다. 이후에는 같은 합성 입력을
-다른 실행 환경과 부하 조건에 적용해 SDK가 일관되게 동작하는지 확인한다.
+**네이티브 버전 오류 처리와 값 모델 명세는 [#77](https://github.com/kisbi3/ktradelink/pull/77)에서
+수정했다.** 아래 P0~P2 표는 최초 계획과 당시 재현 근거를 보존한다.
+후속 검증에는 키 없이 실행한 예제, 모의 전송, 설치와 부하 측정을 사용했다.
 
 이 계획은 [PR #75](https://github.com/kisbi3/ktradelink/pull/75)를 병합한
 [`main`의 `0b35c08`](https://github.com/kisbi3/ktradelink/commit/0b35c0804ec5c7799767a11de660560097327d4d)을
 기준으로 한다. P0부터 P2까지는 권장 작업 순서다. 이슈의 결함 심각도와는
 구분한다. 최신 구현 상태는 [SDK 준비 #58](https://github.com/kisbi3/ktradelink/issues/58)과
 [인증·시세 검증 #17](https://github.com/kisbi3/ktradelink/issues/17)에서 추적한다.
+
+## 병합으로 확보한 근거와 남은 확인 사항
+
+| 이슈 | 확인한 근거 | 추가로 필요한 근거 |
+| --- | --- | --- |
+| [#9](https://github.com/kisbi3/ktradelink/issues/9) · [#14](https://github.com/kisbi3/ktradelink/issues/14) | [#50](https://github.com/kisbi3/ktradelink/pull/50)의 날짜 경계·시간대, [#77](https://github.com/kisbi3/ktradelink/pull/77)의 모델·문자열·버전 검사, [#78](https://github.com/kisbi3/ktradelink/pull/78)의 소스 재빌드와 설치 검사 | 매매 정지일 가격은 증권사별 응답 근거가 필요하다. 네이티브 설명에 결합 문자를 쓸 때는 [허용 규칙](../decisions/0005-rust-core-python-foundation.md)을 확인한다. |
+| [#3](https://github.com/kisbi3/ktradelink/issues/3) · [#12](https://github.com/kisbi3/ktradelink/issues/12) | [#77](https://github.com/kisbi3/ktradelink/pull/77)의 출력 검사, [#75](https://github.com/kisbi3/ktradelink/pull/75)의 현재가 측정, [#78](https://github.com/kisbi3/ktradelink/pull/78)의 [CI 정책](../contributing/offline-ci.md)과 [호가 부하 측정](../usage/benchmarks.md#synthetic-book-bursts-on-windows) | 저장소 보호 설정과 별도 TLS·전송 비용은 이 검사로 확인할 수 없다. |
+| [#17](https://github.com/kisbi3/ktradelink/issues/17) · [#56](https://github.com/kisbi3/ktradelink/issues/56) | [#57](https://github.com/kisbi3/ktradelink/pull/57)의 조회 엔진, [#65](https://github.com/kisbi3/ktradelink/pull/65)의 응답 길이, [#67](https://github.com/kisbi3/ktradelink/pull/67)의 거부 응답 검증, [#78](https://github.com/kisbi3/ktradelink/pull/78)의 동기·비동기 비교 | 합성 결과로 실제 계좌별 권한과 인증 동작을 판단할 수 없다. |
+| [#58](https://github.com/kisbi3/ktradelink/issues/58) | [#69](https://github.com/kisbi3/ktradelink/pull/69)의 계좌 페이지, [#70](https://github.com/kisbi3/ktradelink/pull/70)의 주문 참조, [#71](https://github.com/kisbi3/ktradelink/pull/71)의 구독 태그 | 자료의 실제 출처와 주문 식별, 서버 이벤트 순번·누락 복구는 미확인이다. |
+| [#2](https://github.com/kisbi3/ktradelink/issues/2) · [#5](https://github.com/kisbi3/ktradelink/issues/5) | [종목 목록 교체 규칙](../brokers/symbol-master-evidence-2026-11-05.md#local-refresh-policy-for-kis-and-kiwoom)과 [7개사 비교표](seven-broker-offline.ko.md) | 원천 자료의 갱신 주기·완전성, 신한의 최신 명세·테스트 권한, 시세 이용 조건은 별도 확인이 필요하다. |
 
 ## 기준점에서 확인한 범위
 

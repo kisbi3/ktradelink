@@ -79,6 +79,29 @@ prose, `O` file observation, `—` not found.
 | Toss | REST `GET /api/v1/stocks/all?market=` (no paging, `STOCK_ALL` 1/s) + `GET /api/v1/stocks?symbols=` ≤200 (`STOCK` 5/s) — F | `KOSPI`/`KOSDAQ`/`KR_ETC` (undefined) + US; KONEX — | `securityType` (9 values) + `isCommonShare`; ELW/SPAC — — F | `symbol` / `isinCode` / `name`; `englishName` on the detail route only — F | **yes**, documented "숫자 또는 영문·숫자 조합" (`0101N0`) — F+E | `listDate`, `delistDate`, KRX/NXT halt, liquidation, `sharesOutstanding` (issued) — F; tick/lot not in the master | `nxtSupported` (detail route) — F | "일 배치로 갱신", cache daily recommended; no as-of field — F |
 | Meritz | file: `openapi.imeritz.com/stock-info/download/{kospi,kosdaq}` → `mts_*_code.mst` (+ `all` zip); "전체 종목 조회 API는 제공되지 않으며" — P; fixed-width bytes, encoding undocumented — O | KOSPI, KOSDAQ files (+ overseas); KONEX — — P | not documented (column spec missing); FAQ order-code prefixes A/F/J — P | not documented; ISIN-shaped bytes 9–20 and a CP949 name region observed (inference) — O | **yes** — O (both files) | not in the master; per-symbol REST `ohhts_1001_001r` has tick, lot, halt, limits, listed shares — F (REST) | — | "매 영업일 자동으로 갱신"; as-of only on the HTML page; no `Last-Modified` — P+O |
 
+## Local refresh policy for KIS and Kiwoom
+
+The private `_catalog_refresh.CatalogSlot` exercises synthetic snapshots
+only. Keep a separate slot per broker, environment and board. A board
+does not establish a trading venue. The only owner serializes refresh,
+lookup and invalidation. Start a new attempt for a requested refresh,
+source revision or expiry. Invalidate on a source-context reset or close.
+The owner supplies a monotonic clock and an explicit local deadline.
+At the deadline reads return no snapshot. Neither provider documents a TTL.
+
+For a KIS fixture, require the entire board file to have been checked.
+For Kiwoom, require all requested pages and a terminal continuation state.
+Feed the staged tuple only after validating its source and completion.
+Use an independently supplied fixture count, never the length of a partial
+response as the expected count. The slot rejects an empty, mixed, duplicate,
+malformed or incomplete candidate before replacing the last good catalog.
+A failed refresh leaves the previous deadline unchanged. A superseded,
+consumed or invalidated attempt cannot publish. Completeness and counts
+are fixture inputs, with no implication that the publishers supply a count
+or that a truncated wire response can be recognized without further evidence.
+No downloads, production cache or persistence are enabled. See sections
+2.2, 2.6, 3.2 and 3.6 below for the original evidence.
+
 ## 2. KIS (한국투자증권)
 
 ### 2.1 Pinned sources
