@@ -61,15 +61,26 @@ class CredentialIdentity:
 class CredentialPair:
     """Explicit caller-supplied secrets, never printed by library repr/str."""
 
-    __slots__ = ("_client_key", "_client_secret")
+    __slots__ = ("_client_key", "_client_secret", "_meritz_mac_address")
 
-    def __init__(self, client_key: str, client_secret: str):
+    def __init__(self, client_key: str, client_secret: str, *,
+                 meritz_mac_address: str | None = None):
         for value in (client_key, client_secret):
             if (type(value) is not str or not 1 <= len(value) <= 4096
                     or any(char in value for char in "\r\n\x00")):
                 raise CredentialError(CredentialFailure.INVALID)
+        if meritz_mac_address is not None and (
+                type(meritz_mac_address) is not str or len(meritz_mac_address) != 12
+                or any(c not in "0123456789ABCDEF" for c in meritz_mac_address)):
+            raise CredentialError(CredentialFailure.INVALID)
+        self._meritz_mac_address = meritz_mac_address
         self._client_key = client_key
         self._client_secret = client_secret
+
+    @property
+    def meritz_mac_address(self) -> str | None:
+        """Explicit device identifier, never inferred from this host."""
+        return self._meritz_mac_address
 
     @property
     def client_key(self) -> str:
@@ -270,7 +281,7 @@ class InMemoryTokenCache:
                 missing = True
             else:
                 missing = False
-        if missing:
+        if missing or lease is None:
             raise CredentialError(CredentialFailure.TOKEN_MISSING)
         return lease
 

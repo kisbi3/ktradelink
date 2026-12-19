@@ -41,7 +41,7 @@ use `live` as a local request-plan label. No environment is contacted.
 | `brokers.<name>.decode` | Decode a prebuilt JSON string via the private Python wrapper, Rust decoder and PyO3 binding into a Python `Ticker`. |
 | `brokers.<name>.sim_first` | Construct a fresh simulator and request plan, issue one fake lease and read one generated quote. |
 | `brokers.<name>.sim_reuse` | Read one generated quote from a primed simulator with a valid fake lease. |
-| `brokers.<name>.token_build` | Construct a [token request](../brokers/six-broker-quote-request-auth.md) using synthetic credentials. Meritz has no enabled builder and omits this field. |
+| `brokers.<name>.token_build` | Construct a [token request](../brokers/six-broker-quote-request-auth.md) using synthetic credentials. All six builders use synthetic inputs, including the explicit Meritz device field. |
 | `cache.replace` | Replace a long-lived synthetic lease for one fixed Kiwoom paper identity in `InMemoryTokenCache` with elapsed-time checks enabled. |
 | `cache.hit` | Look up the same valid lease with a minimum remaining lifetime of 60 seconds. |
 
@@ -87,6 +87,7 @@ per-process statistics, in microseconds. Fixtures and work differ by broker.
 | Toss | 8.07 | 8.78 | 42.33 | 33.40 | 14.69 |
 | Meritz | 8.36 | 8.73 | 42.20 | 33.78 | unavailable |
 
+Meritz had no enabled token builder at this historical revision. Current runs include it.
 The separate synthetic cache measured 1.061 µs for a hit and 2.203 µs for
 replacement at p50. These are local processing times with no broker IO.
 Scheduling noise is visible in the tails. Use this as a reproducibility

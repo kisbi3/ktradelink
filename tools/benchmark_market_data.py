@@ -104,16 +104,17 @@ def _broker_costs(broker: str, samples: int, warmup: int) -> dict:
         "sim_first": _measure(first_read, partial(valid_read, issues=1), samples, warmup),
         "sim_reuse": _measure(hot.read, partial(valid_read, issues=0), samples, warmup),
     }
-    # Meritz has a private offline decoder only. No token wire is permitted.
-    if broker != "meritz":
-        identity = CredentialIdentity(broker, "live", "benchmark")
-        provider = InMemoryCredentialProvider()
-        provider.put(identity, CredentialPair("SYNTHETIC_KEY", "SYNTHETIC_SECRET"))
-        costs["token_build"] = _measure(
-            partial(build_token_request, identity, provider),
-            lambda req: req.purpose == "token" and req.source.broker == broker,
-            samples, warmup,
-        )
+    identity = CredentialIdentity(broker, "live", "benchmark")
+    provider = InMemoryCredentialProvider()
+    provider.put(identity, CredentialPair(
+        "SYNTHETIC_KEY", "SYNTHETIC_SECRET",
+        meritz_mac_address="0" * 12 if broker == "meritz" else None,
+    ))
+    costs["token_build"] = _measure(
+        partial(build_token_request, identity, provider),
+        lambda req: req.purpose == "token" and req.source.broker == broker,
+        samples, warmup,
+    )
     return costs
 
 

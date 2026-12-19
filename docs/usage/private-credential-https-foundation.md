@@ -93,14 +93,14 @@ which puts a redacted gateway status code and message into
 default.
 
 A production real HTTPS client would need a **separate reviewed authorization**
-and explicit opt-in. Even then, only five broker token request/response candidates
+and explicit opt-in. Even then, six broker token request/response candidates
 are currently encoded from publisher evidence; their real/paper acceptance is
 unverified. LS (ADR 0010) uses a form token body and the t1102 quote. DB and
 Toss (ADR 0015) use form token bodies and their PRICE / prices quotes. Meritz
-remains blocked for real WireRequests. KIS
+requires [explicit device input](../brokers/meritz-ticker-2026-12-19.md) for its ticker. KIS
 quote planner still uses older lowercase query keys while newer sample shows
 uppercase; no gateway acceptance has been demonstrated. Responses are raw and
-untrusted; the SDK does not map them into a public Ticker or infer exchange/time.
+untrusted; the transport alone cannot establish exchange or time provenance.
 
 ### Failure semantics
 

@@ -8,7 +8,7 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
 > **Pre-alpha.** Four experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
-> covers KIS, Kiwoom, LS, DB and Toss. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
+> covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
 > covers KIS, Kiwoom and DB on KRX, plus explicit Toss composite books.
 > [`load_markets`](docs/usage/market-data-controls.md) provides active Toss
 > listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
@@ -24,11 +24,15 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
 ## First offline check
 
+[6개사 로컬 시세 재생 가이드](docs/usage/six-brokers.ko.md) shows how to use
+`ktradelink.simulation.connect` with a synthetic ticker or typed local frames.
+The simulation client takes no credentials and cannot send requests.
+
 [한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [API guide](docs/usage/README.md)
 
 From a checkout with the matching [native module](docs/usage/rust-core-foundation.md)
-installed, run `python tools/check_connection.py`. It exercises seven synthetic
-ticker routes and checks five blocked configurations. No keys are needed.
+installed, run `python tools/check_connection.py`. It exercises eight synthetic
+ticker routes and checks four blocked configurations. No keys are needed.
 Use `--broker kiwoom --environment paper --json` for one offline result.
 The tool cannot contact a gateway.
 
@@ -90,7 +94,7 @@ flowchart TB
         Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
     end
 
-    Broker["Broker REST gateways (KIS, Kiwoom, LS, DB, Toss)"]
+    Broker["Broker REST gateways (KIS, Kiwoom, LS, DB, Toss, Meritz)"]
 
     subgraph PYO3["PyO3 bridge (bindings/python)"]
         Bridge["_ktradelink_native extension"]

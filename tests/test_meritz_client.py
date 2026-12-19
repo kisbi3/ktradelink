@@ -1,0 +1,158 @@
+"""Public client tests with a fake TLS boundary and no real device or account."""
+
+import json
+import pickle
+import uuid
+from decimal import Decimal
+
+import pytest
+
+import ktradelink as kt
+from ktradelink import _https_transport as wire
+from ktradelink.diagnostics import diagnose
+from tests.test_meritz_wire import DEVICE, TOKEN
+from tests.test_public_fetch_ticker import Clock, body, connection, serve
+
+QUOTE = {"rsp_cd": "0000", "data": {"shrn_iscd": "005930", "stck_prpr": 71000, "acml_vol": 0}}
+MESSAGE = "UPSTREAM_PRIVATE_SAMPLE"
+
+
+def credentials(device=DEVICE):
+    return kt.Credentials("TEST_KEY", "TEST_SECRET", meritz_mac_address=device)
+
+
+def client(**kw):
+    return kt.connect("meritz", environment="live", credentials=credentials(), allow_network=True,
+                      accept_unverified=True, **kw)
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def reject(*args, **kwargs):
+        pytest.fail("unexpected network or device discovery")
+    monkeypatch.setattr(uuid, "getnode", reject)
+    monkeypatch.setattr("http.client.HTTPSConnection", reject)
+
+
+@pytest.fixture
+def ready(monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+
+
+def clean(error):
+    assert error.__cause__ is None and error.__context__ is None
+    rendered = repr((error, vars(error), diagnose(error)))
+    for marker in (DEVICE, "TEST_KEY", "TEST_SECRET", TOKEN["access_token"], MESSAGE):
+        assert marker not in rendered
+
+
+def test_no_discovery_or_network_by_default():
+    with kt.connect("meritz", environment="live", credentials=credentials(None)) as c:
+        with pytest.raises(kt.NetworkDisabled):
+            c.fetch_ticker("005930")
+    with pytest.raises(kt.UnsupportedCapability, match="meritz_explicit_device_required"):
+        kt.connect("meritz", environment="live", credentials=credentials(None),
+                   allow_network=True, accept_unverified=True)
+    with pytest.raises(kt.UnsupportedCapability, match="unverified_capability_not_acknowledged"):
+        kt.connect("meritz", environment="live", credentials=credentials(), allow_network=True)
+    with pytest.raises(kt.UnsupportedCapability):
+        kt.connect("meritz", environment="paper", credentials=credentials())
+    with pytest.raises(kt.InvalidParameter, match="device_only_for_meritz"):
+        kt.connect("ls", environment="live", credentials=credentials())
+    with pytest.raises(kt.InvalidParameter) as failure:
+        credentials(MESSAGE)
+    clean(failure.value)
+    assert DEVICE not in repr(credentials())
+    with pytest.raises(TypeError):
+        pickle.dumps(credentials())
+
+
+def test_real_decoder_get_only_with_pinned_origin_and_reuse(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    token, first, second = (connection(data=body(r)) for r in [TOKEN, QUOTE, QUOTE])
+    factory = serve(monkeypatch, token, first, second)
+    with client(deadline_ms=5000) as c:
+        for _ in range(2):
+            result = c.fetch_ticker("005930")
+            assert result.last == Decimal("71000") and result.volume == 0
+            assert (result.broker, result.venue, result.symbol) == ("meritz", "KRX", "005930")
+            assert DEVICE not in repr((c, result))
+        with pytest.raises(kt.UnsupportedCapability):
+            c.fetch_order_book("005930")
+    assert factory.call_count == 3
+    for call in factory.call_args_list:
+        assert call.args == ("openapi.imeritz.com",)
+        assert call.kwargs["port"] == 9443 and call.kwargs["context"].check_hostname
+    assert DEVICE not in str(token.request.call_args)
+    for q in [first, second]:
+        assert q.request.call_args.args == ("GET", "/market/v1/prices?mrkt_div_code=J&iscd=005930")
+        assert q.request.call_args.kwargs["headers"] == {
+            "authorization": "Bearer " + TOKEN["access_token"], "mac_address": DEVICE,
+        }
+
+
+@pytest.mark.parametrize("status", [500, 200])
+@pytest.mark.parametrize("code,kind,drop", [
+    ("EGW00121", kt.AuthenticationError, True), ("EGW00123", kt.AuthenticationError, True),
+    ("EGW00200", kt.RateLimitExceeded, False), ("ZZZ99999", kt.BrokerRejected, False),
+])
+def test_rejections_never_retry_or_expose_values(monkeypatch, ready, code, kind, drop, status):
+    rejection = {"rsp_cd": code, "rsp_msg": MESSAGE + DEVICE}
+    factory = serve(monkeypatch, connection(data=body(TOKEN)), connection(status, body(rejection)))
+    c = client(deadline_ms=5000)
+    with pytest.raises(kind) as failed:
+        c.fetch_ticker("005930")
+    clean(failed.value)
+    assert failed.value.stage == "quote"
+    assert failed.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert factory.call_count == 2
+    assert bool(c._reusable_token()) is not drop
+
+
+@pytest.mark.parametrize("payload", [
+    b"NOT JSON", b'{"rsp_cd":"EGW00123","rsp_cd":"EGW00121"}',
+    b'{"rsp_cd":"EGW00121","data":{}}', b'{"rsp_cd":"0000"}', b'{"rsp_cd":123}',
+    b"X" * (wire.MAX_RESPONSE_BYTES + 1),
+])
+def test_untrusted_500_envelope_cannot_select_auth_failure(monkeypatch, ready, payload):
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(500, payload))
+    c = client()
+    with pytest.raises(kt.BrokerUnavailable) as failed:
+        c.fetch_ticker("005930")
+    clean(failed.value)
+    assert c._reusable_token()
+
+
+def test_meritz_token_error_never_continues_to_quote(monkeypatch, ready):
+    error = {"rsp_cd": "EGW00200", "rsp_msg": MESSAGE}
+    factory = serve(monkeypatch, connection(500, body(error)))
+    with pytest.raises(kt.RateLimitExceeded) as caught:
+        client().fetch_ticker("005930")
+    clean(caught.value)
+    assert caught.value.stage == "token" and factory.call_count == 1
+
+
+def test_timeout_after_parsed_meritz_expiry_drops_token(monkeypatch, ready):
+    ticks = Clock(1_000_000)
+    monkeypatch.setattr(wire, "_elapsed_ns", ticks)
+    rejection = connection(500, body({"rsp_cd": "EGW00123"}))
+    rejection.close.side_effect = lambda: setattr(ticks, "now", ticks.now + 1_000_000_000)
+    serve(monkeypatch, connection(data=body(TOKEN)), rejection)
+    c = client(deadline_ms=1000)
+    with pytest.raises(kt.TransportError, match="deadline_exceeded"):
+        c.fetch_ticker("005930")
+    assert not c._reusable_token()
+
+
+@pytest.mark.parametrize("change", [
+    {"shrn_iscd": ""}, {"shrn_iscd": None}, {"shrn_iscd": "000660"}, {"shrn_iscd": MESSAGE},
+    {"stck_prpr": "-71000"}, {"stck_prpr": 100.2},
+])
+def test_unverified_success_never_becomes_a_ticker(monkeypatch, change):
+    pytest.importorskip("_ktradelink_native")
+    data = json.loads(body(QUOTE))
+    data["data"].update(change)
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(data)))
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        client().fetch_ticker("005930")
+    clean(caught.value)

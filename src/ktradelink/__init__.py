@@ -1,9 +1,10 @@
 """KTradeLink: a future unified Python interface for Korean securities brokers.
 
 Experimental KRX candidates include ``fetch_ticker`` for KIS, Kiwoom, LS,
-DB and Toss, ``fetch_order_book`` for KIS, Kiwoom and DB, and bounded adjusted
+DB, Toss and Meritz, ``fetch_order_book`` for KIS, Kiwoom and DB, and bounded adjusted
 ``fetch_ohlcv`` for Kiwoom. Toss adds explicit composite depth and board listings.
-Tests use synthetic inputs and mocked HTTPS.
+Tests use synthetic inputs and mocked HTTPS. The separate simulation module
+replays local data with no credential or network path.
 Live and paper gateways remain unverified.
 Network access is off by default. There are no account, order or streaming
 operations.

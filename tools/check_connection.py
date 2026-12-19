@@ -20,7 +20,7 @@ from ktradelink.models import Ticker
 # acquire an explicit synthetic case before it can pass this check.
 _ROUTES = {
     "kis": ("paper", "live"), "kiwoom": ("paper", "live"),
-    "ls": ("live",), "db": ("live",), "toss": ("live",), "meritz": (),
+    "ls": ("live",), "db": ("live",), "toss": ("live",), "meritz": ("live",),
 }
 _OFFSET = timezone(timedelta(hours=9))  # synthetic KIS clock only
 _NOW = int(datetime(2026, 12, 1, tzinfo=_OFFSET).timestamp() * 1000)
@@ -30,12 +30,14 @@ _TOKENS: dict[str, dict[str, object]] = {
     "ls": dict(access_token="SYNTHETIC", expires_in=86400, scope="oob"),
     "db": dict(access_token="SYNTHETIC_DB_PROBE", expires_in=86400, scope="oob"),
     "toss": dict(access_token="SYNTHETIC", expires_in=86400),
+    "meritz": dict(access_token="SYNTHETIC", scope="login", expires_in="3600"),
 }
 _QUOTES = {
     "kis": dict(rt_cd="0", output=dict(stck_shrn_iscd="005930", stck_prpr="71000", acml_vol="0")),
     "kiwoom": dict(return_code=0, stk_cd="005930", cur_prc="71000", trde_qty="0"),
     "ls": dict(rsp_cd="00000", t1102OutBlock=dict(shcode="005930", price=71000, volume=0)),
     "db": dict(rsp_cd="00000", Out=dict(Prpr="71000")),
+    "meritz": dict(rsp_cd="0000", data=dict(shrn_iscd="005930", stck_prpr=71000, acml_vol=0)),
     "toss": dict(result=[dict(symbol="005930", lastPrice="71000", currency="KRW")]),
 }
 
@@ -85,7 +87,10 @@ def _check(broker: str, environment: str) -> str:
         patch.object(wire, "http", http),
         patch.object(wire, "_wall_clock_ms", lambda: _NOW),
         kt.connect(
-            broker, environment=environment, credentials=kt.Credentials("SYNTHETIC", "SYNTHETIC"),
+            broker, environment=environment, credentials=kt.Credentials(
+                "SYNTHETIC", "SYNTHETIC",
+                meritz_mac_address="0" * 12 if broker == "meritz" else None,
+            ),
             allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
             kis_expiry_timezone=_OFFSET if broker == "kis" else None,
             db_production_key_acknowledged=broker == "db",

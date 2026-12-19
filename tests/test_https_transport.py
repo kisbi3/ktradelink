@@ -46,8 +46,8 @@ def test_token_request_is_publisher_example_json_not_query(broker):
     assert req.path==("/oauth2/tokenP" if broker=="kis" else "/oauth2/token")
 
 
-def test_meritz_token_and_quote_wire_stay_blocked():
-    # Every Meritz error is HTTP 500 and its quote needs a MAC (ADR 0015).
+def test_meritz_token_and_quote_require_explicit_device():
+    # No device detection or issuance when the operator omitted the MAC.
     p,ident,s=setup("meritz")
     with pytest.raises(TransportError) as ex:
         build_token_request(ident,p)

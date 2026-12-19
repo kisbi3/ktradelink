@@ -1,5 +1,8 @@
 # Offline ticker simulator
 
+For user-supplied market snapshots and the read-only local SDK, see
+[6개사 로컬 시세 재생](six-brokers.ko.md). This CLI focuses on fault injection.
+
 Run these commands from an [installed checkout](README.md#2-installation--offline-verification).
 The complete matrix needs the matching native extension. No key, account,
 MAC address, server, clock service or network permission is required.

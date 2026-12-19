@@ -1,9 +1,9 @@
 """Private, explicit opt-in HTTPS wire transport; no automatic broker access.
 
-This module can assemble KIS/Kiwoom/LS/DB/Toss *candidate* token/quote
+This module can assemble KIS/Kiwoom/LS/DB/Toss/Meritz *candidate* token/quote
 requests from publisher evidence, but actual broker contract/provenance is
 NOT verified.
-Meritz stays blocked.
+Meritz requires an operator-supplied device field and supports ticker reads only.
 Network I/O is disabled by default and never exercised in CI. No redirects,
 proxies, retries, account calls or orders. Not a public fetch_ticker adapter.
 """
@@ -83,6 +83,10 @@ class TransportFailure(Enum):
     LOCAL_LIMIT = "local_rate_limit"
     RATE_LIMITED = "http_rate_limited"
     SERVER = "http_server_error"
+    MERITZ_INVALID = "broker_token_rejected"
+    MERITZ_EXPIRED = "broker_token_expired"
+    MERITZ_THROTTLED = "broker_rate_limit_exceeded"
+    MERITZ_REJECTED = "broker_request_rejected"
     HTTP = "http_status_rejected"
 
 
@@ -97,7 +101,10 @@ class TransportError(RuntimeError):
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
                  diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
-        self.unauthorized = unauthorized or kind is TransportFailure.UNAUTHORIZED
+        self.unauthorized = unauthorized or kind in (
+            TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
+            TransportFailure.MERITZ_EXPIRED,
+        )
         self.kind = kind
         self.delivery = delivery
         self.diagnostic = diagnostic
@@ -108,8 +115,12 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-# Meritz stays out: every Meritz error is HTTP 500 and its quote needs a MAC.
-_SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss"))
+_SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
+
+
+def _check_device(broker: str, pair: CredentialPair) -> None:
+    if (broker == "meritz") != (pair.meritz_mac_address is not None):
+        _reject(TransportFailure.EVIDENCE_MISSING)
 
 
 def _token_wire(
@@ -125,6 +136,7 @@ def _token_wire(
     """
     fields: tuple[tuple[str, str], ...]
     body: bytes | None
+    _check_device(auth.broker, pair)
     key_name, secret_name = auth.credential_field_names
     if auth.broker in ("kis", "kiwoom") and auth.token_request_format == "json":
         body = json.dumps({
@@ -133,8 +145,11 @@ def _token_wire(
             secret_name: pair.client_secret,
         }, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
         return body, (("content-type", "application/json;charset=UTF-8"),)
-    if (auth.broker in ("ls", "db") and auth.token_request_format == "form"
-            and auth.scope == "oob"):
+    if auth.token_request_format == "form" and (
+        (auth.broker in ("ls", "db") and auth.scope == "oob")
+        or (auth.broker == "meritz" and auth.scope == "login"
+            and (key_name, secret_name) == ("client_id", "client_secret"))
+    ):
         fields = (
             ("grant_type", "client_credentials"),
             (key_name, pair.client_key),
@@ -340,6 +355,7 @@ class WireRequest:
         # Validate the entire wire shape, not only its destination. No arbitrary
         # Host/framing headers, alternate symbols, or unrelated secret payloads.
         pair = self.credential_snapshot.pair
+        _check_device(self.source.broker, pair)
         expected_body: bytes | None
         if isinstance(self.source, AuthRequirements):
             if self.bearer_lease is not None or self.token_cache is not None:
@@ -355,6 +371,10 @@ class WireRequest:
             )
             if self.source.broker == "kis":
                 expected_headers += (("appkey", pair.client_key), ("appsecret", pair.client_secret))
+            if self.source.broker == "meritz":
+                if type(self.source) is not QuoteRequestPlan or pair.meritz_mac_address is None:
+                    _reject(TransportFailure.EVIDENCE_MISSING)
+                expected_headers += (("mac_address", pair.meritz_mac_address),)
             expected_body = (self.source.json_body.encode("utf-8")
                              if self.source.json_body is not None else None)
         if self.body != expected_body or self.headers != expected_headers:
@@ -435,6 +455,7 @@ def build_quote_request(
     if (identity.broker, identity.environment) != (plan.broker, plan.environment):
         _reject(TransportFailure.INVALID_REQUEST)
     credential = provider.load(identity)
+    _check_device(plan.broker, credential.pair)
     lease = tokens.get(provider, identity, now_ms=now_ms)
     if lease.snapshot is not credential:
         _reject(TransportFailure.INVALID_REQUEST)
@@ -443,6 +464,11 @@ def build_quote_request(
         _reject(TransportFailure.TOKEN_UNAVAILABLE)
     headers = list(plan.public_headers)
     headers.append(("authorization", f"Bearer {lease.access_token}"))
+    if plan.broker == "meritz":
+        device = credential.pair.meritz_mac_address
+        if device is None or type(plan) is not QuoteRequestPlan:
+            _reject(TransportFailure.EVIDENCE_MISSING)
+        headers.append(("mac_address", device))
     if plan.broker == "kis":
         headers.extend((
             ("appkey", credential.pair.client_key),
@@ -501,6 +527,37 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
         return _TOKEN_ATTESTATIONS.get(response)
 
 
+def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
+    """Read a bounded HTTP 500 envelope. Preserve no message, device or unknown code."""
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("ambiguous response")
+        return result
+
+    try:
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+        remaining = getattr(response, "length", None)
+        if (type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES
+                or (remaining is not None and (type(remaining) is not int or remaining != 0))):
+            return TransportFailure.SERVER
+        root = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+        if (type(root) is not dict or not root.keys() <= {"rsp_cd", "rsp_msg"}
+                or type(root.get("rsp_msg", "")) is not str):
+            return TransportFailure.SERVER
+        code = root.get("rsp_cd")
+        if (type(code) is not str or not 1 <= len(code) <= 8
+                or not code.isascii() or not code.isalnum() or code == "0000"):
+            return TransportFailure.SERVER
+        return {
+            "EGW00121": TransportFailure.MERITZ_INVALID,
+            "EGW00123": TransportFailure.MERITZ_EXPIRED,
+            "EGW00200": TransportFailure.MERITZ_THROTTLED,
+        }.get(code, TransportFailure.MERITZ_REJECTED)
+    except Exception:
+        return TransportFailure.SERVER
+
+
 def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
     """Redacted status envelope of an HTTP error body; the body is discarded."""
     try:
@@ -513,6 +570,8 @@ def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) 
         return None
     pair = request.credential_snapshot.pair
     secrets = [pair.client_key, pair.client_secret]
+    if pair.meritz_mac_address is not None:
+        secrets.append(pair.meritz_mac_address)
     if request.bearer_lease is not None:
         secrets.append(request.bearer_lease.access_token)
     try:
@@ -591,6 +650,11 @@ class _Attempt:
                 return
             self._unauthorized = type(status) is int and status == 401
             self._state = DeliveryState.RESPONSE_RECEIVED
+
+    def reject_lease(self) -> None:
+        with self._lock:
+            if not self._cancelled:
+                self._unauthorized = True
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
         # An interrupted Thread.start() may have launched a worker. Exactly
@@ -897,7 +961,13 @@ class HttpsTransport:
                     failure = TransportFailure.RESPONSE
                 else:
                     failure = _http_kind(response_status)
-                    if failure is not None and self._diagnostics:
+                    if request.source.broker == "meritz" and response_status == 500:
+                        failure = _meritz_failure(response)
+                        if attempt is not None and failure in (
+                            TransportFailure.MERITZ_INVALID, TransportFailure.MERITZ_EXPIRED
+                        ):
+                            attempt.reject_lease()
+                    elif failure is not None and self._diagnostics:
                         diagnostic = _error_diagnostic(response, request)
 
             if failure is None:

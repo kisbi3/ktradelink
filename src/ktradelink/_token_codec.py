@@ -1,4 +1,4 @@
-"""Private KIS/Kiwoom/LS/DB/Toss publisher-evidence token parsing, no network I/O.
+"""Private KIS/Kiwoom/LS/DB/Toss/Meritz publisher-evidence token parsing, no network I/O.
 
 No automatic token issuance or refresh, and no unsupported broker extrapolation.
 Errors never reflect the upstream body. Parser success is NOT live validation.
@@ -231,6 +231,20 @@ def save_example_token_response(
             if len(present) != 1:
                 raise ValueError("ambiguous token lifetime field")
             lifetime_s = _ls_lifetime_seconds(present[0], payload[present[0]])
+        elif identity.broker == "meritz":
+            # The published schema uses a digit string, its example a JSON
+            # integer. Do not guess a lifetime if the field is absent.
+            if (set(payload) != {"access_token", "token_type", "scope", "expires_in"}
+                    or kind != "Bearer" or payload["scope"] != "login"):
+                raise ValueError("invalid token response")
+            access = _header_safe_token(payload["access_token"])
+            if len(access) > 1000:
+                raise ValueError("invalid token length")
+            seconds = payload["expires_in"]
+            if (type(seconds) is str and 1 <= len(seconds) <= 10 and seconds.isascii()
+                    and seconds.isdigit() and not seconds.startswith("0")):
+                seconds = int(seconds)
+            lifetime_s = _json_int_seconds(seconds, MAX_RELATIVE_LIFETIME_S)
         elif identity.broker == "db":
             # Exactly the API guide example's keys: an `rsp_cd`/`error`
             # envelope, the field table's `token`/`expire_in` names or any
