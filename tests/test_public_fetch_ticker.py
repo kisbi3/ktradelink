@@ -45,7 +45,8 @@ TOKEN_BODIES = {
     "ls": {"access_token": TOKEN, "scope": "oob", "token_type": "Bearer", "expires_in": 86400},
 }
 QUOTE_BODIES = {
-    "kis": {"rt_cd": "0", "output": {"stck_prpr": "72000", "stck_oprc": "71900",
+    "kis": {"rt_cd": "0", "output": {"stck_shrn_iscd": "005930",
+                                     "stck_prpr": "72000", "stck_oprc": "71900",
                                      "stck_hgpr": "72400", "stck_lwpr": "71600",
                                      "acml_vol": "15"}},
     "kiwoom": {"return_code": 0, "stk_cd": "005930", "cur_prc": "72000", "open_pric": "71900",
@@ -121,6 +122,7 @@ def connection(status=200, data=b"{}", **failures):
     conn.getresponse.return_value.status = status
     conn.getresponse.return_value.read.return_value = data
     conn.getresponse.return_value.length = None
+    conn.getresponse.return_value.getheader.side_effect = {"api-id": "ka10001"}.get
     for name, error in failures.items():
         getattr(conn, name).side_effect = error
     return conn
@@ -396,7 +398,8 @@ def test_kis_sends_an_alphanumeric_symbol_verbatim(symbol, clock, monkeypatch, n
     # Whether the inquire-price route accepts one is NOT verified; this only
     # proves the symbol reaches the request unchanged and the result keeps it.
     token_conn = connection(data=token_body("kis"))
-    quote_conn = connection(data=quote_body("kis"))
+    output = dict(QUOTE_BODIES["kis"]["output"], stck_shrn_iscd=symbol)
+    quote_conn = connection(data=quote_body("kis", output=output))
     serve(monkeypatch, token_conn, quote_conn)
     ticker = client("kis").fetch_ticker(symbol)
     assert (ticker.symbol, ticker.venue, ticker.broker) == (symbol, "KRX", "kis")
@@ -805,8 +808,8 @@ def test_malformed_quote_bodies_are_schema_errors(data, reason, clock, monkeypat
      "shcode: AmbiguousSymbol"),
     ("ls", {"rsp_cd": "00000", "t1102OutBlock": {"shcode": "005930", "price": -1}},
      "price: InvalidPrice"),
-    ("kiwoom", {"return_code": 0, "cur_prc": "-72000"}, "cur_prc: InvalidPrice"),
-    ("kis", {"rt_cd": "0", "output": {"stck_prpr": UPSTREAM}}, "stck_prpr: InvalidPrice"),
+    ("kiwoom", {"return_code": 0, "stk_cd": "005930", "cur_prc": UPSTREAM}, "cur_prc: InvalidPrice"),
+    ("kis", {"rt_cd": "0", "output": {"stck_prpr": UPSTREAM, "stck_shrn_iscd": "005930"}}, "stck_prpr: InvalidPrice"),
     ("kis", {"rt_cd": "0", "output": []}, "output: InvalidEnvelope"),
 ])
 def test_decoder_rejections_expose_only_the_static_field_and_kind(
@@ -921,3 +924,58 @@ def test_explicit_null_status_is_malformed_not_missing(broker, field, clock, mon
         client(broker).fetch_ticker("005930")
     assert (caught.value.reason, caught.value.stage) == ("quote_status_invalid", "quote")
     assert caught.value.delivery is DeliveryState.RESPONSE_RECEIVED
+
+
+@pytest.mark.parametrize("broker", ["kiwoom", "kis"])
+@pytest.mark.parametrize("echo", ["", "absent", None, 5930, "005931", "005930 ", UPSTREAM])
+def test_success_requires_matching_ticker_symbol(broker, echo, clock, monkeypatch, decoder_ready):
+    data = json.loads(quote_body(broker))
+    block, name = (data["output"], "stck_shrn_iscd") if broker == "kis" else (data, "stk_cd")
+    if echo == "absent":
+        del block[name]
+    else:
+        block[name] = echo
+    factory = serve(monkeypatch, connection(data=token_body(broker)), connection(data=body(data)))
+    with pytest.raises(ktradelink.ResponseSchemaError) as caught:
+        client(broker, "paper").fetch_ticker("005930")
+    assert caught.value.reason == "quote_symbol_unverified"
+    assert caught.value.delivery is ktradelink.DeliveryState.RESPONSE_RECEIVED
+    assert_clean(caught.value)
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("broker,header,echo", [
+    ("kiwoom", "api-id", None), ("kiwoom", "api-id", "ka10004"),
+    ("kiwoom", "api-id", "ka10001, ka10001"), ("kiwoom", "api-id", UPSTREAM),
+    ("kis", "tr_id", "FHKST01010200"), ("kis", "tr_id", "FHKST01010100, FHKST01010100"),
+    ("kis", "tr_id", UPSTREAM),
+])
+def test_ticker_id_must_identify_the_request(broker, header, echo, clock, monkeypatch, decoder_ready):
+    quote = connection(data=quote_body(broker))
+    quote.getresponse.return_value.getheader.side_effect = {header: echo}.get
+    serve(monkeypatch, connection(data=token_body(broker)), quote)
+    with pytest.raises(ktradelink.ResponseSchemaError) as caught:
+        client(broker).fetch_ticker("005930")
+    assert caught.value.reason == "quote_api_id_mismatch"
+    assert_clean(caught.value)
+
+
+@pytest.mark.parametrize("field", ["cur_prc", "open_pric", "high_pric", "low_pric"])
+@pytest.mark.parametrize("price,reason", [
+    ("-0", "quote_signed_zero"), ("+00.00", "quote_signed_zero"),
+    ("-0.01", "quote_signed_price"), ("+100", "quote_signed_price"),
+])
+def test_kiwoom_price_sign_is_never_erased(field, price, reason, clock, monkeypatch, decoder_ready):
+    quote = connection(data=quote_body("kiwoom", **{field: price}))
+    serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
+    with pytest.raises(ktradelink.ResponseSchemaError) as caught:
+        client("kiwoom").fetch_ticker("005930")
+    assert caught.value.reason == reason
+    assert caught.value.detail == f"{field}: InvalidPrice"
+    assert_clean(caught.value)
+
+
+def test_unsigned_zero_is_still_a_price(clock, monkeypatch, native):
+    quote = connection(data=quote_body("kiwoom", cur_prc="0"))
+    serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
+    assert client("kiwoom").fetch_ticker("005930").last == 0

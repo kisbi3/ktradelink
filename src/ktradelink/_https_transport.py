@@ -375,6 +375,7 @@ class WireResponse:
     body: bytes = field(repr=False)
     regular_daily_api_matched: bool = field(default=False, repr=False)
     daily_continuation: DailyContinuation = field(default=DailyContinuation.NONE, repr=False)
+    quote_api_matched: bool = field(default=False, repr=False)
 
     def __repr__(self) -> str:
         return "WireResponse(<redacted>)"
@@ -755,6 +756,7 @@ class HttpsTransport:
             target += "?" + urlencode(request.query)
 
         regular_daily_api_matched = False
+        quote_api_matched = False
         daily_continuation = DailyContinuation.NONE
         flight_key = None
         sequence = None
@@ -890,6 +892,17 @@ class HttpsTransport:
 
             if failure is None:
                 try:
+                    if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan))
+                            and request.source.broker in ("kis", "kiwoom")):
+                        # Kiwoom requires the response ID. Check any KIS echo
+                        # defensively. Duplicate headers join with commas and fail.
+                        kis = request.source.broker == "kis"
+                        name = "tr_id" if kis else "api-id"
+                        expected_id = dict(request.source.public_headers)[name]
+                        actual_id = response.getheader(name)
+                        quote_api_matched = (kis and actual_id is None) or (
+                            type(actual_id) is str and actual_id == expected_id
+                        )
                     if type(request.source) is RegularDailyPlan:
                         # HTTPResponse joins duplicates with commas. Retain only a
                         # single exact match, never a raw header or continuation key.
@@ -937,6 +950,7 @@ class HttpsTransport:
             request, response_status, response_body,
             regular_daily_api_matched=regular_daily_api_matched,
             daily_continuation=daily_continuation,
+            quote_api_matched=quote_api_matched,
         )
         if sequence is not None:
             assert before_write_ms is not None and before_write_ns is not None

@@ -232,7 +232,7 @@ def test_daily_auth_rejection_drops_token_but_never_replays(https, native):
 
 
 def test_cached_token_does_not_skip_daily_preflight(https, native, monkeypatch):
-    ticker = connection({"return_code": 0, "stk_cd": "005930", "cur_prc": "10"})
+    ticker = connection({"return_code": 0, "stk_cd": "005930", "cur_prc": "10"}, api_id="ka10001")
     quote = connection(page("20261103", "20261102"))
     https.side_effect = [token(), ticker, quote, quote]
     probe = MagicMock(wraps=_public_client._daily_decoder_preflight)

@@ -319,7 +319,7 @@ def _no_constant(_value: str) -> None:
 
 
 def _status_failure(
-    broker: str, profile: _QuoteStatus, text: str,
+    broker: str, profile: _QuoteStatus, text: str, *, ticker_symbol: str | None = None,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -362,6 +362,27 @@ def _status_failure(
         decision = classify_quote_body_error(broker, root)
         return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
                 decision.drop_token)
+    if ticker_symbol is not None and broker in ("kis", "kiwoom"):
+        if broker == "kis":
+            output = root.get("output")
+            if type(output) is not dict:
+                return None  # The native decoder rejects a missing or malformed block.
+            echo = output.get("stck_shrn_iscd")
+        else:
+            echo = root.get("stk_cd")
+        if type(echo) is not str or echo != ticker_symbol:
+            return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
+                                        stage="quote"), False)
+        if broker == "kiwoom":
+            # Preserve the distinction for offline diagnosis. Do not infer
+            # whether the sign denotes a move, a negative value or a sentinel.
+            for field in ("cur_prc", "open_pric", "high_pric", "low_pric"):
+                price = root.get(field)
+                if type(price) is str and re.fullmatch(r"[+-][0-9]+(?:[.][0-9]+)?", price):
+                    zero = re.fullmatch(r"[+-]0+(?:[.]0+)?", price)
+                    reason = "quote_signed_zero" if zero else "quote_signed_price"
+                    return (ResponseSchemaError(reason, delivery=received, stage="quote",
+                                                detail=f"{field}: InvalidPrice"), False)
     return None
 
 
@@ -918,12 +939,18 @@ class BrokerClient:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
             profile = _FETCH_TICKER[self._broker]
-        status_result = _status_failure(self._broker, profile, text)
+        status_result = _status_failure(
+            self._broker, profile, text,
+            ticker_symbol=plan.symbol if type(plan) is QuoteRequestPlan else None,
+        )
         if status_result is not None:
             failure, drop_token = status_result
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
+        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
+                and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
+            raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:

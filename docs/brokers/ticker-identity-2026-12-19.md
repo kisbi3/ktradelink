@@ -70,3 +70,26 @@ for the example and
 `a16222751d181c8471a0158485acd20b8214f12bfcf28322b105938fd8453fad`
 for the field table. The unchanged Kiwoom, LS and Toss rules use the
 publisher references in the [first ticker ledger](six-broker-ticker-decoders.md).
+
+## Public reads and response headers
+
+On 2026-12-19 KST we also checked the response header tables for
+[ka10001](https://openapi.kiwoom.com/guide/apiGuideContents/01/ka10001)
+and [ka10004](https://openapi.kiwoom.com/m/guide/apiguide/02/ka10004).
+Both mark `api-id` as required. The [guide snapshot hashes](market-data-controls-2026-12-19.md)
+identify those pages. Compare the complete header value with the expected
+TR for the method. Discard the value. For KIS, compare `tr_id` when present.
+Requiring a KIS response header is not supported by the evidence reviewed.
+
+The public client additionally requires a matching KIS or Kiwoom ticker
+symbol on success. This is a conservative SDK constraint even where the
+field is optional in the guide. It can reject otherwise valid responses.
+The order book does not gain a symbol echo requirement. Neither method
+infers a venue from an API ID. Error envelopes are classified first.
+
+For Kiwoom ticker price strings, the SDK separates signed zero from other
+signed decimal values in diagnostics. It accepts neither as an unsigned
+price. A leading sign could have broker-specific meaning. No magnitude,
+direction or missing-value rule has been verified on an account. Plain
+unsigned zero remains distinct from a missing price. The private native
+contract is now 6 so an older decoder cannot bypass the new symbol checks.
