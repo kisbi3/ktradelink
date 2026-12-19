@@ -28,6 +28,7 @@ _REASONS = (
     "request_write_failed_or_unknown", "response_headers_unavailable", "response_body_read_failed",
     "response_body_exceeds_library_limit", "token_request_in_flight", "market_list_in_flight",
     "client_inherited_from_another_process",
+    "db_prior_token_uncertain",
     "quote_api_id_mismatch", "quote_symbol_unverified", "quote_signed_price",
     "quote_signed_zero", "quote_rejected_by_decoder", "quote_provenance_mismatch",
     "broker_environment_mismatch", "broker_credentials_rejected", "broker_ip_mismatch",

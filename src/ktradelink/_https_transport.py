@@ -639,10 +639,19 @@ class _Attempt:
                     if self._result is None:
                         _reject(TransportFailure.RESPONSE, self._state)
                     return self._result
-        except BaseException:
+        except BaseException as error:
             # Also cover Ctrl-C, caller timeouts, and cancellation while
             # starting the thread. Do not convert them to successful sends.
             self._cancel()
+            # A caller interrupt bypasses the normal public error handler.
+            # The worker never mutates the cache. Only evict an already
+            # observed 401 for the same quote lease on the calling thread.
+            if (self._unauthorized and not isinstance(error, TransportError)
+                    and request.token_cache is not None and request.bearer_lease is not None):
+                snapshot = request.bearer_lease.snapshot
+                request.token_cache.revoke_if_current(
+                    snapshot.owner, snapshot.identity, request.bearer_lease
+                )
             raise
         # A known 401 still revokes the used lease even when diagnostics,
         # socket cleanup or scheduling exhausted the caller's budget.
