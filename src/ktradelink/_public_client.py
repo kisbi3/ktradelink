@@ -36,7 +36,6 @@ from ktradelink._credential_runtime import (
 from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily, select_daily
 from ktradelink._https_transport import (
     HttpsTransport,
-    TransportFailure,
     build_quote_request,
     build_token_request,
 )
@@ -60,6 +59,7 @@ from ktradelink._request_plan import (
     plan_ticker_request,
 )
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
+from ktradelink._transport_status import ResponseReceipt, TransportFailure
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -147,11 +147,6 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "load_markets": {"toss": QuoteStatus(None, None)},
 }
 
-_DELIVERY = {
-    _transport.DeliveryState.NOT_SENT: DeliveryState.NOT_SENT,
-    _transport.DeliveryState.UNKNOWN: DeliveryState.UNKNOWN,
-    _transport.DeliveryState.RESPONSE_RECEIVED: DeliveryState.RESPONSE_RECEIVED,
-}
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
     TransportFailure.FORBIDDEN: PermissionDenied,
@@ -294,30 +289,43 @@ def _require_bound_response(request: _transport.WireRequest,
                                   delivery=DeliveryState.RESPONSE_RECEIVED, stage=stage)
 
 
-def _from_transport(error: _transport.TransportError, stage: str) -> KTradeLinkError:
+@dataclass(frozen=True, slots=True)
+class _RequestFailure:
+    """Build an exception outside the handler without keeping it in its own traceback."""
+
+    error_cls: type[KTradeLinkError]
+    reason: str
+    stage: str
+    delivery: DeliveryState = DeliveryState.NOT_SENT
+
+    def exception(self) -> KTradeLinkError:
+        return self.error_cls(self.reason, stage=self.stage, delivery=self.delivery)
+
+
+def _from_transport(error: _transport.TransportError, stage: str) -> _RequestFailure:
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
-    return cls(error.kind.value, delivery=_DELIVERY[error.delivery], stage=stage)
+    return _RequestFailure(cls, error.kind.value, stage, error.delivery)
 
 
-def _from_credential(error: CredentialError, stage: str) -> KTradeLinkError:
+def _from_credential(error: CredentialError, stage: str) -> _RequestFailure:
     if error.kind in (CredentialFailure.MISSING, CredentialFailure.STALE):
-        return ClientClosed("client_closed", stage=stage)
-    return TransportError(error.kind.value, stage=stage)
+        return _RequestFailure(ClientClosed, "client_closed", stage)
+    return _RequestFailure(TransportError, error.kind.value, stage)
 
 
-def _from_token(error: TokenError) -> KTradeLinkError:
+def _from_token(error: TokenError) -> _RequestFailure:
     received = DeliveryState.RESPONSE_RECEIVED
     if error.kind is TokenFailure.BROKER_REJECTED and error.decision is not None:
-        return error.decision.error_cls(error.decision.reason, delivery=received, stage="token")
+        return _RequestFailure(error.decision.error_cls, error.decision.reason, "token", received)
     if error.kind is TokenFailure.STALE_CREDENTIAL:
-        return ClientClosed("client_closed", delivery=received, stage="token")
-    if error.kind is TokenFailure.EVIDENCE_MISSING:
-        return InvalidParameter(error.kind.value, delivery=received, stage="token")
-    if error.kind is TokenFailure.UNACKNOWLEDGED:
-        return UnsupportedCapability(error.kind.value, delivery=received, stage="token")
-    if error.kind is TokenFailure.SUPERSEDED:
-        return TransportError(error.kind.value, delivery=received, stage="token")
-    return ResponseSchemaError(error.kind.value, delivery=received, stage="token")
+        return _RequestFailure(ClientClosed, "client_closed", "token", received)
+    classes: dict[TokenFailure, type[KTradeLinkError]] = {
+        TokenFailure.EVIDENCE_MISSING: InvalidParameter,
+        TokenFailure.UNACKNOWLEDGED: UnsupportedCapability,
+        TokenFailure.SUPERSEDED: TransportError,
+    }
+    return _RequestFailure(classes.get(error.kind, ResponseSchemaError),
+                           error.kind.value, "token", received)
 
 
 def _decoder_preflight(broker: str) -> bool:
@@ -773,7 +781,7 @@ class BrokerClient:
             self._token_lock.release()
 
     def _issue_token(self, end: int | None = None) -> None:
-        failure: KTradeLinkError | None = None
+        failure: _RequestFailure | None = None
         try:
             request = build_token_request(self._identity, self._provider)
         except CredentialError as error:
@@ -781,7 +789,7 @@ class BrokerClient:
         except _transport.TransportError as error:
             failure = _from_transport(error, "token")
         if failure is not None:
-            raise failure
+            raise failure.exception()
         # DB can return the same token with its original expiry. Consume the
         # no-prior-token assertion under _token_lock before attempting I/O,
         # including when the caller is interrupted or a late body is discarded.
@@ -795,11 +803,11 @@ class BrokerClient:
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
-            if error.delivery is _transport.DeliveryState.NOT_SENT:
+            if error.delivery is DeliveryState.NOT_SENT:
                 self._db_no_prior_ack = prior_ack
             failure = _from_transport(error, "token")
         if failure is not None:
-            raise failure
+            raise failure.exception()
         self._check_deadline(end, "token", DeliveryState.RESPONSE_RECEIVED)
         _require_bound_response(request, response)
         # The token response has arrived: a clock failure here must not claim
@@ -815,7 +823,7 @@ class BrokerClient:
         except TokenError as error:
             failure = _from_token(error)
         if failure is not None:
-            raise failure
+            raise failure.exception()
         # Known leases have process-level duplicate-token tracking (ADR 0015).
         self._db_no_prior_ack = prior_ack
 
@@ -839,34 +847,36 @@ class BrokerClient:
         self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
         end: int | None = None,
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
-        failure: KTradeLinkError | None = None
+        failure: _RequestFailure | None = None
         now = _now_ms("quote")
         try:
             request = build_quote_request(plan, self._identity, self._provider, self._cache,
                                           now_ms=now)
         except CredentialError as error:
             if error.kind is CredentialFailure.TOKEN_MISSING:
-                failure = TransportError(error.kind.value, stage="quote")
+                failure = _RequestFailure(TransportError, error.kind.value, "quote")
             else:
                 failure = _from_credential(error, "quote")
         except _transport.TransportError as error:
             failure = _from_transport(error, "quote")
         if failure is not None:
-            raise failure
-        unauthorized = False
+            raise failure.exception()
+        receipt = ResponseReceipt()
         try:
-            response = self._transport.send(request, deadline_ns=end)
+            response = self._transport.send(request, deadline_ns=end, receipt=receipt)
         except _transport.TransportError as error:
-            unauthorized = error.rejects(request)
-            if error.unauthorized and not unauthorized:
-                failure = ResponseSchemaError("quote_response_unbound", stage="quote",
-                                              delivery=DeliveryState.UNKNOWN)
+            if error.unauthorized and not error.rejects(request):
+                failure = _RequestFailure(ResponseSchemaError, "quote_response_unbound",
+                                          "quote", DeliveryState.UNKNOWN)
             else:
                 failure = _from_transport(error, "quote")
-        if failure is not None:
-            if unauthorized:
+        finally:
+            # A known rejection survives interruption during diagnostics or
+            # close. Only the caller can discard its own exact lease.
+            if receipt.rejects(request):
                 self._drop_token(request.bearer_lease)
-            raise failure
+        if failure is not None:
+            raise failure.exception()
         result = self._decode(plan, request, response)
         self._check_deadline(end, "quote", DeliveryState.RESPONSE_RECEIVED)
         return result
@@ -905,10 +915,10 @@ class BrokerClient:
             order_book=type(plan) is OrderBookRequestPlan,
         )
         if status_result is not None:
-            failure, drop_token = status_result
-            if drop_token:
+            if status_result.drop_token:
                 self._drop_token(request.bearer_lease)
-            raise failure
+            raise status_result.error_cls(status_result.reason, delivery=received, stage="quote",
+                                          detail=status_result.detail)
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:

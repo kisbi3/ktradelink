@@ -19,9 +19,26 @@ diagnostic for signed zero. The SDK never strips a sign to accept a price.
 Classify [documented token failures](../brokers/auth-failures-2026-12-19.md)
 only for the correct broker and an unambiguous failure shape. Reject unsafe
 bearer values and reuse of a client inherited across fork. Independent
-processes still require operator coordination. When a caller interrupts
-a timed quote after a known 401, revoke only the rejected lease on that
-caller's thread. Preserve the interruption. Do not issue another request.
+processes still require operator coordination.
+
+### Bind a rejection to the quote that sent the token
+
+The fixture session and HTTPS transport share HTTP status classification.
+Only 200 proceeds to success-body validation. Keep the established offline
+and transport reason strings and use the public delivery states throughout.
+
+For a quote, a 401 or a [validated Meritz 500 token rejection](../brokers/meritz-ticker-2026-12-19.md)
+identifies the exact request by weak reference. A copy of a prepared request
+does not inherit this evidence. A replacement lease stays valid locally even
+when its bearer text matches the one rejected. A 403, a 429 or an ambiguous
+500 alone does not invalidate the lease.
+
+For direct and timed sends, only the caller can remove the matching lease.
+Keep an observed rejection through interruption of diagnostics or connection
+cleanup. Preserve the interruption and do not retry. A timed worker records
+the rejection under the same lock as cancellation. Evidence first observed
+after cancellation cannot change the cache. Cancelling an async wait does
+not necessarily stop its underlying synchronous call.
 
 ## Separate local evidence and a future operator run
 

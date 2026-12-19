@@ -4,6 +4,7 @@ import copy
 import http.client
 import pickle
 import socket
+import threading
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from unittest.mock import Mock
@@ -73,12 +74,12 @@ def response(data):
     return connection(data=body(data))
 
 
-def _misdirect(monkeypatch, stage):
+def _misdirect(monkeypatch, stage, duplicate=replace):
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
     send = HttpsTransport.send
 
     def misdirected(self, request, **options):
-        other = replace(request) if request.purpose == stage else request
+        other = duplicate(request) if request.purpose == stage else request
         return send(self, other, **options)
 
     monkeypatch.setattr(HttpsTransport, "send", misdirected)
@@ -149,12 +150,35 @@ def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
         assert factory.call_count == (1 if stage == "token" else 2)
 
 
+@pytest.mark.parametrize("broker", BROKERS)
+def test_401_revokes_once_on_the_calling_thread(monkeypatch, broker):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, response(TOKENS[broker]), connection(401))
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        cache = scope._client(broker, "fetch_ticker")._cache
+        revoke = type(cache).revoke_if_current
+        callers = []
+
+        def observed(*args):
+            callers.append(threading.get_ident())
+            return revoke(*args)
+
+        monkeypatch.setattr(type(cache), "revoke_if_current", observed)
+        with pytest.raises(kt.AuthenticationError, match="http_unauthorized"):
+            scope.fetch_ticker(broker, SYMBOL)
+        assert not scope.status(broker).token_reusable
+        assert callers == [threading.get_ident()]
+    assert factory.call_count == 2
+
+
 @pytest.mark.parametrize(("broker", "status", "data"), [
     ("ls", 401, {}),
     ("meritz", 500, {"rsp_cd": "EGW00123"}),
 ])
-def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data):
-    _misdirect(monkeypatch, "quote")
+@pytest.mark.parametrize("duplicate", [replace, copy.copy])
+def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data, duplicate):
+    _misdirect(monkeypatch, "quote", duplicate)
     factory = serve(monkeypatch, response(TOKENS[broker]), connection(status, body(data)))
     with BrokerEngine(environment="live") as scope:
         add(scope, broker)

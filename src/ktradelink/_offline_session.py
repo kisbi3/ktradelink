@@ -14,6 +14,7 @@ from ktradelink._request_plan import (
     decode_offline_quote_response,
     plan_ticker_request,
 )
+from ktradelink._transport_status import TransportFailure, http_failure
 from ktradelink.models import Ticker
 
 MAX_BODY_BYTES = 1_048_576  # Library-owned limit, not a provider limit.
@@ -228,15 +229,12 @@ class FakeTransport:
 
 
 def _http_failure(status: int) -> FailureKind | None:
-    # Offline quote fixtures support an exact 200, not unverified partial/empty 2xx.
-    if status == 200:
-        return None
-    if 300 <= status < 400:
-        return FailureKind.REDIRECT
-    if status in (401, 403, 429):
-        return {401: FailureKind.UNAUTHORIZED, 403: FailureKind.FORBIDDEN,
-                429: FailureKind.RATE_LIMITED}[status]
-    return FailureKind.SERVER if 500 <= status <= 599 else FailureKind.HTTP
+    # FakeResponse has already validated the range. Keep the original offline
+    # reason strings, including its distinct generic HTTP error.
+    failure = http_failure(status)
+    if failure is TransportFailure.RESPONSE:
+        return FailureKind.INVALID_INPUT
+    return None if failure is None else FailureKind[failure.name]
 
 
 def execute_offline_quote(

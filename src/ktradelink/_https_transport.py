@@ -20,7 +20,6 @@ import time
 import weakref
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from enum import Enum
 from time import monotonic_ns as _elapsed_ns
 from typing import Never
 from urllib.parse import urlencode, urlsplit
@@ -52,71 +51,18 @@ from ktradelink._request_plan import (
     authentication_requirements,
     plan_ticker_request,
 )
+from ktradelink._transport_status import (
+    ResponseReceipt,
+    TransportError,
+    TransportFailure,
+    http_failure,
+)
 from ktradelink._wire_json import parse_wire_json
+from ktradelink.errors import DeliveryState
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
 _QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
-
-
-class DeliveryState(Enum):
-    NOT_SENT = "not_sent"
-    UNKNOWN = "may_have_been_sent"
-    RESPONSE_RECEIVED = "response_received"
-
-
-class TransportFailure(Enum):
-    INVALID_REQUEST = "invalid_http_request"
-    NOT_ENABLED = "real_network_disabled"
-    STALE_CREDENTIAL = "credential_changed_before_send"
-    TOKEN_UNAVAILABLE = "token_invalid_before_send"
-    TOKEN_IN_FLIGHT = "token_exchange_already_in_flight"
-    QUOTE_IN_FLIGHT = "toss_quote_write_in_flight"
-    EVIDENCE_MISSING = "broker_wire_contract_not_verified"
-    DEADLINE = "deadline_exceeded"
-    CAPACITY = "deadline_worker_unavailable"
-    CONNECT = "https_connect_failed"
-    TLS = "tls_handshake_failed"
-    WRITE = "request_write_failed_or_unknown"
-    RESPONSE = "response_headers_unavailable"
-    READ = "response_body_read_failed"
-    OVERSIZED = "response_body_exceeds_library_limit"
-    REDIRECT = "redirect_refused"
-    UNAUTHORIZED = "http_unauthorized"
-    FORBIDDEN = "http_forbidden"
-    LOCAL_LIMIT = "local_rate_limit"
-    RATE_LIMITED = "http_rate_limited"
-    SERVER = "http_server_error"
-    MERITZ_INVALID = "broker_token_rejected"
-    MERITZ_EXPIRED = "broker_token_expired"
-    MERITZ_THROTTLED = "broker_rate_limit_exceeded"
-    MERITZ_REJECTED = "broker_request_rejected"
-    HTTP = "http_status_rejected"
-
-
-class TransportError(RuntimeError):
-    """Only static classifications; no URL, headers, body, or origin exception.
-
-    ``diagnostic`` is ``None`` unless the sender opted in with
-    ``collect_diagnostics=True`` and an HTTP error response carried a status
-    envelope. It holds only the sanitised, redacted code and message from
-    ``_diagnostics.gateway_status`` and never appears in ``str``/``repr``.
-    """
-
-    def __init__(self, kind: TransportFailure, delivery: DeliveryState,
-                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
-        self._rejected_id: object | None = None
-        self.unauthorized = unauthorized or kind in (
-            TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
-            TransportFailure.MERITZ_EXPIRED,
-        )
-        self.kind = kind
-        self.delivery = delivery
-        self.diagnostic = diagnostic
-        super().__init__(kind.value)
-
-    def rejects(self, request: "WireRequest") -> bool:
-        return self.unauthorized and self._rejected_id is request._request_id
 
 
 def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
@@ -236,7 +182,7 @@ def _release_toss_quote_write(client: bytes, owner: object) -> None:
                 del _TOSS_QUOTE_WRITES[client]
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False, weakref_slot=True)
 class WireRequest:
     """Transient private request: body/headers can contain secrets; NEVER log."""
 
@@ -254,8 +200,6 @@ class WireRequest:
 
     bearer_lease: BearerLease | None = field(default=None, repr=False, compare=False)
     token_cache: InMemoryTokenCache | None = field(default=None, repr=False, compare=False)
-    # A rejection may outlive the request. Bind it without retaining any request data.
-    _request_id: object = field(default_factory=object, init=False, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return "WireRequest(<redacted>)"
@@ -491,22 +435,6 @@ def build_quote_request(
     )
 
 
-def _http_kind(status: int) -> TransportFailure | None:
-    if status == 200:
-        return None
-    if 300 <= status < 400:
-        return TransportFailure.REDIRECT
-    if status == 401:
-        return TransportFailure.UNAUTHORIZED
-    if status == 403:
-        return TransportFailure.FORBIDDEN
-    if status == 429:
-        return TransportFailure.RATE_LIMITED
-    if 500 <= status <= 599:
-        return TransportFailure.SERVER
-    return TransportFailure.HTTP
-
-
 @dataclass(frozen=True, slots=True)
 class _TokenSendAttestation:
     """What the transport itself observed about one token send."""
@@ -525,18 +453,41 @@ _TOKEN_ATTESTATIONS: "weakref.WeakKeyDictionary[WireResponse, _TokenSendAttestat
 )
 
 
-def _close_connection(conn: http.client.HTTPSConnection) -> None:
-    try:
-        conn.close()
-    except Exception:
-        # Never replace the original send outcome with a close error.
-        pass
+@dataclass(slots=True, repr=False)
+class _SendScope:
+    """Own the connection and optional token claim until both are released."""
 
+    connection: http.client.HTTPSConnection | None = None
+    flight: tuple[tuple[object, object], int] | None = None
 
-def _release_token_flight(key: tuple[object, object], sequence: int) -> None:
-    with _TOKEN_STATE_LOCK:
-        if _TOKENS_IN_FLIGHT.get(key) == sequence:
-            del _TOKENS_IN_FLIGHT[key]
+    def claim(self, key: tuple[object, object]) -> int:
+        with _TOKEN_STATE_LOCK:
+            if key in _TOKENS_IN_FLIGHT:
+                _reject(TransportFailure.TOKEN_IN_FLIGHT)
+            sequence = next(_TOKEN_SEQUENCE)
+            # Register before publication. Only release our own send.
+            self.flight = (key, sequence)
+            _TOKENS_IN_FLIGHT[key] = sequence
+            return sequence
+
+    def close(self) -> None:
+        # Close directly. Re-raising a callback interrupt from ExitStack can
+        # keep the request in a traceback cycle even after the caller returns.
+        try:
+            conn, self.connection = self.connection, None
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    # Preserve the send outcome on ordinary close failures.
+                    pass
+        finally:
+            if self.flight is not None:
+                key, sequence = self.flight
+                with _TOKEN_STATE_LOCK:
+                    if _TOKENS_IN_FLIGHT.get(key) == sequence:
+                        del _TOKENS_IN_FLIGHT[key]
+                self.flight = None
 
 
 def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
@@ -652,7 +603,7 @@ class _Attempt:
         self.end_ns = end_ns
         self._lock = threading.Lock()
         self._done = threading.Event()
-        self._unauthorized = False
+        self._receipt: ResponseReceipt
         self._cancelled = False
         self._worker_owns_slot = False
         self._socket: socket.socket | None = None
@@ -674,17 +625,16 @@ class _Attempt:
             self._state = DeliveryState.UNKNOWN
             return True
 
-    def received(self, status: object) -> None:
+    @property
+    def _unauthorized(self) -> bool:
+        return self._receipt.rejected_request is not None
+
+    def received(self, request: WireRequest, failure: TransportFailure | None) -> None:
         with self._lock:
             if self._cancelled:
                 return
-            self._unauthorized = type(status) is int and status == 401
+            self._receipt.received(request, failure)
             self._state = DeliveryState.RESPONSE_RECEIVED
-
-    def reject_lease(self) -> None:
-        with self._lock:
-            if not self._cancelled:
-                self._unauthorized = True
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
         # An interrupted Thread.start() may have launched a worker. Exactly
@@ -697,7 +647,7 @@ class _Attempt:
         # traceback or exception context back to the caller.
         result: WireResponse | TransportError | None = None
         try:
-            result = sender._send_once(request, self)
+            result = sender._send_once(request, self._receipt, self)
         except TransportError as exc:
             result = TransportError(exc.kind, exc.delivery, exc.diagnostic,
                                     unauthorized=exc.unauthorized or self._unauthorized)
@@ -712,7 +662,9 @@ class _Attempt:
             _TIMED_SLOTS.release()
             self._done.set()
 
-    def send(self, sender: "HttpsTransport", request: WireRequest) -> WireResponse:
+    def send(self, sender: "HttpsTransport", request: WireRequest,
+             receipt: ResponseReceipt) -> WireResponse:
+        self._receipt = receipt
         if not self.remaining():
             _reject(TransportFailure.DEADLINE)
         if not _TIMED_SLOTS.acquire(blocking=False):
@@ -738,21 +690,13 @@ class _Attempt:
                     if self._result is None:
                         raise TransportError(TransportFailure.RESPONSE, self._state,
                                              unauthorized=self._unauthorized)
-                    return self._result
-        except BaseException as error:
+                    response = self._result
+                    self._result = None
+                    return response
+        except BaseException:
             # Also cover Ctrl-C, caller timeouts, and cancellation while
             # starting the thread. Do not convert them to successful sends.
             self._cancel()
-            # A caller interrupt bypasses the normal public error handler.
-            # The worker never mutates the cache. Only evict an already
-            # observed 401 for the same quote lease on the calling thread.
-            if (self._unauthorized and not isinstance(error, TransportError)
-                    and request.token_cache is not None and request.bearer_lease is not None):
-                snapshot = request.bearer_lease.snapshot
-                if type(snapshot.owner) is InMemoryCredentialProvider:
-                    request.token_cache.revoke_if_current(
-                        snapshot.owner, snapshot.identity, request.bearer_lease
-                    )
             raise
         # A known 401 still revokes the used lease even when diagnostics,
         # socket cleanup or scheduling exhausted the caller's budget.
@@ -764,6 +708,10 @@ class _Attempt:
             if self._cancelled:
                 return self._state
             self._cancelled = True
+            # This also runs when send() raises the worker's TransportError.
+            # Keeping that error would create an attempt -> traceback -> send
+            # frame -> attempt cycle retaining the request until cyclic GC.
+            self._result = None
             if not self._worker_owns_slot:
                 _TIMED_SLOTS.release()
             state, sock = self._state, self._socket
@@ -861,7 +809,7 @@ class HttpsTransport:
         return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
 
     def _connect(self, host: str, port: int | None, attempt: _Attempt | None,
-                 scope: ExitStack) -> http.client.HTTPSConnection:
+                 scope: _SendScope) -> http.client.HTTPSConnection:
         try:
             # Unlike create_default_context(), this does not inspect SSLKEYLOGFILE.
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -874,7 +822,7 @@ class HttpsTransport:
                 if not timeout:
                     _reject(TransportFailure.DEADLINE)
             conn = self._open_https(host, port=port, timeout=timeout, context=context)
-            scope.callback(_close_connection, conn)
+            scope.connection = conn
             conn.connect()
             return conn
         except TransportError:
@@ -885,22 +833,24 @@ class HttpsTransport:
             failure = TransportFailure.CONNECT
         _reject(failure)
 
-    def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
+    def send(self, request: WireRequest, *, deadline_ns: int | None = None,
+             receipt: ResponseReceipt | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
         if self._pid != os.getpid():
             _reject(TransportFailure.INVALID_REQUEST)
+        if receipt is None:
+            receipt = ResponseReceipt()
         try:
             if deadline_ns is None:
-                return self._send_once(request, None)
-            return _Attempt(deadline_ns).send(self, request)
+                return self._send_once(request, receipt, None)
+            return _Attempt(deadline_ns).send(self, request, receipt)
         except TransportError as error:
             # Include 401s observed just before timeout or a partial worker start.
-            if (error.unauthorized and error._rejected_id is None
-                    and type(request) is WireRequest):
-                error._rejected_id = request._request_id
+            error.bind_rejection(receipt)
             raise
 
-    def _send_once(self, request: WireRequest, attempt: _Attempt | None) -> WireResponse:
+    def _send_once(self, request: WireRequest, receipt: ResponseReceipt,
+                   attempt: _Attempt | None) -> WireResponse:
         if type(request) is not WireRequest:
             _reject(TransportFailure.INVALID_REQUEST)
         # Defend against mutated/fabricated request objects, not hostile Python.
@@ -915,11 +865,17 @@ class HttpsTransport:
             _reject(binding_failure)
         if not self.allows(request.source, request.purpose):
             _reject(TransportFailure.LOCAL_LIMIT)
-        with ExitStack() as scope:
-            return self._exchange(request, attempt, scope)
+        scope = _SendScope()
+        try:
+            return self._exchange(request, attempt, scope, receipt)
+        finally:
+            # Also clean up if TLS or final admission failed before the write.
+            scope.close()
 
     def _exchange(self, request: WireRequest, attempt: _Attempt | None,
-                  scope: ExitStack) -> WireResponse:
+                  scope: _SendScope, receipt: ResponseReceipt) -> WireResponse:
+        # Timed observations must be ordered against caller cancellation.
+        observer = attempt if attempt is not None else receipt
         parsed = urlsplit(request.origin)
         if parsed.hostname is None or request.credential_snapshot is None:
             _reject(TransportFailure.INVALID_REQUEST)
@@ -945,14 +901,7 @@ class HttpsTransport:
                 key = ("toss", toss_client)
             else:
                 key = (id(snapshot.owner), snapshot.identity)
-            with _TOKEN_STATE_LOCK:
-                if key in _TOKENS_IN_FLIGHT:
-                    _reject(TransportFailure.TOKEN_IN_FLIGHT)
-                sequence = next(_TOKEN_SEQUENCE)
-                # Install cleanup before publishing. An interrupted registration
-                # must never release a different sender that later won this key.
-                scope.callback(_release_token_flight, key, sequence)
-                _TOKENS_IN_FLIGHT[key] = sequence
+            sequence = scope.claim(key)
 
         response_status: int | None = None
         response_body: bytes | None = None
@@ -1023,23 +972,17 @@ class HttpsTransport:
                         response = conn.getresponse()
                         response_status = response.status
                         state = DeliveryState.RESPONSE_RECEIVED
-                        if attempt is not None:
-                            attempt.received(response_status)
                     except Exception:
                         failure = TransportFailure.RESPONSE
-
-                if failure is None:
-                    if type(response_status) is not int or not 100 <= response_status <= 599:
-                        failure = TransportFailure.RESPONSE
                     else:
-                        failure = _http_kind(response_status)
-                        if request.source.broker == "meritz" and response_status == 500:
+                        failure = http_failure(response_status)
+                        observer.received(request, failure)
+                        if (failure is TransportFailure.SERVER and response_status == 500
+                                and request.source.broker == "meritz"):
                             failure = _meritz_failure(response)
-                            if attempt is not None and failure in (
-                                TransportFailure.MERITZ_INVALID, TransportFailure.MERITZ_EXPIRED
-                            ):
-                                attempt.reject_lease()
-                        elif failure is not None and self._diagnostics:
+                            observer.received(request, failure)
+                        elif (self._diagnostics and failure is not None
+                              and failure is not TransportFailure.RESPONSE):
                             diagnostic = _error_diagnostic(response, request)
 
                 if failure is None:

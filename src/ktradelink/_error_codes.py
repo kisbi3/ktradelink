@@ -27,6 +27,7 @@ class BodyErrorDecision:
     error_cls: type[KTradeLinkError]
     reason: str
     drop_token: bool = False
+    detail: str | None = None
 
 
 _DEFAULT_REJECTION = BodyErrorDecision(BrokerRejected, "quote_status_not_success")

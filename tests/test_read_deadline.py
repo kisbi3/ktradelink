@@ -1,6 +1,11 @@
 """Bounded public reads with fake TLS and synthetic time or blocked I/O."""
 
+import copy
+import gc
 import threading
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 
@@ -8,9 +13,12 @@ import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink import _pacing
 from ktradelink.engine import SharedRequestBudget
+from tests import test_meritz_client as meritz
+from tests.test_broker_engine import _misdirect
 from tests.test_public_fetch_ticker import (
     Clock,
     assert_clean,
+    body,
     client,
     connection,
     quote_body,
@@ -309,7 +317,10 @@ def test_start_failure_after_response_preserves_lease_rejection(monkeypatch, tic
 
 
 @pytest.mark.parametrize("status", [401, 429])
-def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, ticks, status):
+@pytest.mark.parametrize("duplicate", [None, replace, copy.copy])
+def test_interrupt_after_known_status_drops_only_a_rejected_lease(
+    monkeypatch, ticks, status, duplicate,
+):
     closed, resume = threading.Event(), threading.Event()
     token_attempt = wire._Attempt(ticks.now + 5_000_000_000)
     quote_attempt = wire._Attempt(ticks.now + 5_000_000_000)
@@ -325,6 +336,8 @@ def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, t
         raise KeyboardInterrupt
 
     monkeypatch.setattr(quote_attempt._done, "wait", interrupt)
+    if duplicate is not None:
+        _misdirect(monkeypatch, "quote", duplicate)
     rejected = connection(status=status)
     rejected.close.side_effect = close
     factory = serve(monkeypatch, connection(data=token_body("ls")), rejected)
@@ -332,8 +345,140 @@ def test_interrupt_after_known_status_drops_only_a_rejected_lease(monkeypatch, t
     try:
         with pytest.raises(KeyboardInterrupt):
             c.fetch_ticker("005930")
-        assert bool(c._reusable_token()) is (status != 401)
+        assert c._reusable_token() is (status != 401 or duplicate is not None)
         assert factory.call_count == 2
     finally:
         resume.set()
         assert threading.Event.wait(quote_attempt._done, 5)
+
+
+@pytest.mark.parametrize("status,code,rejected", [
+    (401, None, True), (403, None, False), (429, None, False),
+    (500, "EGW00121", True), (500, "EGW00123", True), (500, "EGW00200", False),
+])
+def test_direct_interrupt_during_close_preserves_known_rejection(
+    monkeypatch, ticks, status, code, rejected,
+):
+    token = token_body("ls") if code is None else body(meritz.TOKEN)
+    quote = connection(status, body({"rsp_cd": code}), close=KeyboardInterrupt)
+    factory = serve(monkeypatch, connection(data=token), quote)
+    with (client() if code is None else meritz.client()) as c:
+        with pytest.raises(KeyboardInterrupt):
+            c.fetch_ticker("005930")
+        assert c._reusable_token() is not rejected
+    quote.close.assert_called_once()
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("deadline_ms,stage,status,interrupt", [
+    (timeout, stage, status, False)
+    for timeout in (None, 5000)
+    for stage, status in (("token", 401), ("token", 200), ("quote", 401),
+                          ("quote", 429), ("quote", 200))
+] + [(None, "token", 200, True), (None, "quote", 401, True)])
+def test_handled_failure_releases_requests_without_cyclic_gc(
+    monkeypatch, ticks, deadline_ms, stage, status, interrupt,
+):
+    # HTTP 200 with an empty object exercises the body-error path.
+    exchanges = [connection(status=status)]
+    if interrupt:
+        exchanges[0].close.side_effect = KeyboardInterrupt
+    if stage == "quote":
+        exchanges.insert(0, connection(data=token_body("ls")))
+    serve(monkeypatch, *exchanges)
+    requests, workers = [], []
+    send, start = wire.HttpsTransport.send, threading.Thread.start
+
+    def observe(sender, request, **options):
+        requests.append(weakref.ref(request))
+        return send(sender, request, **options)
+
+    def launch(worker):
+        workers.append(worker)
+        start(worker)
+
+    monkeypatch.setattr(wire.HttpsTransport, "send", observe)
+    monkeypatch.setattr(threading.Thread, "start", launch)
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        with client(deadline_ms=deadline_ms) as c:
+            try:
+                c.fetch_ticker("005930")
+            except KeyboardInterrupt:
+                assert interrupt
+            except kt.KTradeLinkError as error:
+                assert not interrupt and error.stage == stage
+            else:
+                pytest.fail("expected the synthetic request to fail")
+            for worker in workers:
+                worker.join(5)
+                assert not worker.is_alive()
+            assert len(requests) == len(exchanges)
+            assert all(ref() is None for ref in requests)
+    finally:
+        if collecting:
+            gc.enable()
+
+
+@pytest.mark.parametrize("deadline_ms", [None, 5000])
+def test_delayed_rejection_cannot_discard_a_replacement(monkeypatch, ticks, deadline_ms):
+    closing, resume = threading.Event(), threading.Event()
+
+    def delay_close():
+        closing.set()
+        resume.wait(10)
+
+    # The next token response even contains the same synthetic bearer value.
+    factory = serve(monkeypatch, connection(data=token_body("ls")),
+                    connection(status=401, close=delay_close), connection(data=token_body("ls")))
+    with client(deadline_ms=deadline_ms) as c, ThreadPoolExecutor(max_workers=1) as pool:
+        quote = pool.submit(c.fetch_ticker, "005930")
+        try:
+            assert closing.wait(5)
+            c._issue_token()
+            successor = c._cache.get(c._provider, c._identity, now_ms=wire._wall_clock_ms())
+        finally:
+            resume.set()
+        with pytest.raises(kt.AuthenticationError, match="http_unauthorized"):
+            quote.result(timeout=5)
+        assert c._cache.get(c._provider, c._identity, now_ms=wire._wall_clock_ms()) is successor
+    assert factory.call_count == 3
+
+
+@pytest.mark.parametrize("broker", ["ls", "meritz"])
+def test_rejection_first_seen_after_cancellation_cannot_evict(monkeypatch, ticks, broker):
+    reading, resume = threading.Event(), threading.Event()
+    attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    worker_done = attempt._done.wait
+
+    def stop_waiting(timeout):
+        assert reading.wait(5)
+        return False
+
+    def late(value):
+        reading.set()
+        resume.wait(10)
+        return value
+
+    if broker == "ls":
+        token, quote = token_body("ls"), connection(status=401)
+        quote.getresponse.side_effect = lambda: late(quote.getresponse.return_value)
+    else:
+        token, quote = body(meritz.TOKEN), connection(status=500)
+        quote.getresponse.return_value.read.side_effect = lambda *_: late(body({"rsp_cd": "EGW00123"}))
+    factory = serve(monkeypatch, connection(data=token), quote)
+    make_client = client if broker == "ls" else meritz.client
+    with make_client(deadline_ms=5000) as c:
+        c._issue_token()
+        monkeypatch.setattr(wire, "_Attempt", lambda _: attempt)
+        monkeypatch.setattr(attempt._done, "wait", stop_waiting)
+        try:
+            state = kt.DeliveryState.UNKNOWN if broker == "ls" else kt.DeliveryState.RESPONSE_RECEIVED
+            timed_out(c, "quote", state)
+            assert c._reusable_token()
+        finally:
+            resume.set()
+            assert worker_done(5)
+        assert c._reusable_token()
+    assert factory.call_count == 2
