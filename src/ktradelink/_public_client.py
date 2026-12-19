@@ -148,6 +148,7 @@ _DELIVERY = {
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
     TransportFailure.FORBIDDEN: PermissionDenied,
+    TransportFailure.LOCAL_LIMIT: RateLimitExceeded,
     TransportFailure.RATE_LIMITED: RateLimitExceeded,
     TransportFailure.SERVER: BrokerUnavailable,
     TransportFailure.NOT_ENABLED: NetworkDisabled,
@@ -486,7 +487,7 @@ class BrokerClient:
                  *, allow_network: bool, timeout_ms: int,
                  kis_expiry_timezone: timezone | None,
                  db_production_key_acknowledged: bool = False,
-                 db_no_prior_token_acknowledged: bool = False):
+                 db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -494,8 +495,9 @@ class BrokerClient:
         self._identity = CredentialIdentity(broker, environment, _PROFILE_ALIAS)
         self._provider = InMemoryCredentialProvider()
         self._provider.put(self._identity, pair)
-        self._cache = InMemoryTokenCache()
-        self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms)
+        self._cache = InMemoryTokenCache(bound_elapsed=True)
+        self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms,
+                                         rate_limit=rate_limit)
         self._network = allow_network
         self._kis_tz = kis_expiry_timezone
         self._db_prod_ack = db_production_key_acknowledged
@@ -575,7 +577,7 @@ class BrokerClient:
             self._decoder_ready = True
         plan = plan_ticker_request(self._broker, symbol, venue=venue,
                                    environment=self._environment)
-        self._ensure_token()
+        self._ensure_token(plan)
         return self._fetch_quote(plan)
 
     def fetch_order_book(self, symbol: str, *, venue: str = "KRX", limit: int | None = None,
@@ -600,7 +602,7 @@ class BrokerClient:
             self._book_decoder_ready = True
         plan = plan_order_book_request(self._broker, symbol, venue=venue,
                                        environment=self._environment, limit=limit)
-        self._ensure_token()
+        self._ensure_token(plan)
         return self._fetch_quote(plan)
 
     def fetch_ohlcv(
@@ -646,7 +648,7 @@ class BrokerClient:
             if not _daily_decoder_preflight():
                 raise UnsupportedCapability("native_decoder_unavailable")
             self._daily_decoder_ready = True
-        self._ensure_token()
+        self._ensure_token(plan)
         return self._fetch_quote(plan)
 
     def _require_network(self) -> None:
@@ -658,12 +660,15 @@ class BrokerClient:
     def _reusable_token(self) -> bool:
         now = _now_ms("token")
         try:
-            lease = self._cache.get(self._provider, self._identity, now_ms=now)
+            self._cache.get(self._provider, self._identity, now_ms=now,
+                            min_remaining_ms=TOKEN_REUSE_MARGIN_MS)
         except CredentialError:
             return False
-        return lease.expires_at_ms - now > TOKEN_REUSE_MARGIN_MS
+        return True
 
-    def _ensure_token(self) -> None:
+    def _ensure_token(self, plan) -> None:
+        if not self._transport.allows(plan, "quote"):
+            raise RateLimitExceeded("local_rate_limit", stage="quote")
         if self._reusable_token():
             return
         # Never wait for another thread's token request and then send our own:
@@ -829,7 +834,7 @@ def connect(
     allow_network: bool = False, accept_unverified: bool = False,
     kis_expiry_timezone: timezone | None = None, timeout_ms: int = 5_000,
     db_production_key_acknowledged: bool = False,
-    db_no_prior_token_acknowledged: bool = False,
+    db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -841,6 +846,7 @@ def connect(
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
+    - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - ``timeout_ms`` is a per-socket-operation timeout (1-60000), not a
       deadline for the whole call.
     """
@@ -854,7 +860,7 @@ def connect(
         raise InvalidParameter("credentials_required")
     if (type(allow_network) is not bool or type(accept_unverified) is not bool
             or type(db_production_key_acknowledged) is not bool
-            or type(db_no_prior_token_acknowledged) is not bool):
+            or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool):
         raise InvalidParameter("flags_must_be_bool")
     if broker != "db" and (db_production_key_acknowledged or db_no_prior_token_acknowledged):
         raise InvalidParameter("db_acknowledgements_only_for_db")
@@ -876,5 +882,5 @@ def connect(
         _CONSTRUCT, broker, environment, credentials._pair, allow_network=allow_network,
         timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone,
         db_production_key_acknowledged=db_production_key_acknowledged,
-        db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
+        db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
     )

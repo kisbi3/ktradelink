@@ -1,0 +1,115 @@
+"""Synthetic clocks and mocked HTTPS. No network or retries."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+import ktradelink as kt
+from ktradelink._pacing import WritePacer
+from tests.test_public_fetch_ticker import (
+    NOW_MS,
+    Clock,
+    assert_clean,
+    client,
+    connection,
+    quote_body,
+    serve,
+    token_body,
+)
+
+
+@pytest.fixture
+def ticks(monkeypatch):
+    timer = Clock(0)
+    monkeypatch.setattr("ktradelink._pacing.monotonic_ns", timer)
+    monkeypatch.setattr("ktradelink._credential_runtime.monotonic_ns", timer)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", Clock(NOW_MS))
+    return timer
+
+
+@pytest.mark.parametrize("broker,environment,spacing", [
+    ("kis", "live", 50), ("kis", "paper", 500), ("ls", "live", 100),
+    ("db", "live", 200), ("kiwoom", "live", 334), ("kiwoom", "paper", 334),
+    ("toss", "live", 67),
+])
+def test_pacing_is_atomic_across_quote_paths(ticks, broker, environment, spacing):
+    pacer = WritePacer()
+
+    def send(route):
+        return pacer.allows(broker, environment, "quote", route, reserve=True)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(send, ["/a", "/b"] * 8)) == 1
+    assert pacer.allows(broker, environment, "token", "/token", reserve=True)
+    ticks.now = spacing * 1_000_000 - 1
+    assert not send("/a")
+    ticks.now += 1
+    assert send("/b")
+    assert WritePacer().allows(broker, environment, "quote", "/a")
+
+
+@pytest.mark.parametrize("value", [None, 1, "true", [], 0])
+def test_rate_limit_requires_bool(value):
+    with pytest.raises(kt.InvalidParameter):
+        client(rate_limit=value)
+
+
+def test_unknown_token_write_charges_token_budget(ticks, monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, connection(request=OSError()), connection(request=OSError()))
+    c = client("kis", rate_limit=True)
+    with pytest.raises(kt.TransportError) as first:
+        c.fetch_ticker("005930")
+    assert first.value.delivery is kt.DeliveryState.UNKNOWN
+    ticks.now = 60_000_000_000 - 1
+    with pytest.raises(kt.RateLimitExceeded) as error:
+        c.fetch_ticker("005930")
+    assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "token")
+    assert_clean(error.value)
+    assert factory.call_count == 1
+    ticks.now += 1
+    with pytest.raises(kt.TransportError) as second:
+        c.fetch_ticker("005930")
+    assert second.value.delivery is kt.DeliveryState.UNKNOWN
+    assert factory.call_count == 2
+
+
+def test_no_extra_auth_when_paced_and_elapsed_time_bounds_reuse(ticks, monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+
+    def token():
+        return connection(data=token_body("ls"))
+
+    def quote():
+        return connection(data=quote_body("ls"))
+
+    factory = serve(monkeypatch, token(), quote(), quote(), token(), quote())
+    c = client(rate_limit=True)
+    c.fetch_ticker("005930")
+    with pytest.raises(kt.RateLimitExceeded) as error:
+        c.fetch_ticker("005930")
+    assert error.value.reason == "local_rate_limit"
+    assert (error.value.delivery, error.value.stage) == (kt.DeliveryState.NOT_SENT, "quote")
+    assert factory.call_count == 2
+    ticks.now = 100_000_000
+    c.fetch_ticker("005930")
+    assert factory.call_count == 3
+    # Frozen wall time cannot extend a token beyond its elapsed lifetime margin.
+    ticks.now = (86_400_000 - 60_000) * 1_000_000
+    c.fetch_ticker("005930")
+    assert factory.call_count == 5
+
+
+def test_recheck_after_tls_detects_a_concurrent_write(ticks, monkeypatch):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    c = client("ls", rate_limit=True)
+    quote = connection()
+    quote.connect.side_effect = lambda: c._transport._pacer.allows(
+        "ls", "live", "quote", "/stock/market-data", reserve=True
+    )
+    serve(monkeypatch, connection(data=token_body("ls")), quote)
+    with pytest.raises(kt.RateLimitExceeded) as error:
+        c.fetch_ticker("005930")
+    assert error.value.delivery is kt.DeliveryState.NOT_SENT
+    quote.request.assert_not_called()
+    quote.close.assert_called_once()

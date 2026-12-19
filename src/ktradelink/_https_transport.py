@@ -38,6 +38,7 @@ from ktradelink._daily_history import (
 )
 from ktradelink._diagnostics import GatewayStatus, gateway_status
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
+from ktradelink._pacing import WritePacer
 from ktradelink._request_plan import (
     AuthRequirements,
     QuoteRequestPlan,
@@ -73,6 +74,7 @@ class TransportFailure(Enum):
     REDIRECT = "redirect_refused"
     UNAUTHORIZED = "http_unauthorized"
     FORBIDDEN = "http_forbidden"
+    LOCAL_LIMIT = "local_rate_limit"
     RATE_LIMITED = "http_rate_limited"
     SERVER = "http_server_error"
     HTTP = "http_status_rejected"
@@ -555,16 +557,24 @@ class HttpsTransport:
     envelope into ``TransportError.diagnostic``; the body is then discarded.
     """
 
-    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics")
+    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
-                 collect_diagnostics: bool = False):
+                 collect_diagnostics: bool = False, rate_limit: bool = False):
         if (type(network_enabled) is not bool or type(timeout_ms) is not int
-                or not 1 <= timeout_ms <= 60_000 or type(collect_diagnostics) is not bool):
+                or not 1 <= timeout_ms <= 60_000 or type(collect_diagnostics) is not bool
+                or type(rate_limit) is not bool):
             _reject(TransportFailure.INVALID_REQUEST)
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
+        self._pacer = WritePacer() if rate_limit else None
+
+    def allows(self, source, purpose: str, *, reserve: bool = False) -> bool:
+        path = source.token_path if purpose == "token" else source.path
+        return self._pacer is None or self._pacer.allows(
+            source.broker, source.environment, purpose, path, reserve=reserve
+        )
 
     @staticmethod
     def _now_ms() -> int | None:
@@ -593,6 +603,8 @@ class HttpsTransport:
         binding_failure = _binding_failure(request, now_ms)
         if binding_failure is not None:
             _reject(binding_failure)
+        if not self.allows(request.source, request.purpose):
+            _reject(TransportFailure.LOCAL_LIMIT)
         parsed = urlsplit(request.origin)
         target = request.path
         if request.query:
@@ -658,6 +670,8 @@ class HttpsTransport:
                     failure = TransportFailure.INVALID_REQUEST
                 else:
                     failure = _binding_failure(request, before_write_ms)
+            if failure is None and not self.allows(request.source, request.purpose, reserve=True):
+                failure = TransportFailure.LOCAL_LIMIT
             if failure is None and toss_client is not None:
                 # From here Toss may issue a new token and invalidate the
                 # previous one, whatever this send's outcome turns out to be.
