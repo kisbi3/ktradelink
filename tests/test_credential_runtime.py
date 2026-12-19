@@ -1,5 +1,7 @@
 """Offline synthetic tokens and caller-supplied placeholder secrets only."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from ktradelink._credential_runtime import (
@@ -99,6 +101,47 @@ def test_rotation_revocation_and_provider_identity_are_separate():
     p1.clear(i)
     with pytest.raises(CredentialError):
         p1.load(i)
+
+
+@pytest.mark.parametrize("read", ["get", "peek"])
+def test_rotation_cannot_replace_a_lease_mid_lookup(monkeypatch, read):
+    """Force a competing writer at the snapshot/lease boundary without sleeps."""
+    provider = InMemoryCredentialProvider()
+    key = identity()
+    cache = InMemoryTokenCache(bound_elapsed=True)
+    first = provider.put(key, CredentialPair("k1", "s1"))
+    old = cache.put(provider, first, access_token="old", issue_sequence=1,
+                    expires_at_ms=100_000, now_ms=1)
+    load = InMemoryCredentialProvider.load
+
+    def rotate_if_possible():
+        if not provider._lock.acquire(blocking=False):
+            return None
+        try:
+            snapshot = provider.put(key, CredentialPair("k2", "s2"))
+            return cache.put(provider, snapshot, access_token="new", issue_sequence=2,
+                             expires_at_ms=200_000, now_ms=2)
+        finally:
+            provider._lock.release()
+
+    new = None
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        def load_during_rotation(self, ident):
+            nonlocal new
+            snapshot = load(self, ident)
+            new = writer.submit(rotate_if_possible).result(timeout=5)
+            return snapshot
+
+        with monkeypatch.context() as patch:
+            patch.setattr(InMemoryCredentialProvider, "load", load_during_rotation)
+            observed = getattr(cache, read)(provider, key, now_ms=2, min_remaining_ms=0)
+        if new is None:
+            new = writer.submit(rotate_if_possible).result(timeout=5)
+
+    assert new is not None
+    assert observed is old or observed is new
+    assert cache.peek(provider, key, now_ms=3, min_remaining_ms=0) is new
+    assert cache.get(provider, key, now_ms=3) is new
 
 
 @pytest.mark.parametrize("profile", ["", "abc def", "a/b", "한글", "a"*65, None, 12, True])

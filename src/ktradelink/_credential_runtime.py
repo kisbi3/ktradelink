@@ -121,7 +121,7 @@ class InMemoryCredentialProvider:
     def __init__(self) -> None:
         self._entries: dict[CredentialIdentity, CredentialSnapshot] = {}
         self._revision = 0
-        # Re-entrant: InMemoryTokenCache.put holds it across require_current().
+        # Cache operations hold this across load() or require_current().
         self._lock = threading.RLock()
 
     def put(self, identity: CredentialIdentity, pair: CredentialPair) -> CredentialSnapshot:
@@ -281,26 +281,26 @@ class InMemoryTokenCache:
             raise CredentialError(CredentialFailure.INVALID)
         _nonnegative(now_ms)
         _nonnegative(min_remaining_ms)
-        snapshot = provider.load(identity)
         cache_key = (provider, identity)
-        with self._lock:
+        # Match put's lock order. A rotation between load and eviction could
+        # otherwise make a newly inserted lease look stale to an older reader.
+        with provider._lock, self._lock:
+            snapshot = provider.load(identity)
             lease = self._entries.get(cache_key)
-            if lease is None:
-                missing = True
-            elif (lease.snapshot is not snapshot
-                    or now_ms + min_remaining_ms >= lease.expires_at_ms
-                    or (self._deadlines is not None and monotonic_ns()
-                        + min_remaining_ms * 1_000_000 >= self._deadlines[cache_key])):
-                if evict:
-                    del self._entries[cache_key]  # same lock: this is the judged lease
-                    if self._deadlines is not None:
-                        del self._deadlines[cache_key]
-                missing = True
-            else:
-                missing = False
-        if missing or lease is None:
-            raise CredentialError(CredentialFailure.TOKEN_MISSING)
-        return lease
+            if (lease is not None and lease.snapshot is snapshot
+                    and now_ms + min_remaining_ms < lease.expires_at_ms
+                    and (self._deadlines is None or monotonic_ns()
+                         + min_remaining_ms * 1_000_000 < self._deadlines[cache_key])):
+                return lease
+            if evict:
+                self._discard_locked(cache_key)
+        raise CredentialError(CredentialFailure.TOKEN_MISSING)
+
+    def _discard_locked(self, key: tuple[InMemoryCredentialProvider, CredentialIdentity]) -> None:
+        """Remove the lease and its elapsed-time bound, retaining the send watermark."""
+        self._entries.pop(key, None)
+        if self._deadlines is not None:
+            self._deadlines.pop(key, None)
 
     def revoke_if_current(
         self, provider: InMemoryCredentialProvider, identity: CredentialIdentity, rejected: object,
@@ -309,9 +309,7 @@ class InMemoryTokenCache:
         key = (provider, identity)
         with self._lock:
             if rejected is not None and self._entries.get(key) is rejected:
-                del self._entries[key]
-                if self._deadlines is not None:
-                    del self._deadlines[key]
+                self._discard_locked(key)
 
     def revoke(self, provider: InMemoryCredentialProvider, identity: CredentialIdentity) -> None:
         """Drop the lease. The send-order watermark stays, so a response from
@@ -320,9 +318,7 @@ class InMemoryTokenCache:
         if type(provider) is not InMemoryCredentialProvider or type(identity) is not CredentialIdentity:
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
-            self._entries.pop((provider, identity), None)
-            if self._deadlines is not None:
-                self._deadlines.pop((provider, identity), None)
+            self._discard_locked((provider, identity))
 
     def __repr__(self) -> str:
         return "InMemoryTokenCache(<redacted>)"
