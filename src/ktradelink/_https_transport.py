@@ -42,7 +42,7 @@ from ktradelink._daily_history import (
 from ktradelink._diagnostics import GatewayStatus, gateway_status
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
-from ktradelink._pacing import WritePacer
+from ktradelink._pacing import SharedRequestBudget, WritePacer
 from ktradelink._request_plan import (
     AuthRequirements,
     QuoteRequestPlan,
@@ -772,15 +772,20 @@ class HttpsTransport:
     __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
-                 collect_diagnostics: bool = False, rate_limit: bool = False):
+                 collect_diagnostics: bool = False, rate_limit: bool = False,
+                 request_budget: SharedRequestBudget | None = None):
         if (type(network_enabled) is not bool or type(timeout_ms) is not int
                 or not 1 <= timeout_ms <= 60_000 or type(collect_diagnostics) is not bool
-                or type(rate_limit) is not bool):
+                or type(rate_limit) is not bool
+                or (request_budget is not None and (
+                    type(request_budget) is not SharedRequestBudget or not rate_limit))):
             _reject(TransportFailure.INVALID_REQUEST)
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
-        self._pacer = WritePacer() if rate_limit else None
+        self._pacer: SharedRequestBudget | WritePacer | None = request_budget
+        if self._pacer is None and rate_limit:
+            self._pacer = WritePacer()
 
     def allows(self, source, purpose: str, *, reserve: bool = False) -> bool:
         path = source.token_path if purpose == "token" else source.path

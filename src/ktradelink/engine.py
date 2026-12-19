@@ -8,6 +8,7 @@ from threading import Lock
 from typing import Never, Self, SupportsIndex
 
 import ktradelink as kt
+from ktradelink._pacing import SharedRequestBudget
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import (
     DOCUMENTED_CANDIDATE,
@@ -20,7 +21,7 @@ from ktradelink._public_client import (
 from ktradelink.diagnostics import Diagnostic, diagnose
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 
-__all__ = ["BrokerEngine", "TickerResult"]
+__all__ = ["BrokerEngine", "SharedRequestBudget", "TickerResult"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,13 +72,18 @@ class BrokerEngine:
     select another broker implicitly. Use as a context manager.
     """
 
-    __slots__ = ("_clients", "_closed", "_deadline_ms", "_environment", "_lock", "_pid")
+    __slots__ = ("_clients", "_closed", "_deadline_ms", "_environment", "_lock", "_pid",
+                 "_budget")
 
-    def __init__(self, *, environment: str, deadline_ms: int = 10_000):
+    def __init__(self, *, environment: str, deadline_ms: int = 10_000,
+                 request_budget: SharedRequestBudget | None = None):
         if type(environment) is not str or environment not in ENVIRONMENTS:
             raise kt.InvalidParameter("unknown_environment")
         if type(deadline_ms) is not int or not 1 <= deadline_ms <= 60_000:
             raise kt.InvalidParameter("invalid_deadline_ms")
+        if request_budget is not None and type(request_budget) is not SharedRequestBudget:
+            raise kt.InvalidParameter("invalid_shared_request_budget")
+        self._budget = request_budget
         self._environment = environment
         self._deadline_ms = deadline_ms
         self._clients: dict[str, kt.BrokerClient] = {}
@@ -148,7 +154,7 @@ class BrokerEngine:
                 broker, environment=self.environment, credentials=credentials,
                 allow_network=allow_network, accept_unverified=accept_unverified,
                 kis_expiry_timezone=kis_expiry_timezone, rate_limit=True,
-                deadline_ms=self._deadline_ms,
+                deadline_ms=self._deadline_ms, request_budget=self._budget,
                 db_production_key_acknowledged=db_production_key_acknowledged,
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
             )

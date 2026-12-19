@@ -49,6 +49,7 @@ from ktradelink._order_book_plan import (
     decode_offline_order_book_response,
     plan_order_book_request,
 )
+from ktradelink._pacing import SharedRequestBudget
 from ktradelink._request_plan import (
     QuotePlanUnavailable,
     QuoteRequestPlan,
@@ -563,7 +564,8 @@ class BrokerClient:
                  *, allow_network: bool, timeout_ms: int,
                  kis_expiry_timezone: timezone | None, deadline_ms: int | None = None,
                  db_production_key_acknowledged: bool = False,
-                 db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False):
+                 db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
+                 request_budget: SharedRequestBudget | None = None):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -573,7 +575,7 @@ class BrokerClient:
         self._provider.put(self._identity, pair)
         self._cache = InMemoryTokenCache(bound_elapsed=True)
         self._transport = HttpsTransport(network_enabled=allow_network, timeout_ms=timeout_ms,
-                                         rate_limit=rate_limit)
+                                         rate_limit=rate_limit, request_budget=request_budget)
         self._deadline_ms = deadline_ms
         self._network = allow_network
         self._kis_tz = kis_expiry_timezone
@@ -1019,6 +1021,7 @@ def connect(
     deadline_ms: int | None = None,
     db_production_key_acknowledged: bool = False,
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
+    request_budget: SharedRequestBudget | None = None,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -1033,6 +1036,8 @@ def connect(
     - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
       before network opt-in. No device information is collected by the SDK.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
+    - Optional ``request_budget`` coordinates paced writes with other clients
+      that explicitly use the same budget. Requires ``rate_limit=True``.
     - ``timeout_ms`` is a per-socket-operation timeout (1-60000), not a
       deadline for the whole call.
     - Optional ``deadline_ms`` (1-60000) shares one elapsed budget across
@@ -1051,6 +1056,10 @@ def connect(
             or type(db_production_key_acknowledged) is not bool
             or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool):
         raise InvalidParameter("flags_must_be_bool")
+    if request_budget is not None and (
+        type(request_budget) is not SharedRequestBudget or not rate_limit
+    ):
+        raise InvalidParameter("invalid_shared_request_budget")
     if credentials._pair.meritz_mac_address is not None and broker != "meritz":
         raise InvalidParameter("device_only_for_meritz")
     if allow_network and broker == "meritz" and credentials._pair.meritz_mac_address is None:
@@ -1078,4 +1087,5 @@ def connect(
         timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone, deadline_ms=deadline_ms,
         db_production_key_acknowledged=db_production_key_acknowledged,
         db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
+        request_budget=request_budget,
     )
