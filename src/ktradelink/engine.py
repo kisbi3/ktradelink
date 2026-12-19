@@ -18,10 +18,21 @@ from ktradelink._public_client import (
     _check_symbol,
     _check_venue,
 )
+from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 
-__all__ = ["BrokerEngine", "SharedRequestBudget", "TickerResult"]
+__all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionStatus:
+    """Local indicators only. No connectivity, expiry time or credential data."""
+
+    broker: str
+    environment: str
+    network_enabled: bool
+    token_reusable: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +187,21 @@ class BrokerEngine:
             if client.broker != broker or client.environment != self.environment:
                 raise kt.UnsupportedCapability("broker_environment_mismatch")
             return client
+
+    def status(self, broker: str) -> SessionStatus:
+        """Inspect one local session without authenticating or testing the gateway."""
+        client = self._client(broker, "fetch_ticker")
+        return SessionStatus(broker, self.environment, client.network_enabled, client._token_ready())
+
+    def fetch_listing_ticker(self, listing: Listing) -> Ticker:
+        """Require the caller's exact environment and independently specified venue."""
+        if type(listing) is not Listing:
+            raise kt.InvalidParameter("listing_required")
+        if listing.environment != self.environment:
+            raise kt.UnsupportedCapability("broker_environment_mismatch")
+        if listing.venue is None:
+            raise kt.InvalidVenue("listing_venue_required")
+        return self.fetch_ticker(listing.broker, listing.symbol, venue=listing.venue)
 
     def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:

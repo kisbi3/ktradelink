@@ -824,6 +824,15 @@ class BrokerClient:
         if not self._network:
             raise NetworkDisabled("network_not_enabled")
 
+    def _token_ready(self) -> bool:
+        """Local status snapshot. Never refresh or mutate a lease here."""
+        if self._closed or not self._network or self._token_owner_pid != getpid():
+            return False
+        return self._cache.reusable(
+            self._provider, self._identity, now_ms=_now_ms("token"),
+            min_remaining_ms=TOKEN_REUSE_MARGIN_MS,
+        )
+
     def _reusable_token(self) -> bool:
         now = _now_ms("token")
         try:
