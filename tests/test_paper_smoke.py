@@ -1,4 +1,4 @@
-"""No HTTPS or real terminal. All sends use a mocked client with synthetic values."""
+"""No HTTPS or real terminal. Only synthetic responses from mocked clients or an isolated HTTPS stub."""
 
 import importlib.util
 import socket
@@ -35,7 +35,7 @@ def runner(monkeypatch):
     monkeypatch.setattr(tool.getpass, "getpass", Mock(side_effect=[_MARKER, _MARKER + "_2"]))
     tool._decoder_preflight = Mock(return_value=True)
     monkeypatch.setattr(tool.kt, "connect", MagicMock())
-    client = tool.kt.connect.return_value.__enter__.return_value
+    client = tool.kt.connect.return_value
     client.broker, client.environment, client.network_enabled = "kiwoom", "paper", True
     client.fetch_ticker.return_value = _QUOTE
     return tool
@@ -158,8 +158,7 @@ def test_bad_or_interrupted_input_never_connects(runner, answers, capsys):
 ])
 def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, offset, capsys):
     runner.input.return_value = f"SEND PAPER {broker} 005930"
-    ctx = runner.kt.connect.return_value
-    client = ctx.__enter__.return_value
+    client = runner.kt.connect.return_value
     client.broker = broker
     client.fetch_ticker.return_value = replace(_QUOTE, broker=broker)
     assert runner.main(args) == 0
@@ -171,13 +170,14 @@ def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, of
         broker, environment="paper", credentials=credentials,
         kis_expiry_timezone=None if offset is None else timezone(timedelta(minutes=offset)),
         allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
+        db_production_key_acknowledged=False, db_no_prior_token_acknowledged=False,
     )
-    client.fetch_ticker.assert_called_once_with("005930", venue="KRX")
-    ctx.__exit__.assert_called_once()
+    client.fetch_ticker.assert_called_once_with("005930", venue="KRX", params=None)
+    client.close.assert_called_once_with()
 
 
 def test_client_environment_rechecked(runner):
-    client = runner.kt.connect.return_value.__enter__.return_value
+    client = runner.kt.connect.return_value
     client.environment = "live"
     assert runner.main(_SEND) == 1
     client.fetch_ticker.assert_not_called()
@@ -188,7 +188,7 @@ def test_client_environment_rechecked(runner):
     replace(_QUOTE, broker="kis"), replace(_QUOTE, last=None), replace(_QUOTE, last=Decimal(0)),
 ])
 def test_invalid_response_fails_with_no_retry(runner, quote, capsys):
-    fetch = runner.kt.connect.return_value.__enter__.return_value.fetch_ticker
+    fetch = runner.kt.connect.return_value.fetch_ticker
     fetch.return_value = quote
     assert runner.main(_SEND) == 1
     assert "failed ticker_contract" in _output(capsys)
@@ -205,7 +205,7 @@ def test_invalid_response_fails_with_no_retry(runner, quote, capsys):
 ])
 def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):
     ctx = runner.kt.connect.return_value
-    fetch = ctx.__enter__.return_value.fetch_ticker
+    fetch = ctx.fetch_ticker
     fetch.side_effect = error
     assert runner.main(_SEND) == 1
     output = _output(capsys)
@@ -214,4 +214,133 @@ def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):
     if isinstance(error, kt.ResponseSchemaError):
         assert "stage=quote delivery=response_received" in output
     fetch.assert_called_once()
-    ctx.__exit__.assert_called_once()
+    ctx.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("broker", ["kiwoom", "kis"])
+def test_book_dry_is_offline_and_method_specific(runner, broker, capsys):
+    runner.os = runner.sys = None
+    runner._book_decoder_preflight = Mock(return_value=True)
+    assert runner.main(["--broker", broker, "--book"]) == 0
+    text = _output(capsys)
+    assert "method=fetch_order_book" in text and "sent=no" in text
+    runner._decoder_preflight.assert_not_called()
+    runner._book_decoder_preflight.assert_called_once_with(broker)
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "ci", "offset", "native"])
+def test_book_guard_before_any_prompt(runner, capsys, case):
+    args = [*_SEND, "--book"]
+    if case == "duplicate":
+        args.append("--book")
+    elif case == "ci":
+        runner.os.environ["CI"] = "0"
+    elif case == "offset":
+        args = [*_KIS, "--book"]
+    elif case == "native":
+        runner._book_decoder_preflight = Mock(return_value=False)
+    assert runner.main(args) == (1 if case == "native" else 2)
+    _output(capsys)
+    _not_prompted(runner)
+
+
+@pytest.mark.parametrize("broker", ["kiwoom", "kis"])
+@pytest.mark.parametrize("field", [
+    "path", "method", "query", "json_body", "limit", "origin", "public_headers", "environment",
+])
+def test_book_request_drift_fails_closed(runner, broker, field, capsys):
+    plan = runner.plan_order_book_request(broker, "005930", environment="paper",
+                                          venue="KRX", limit=1)
+    runner.plan_order_book_request = Mock(return_value=replace(plan, **{field: _MARKER}))
+    args = ["--broker", broker, "--book", "--send-paper"]
+    if broker == "kis":
+        args.append("--kis-expiry-offset=+00:00")
+    assert runner.main(args) == 1
+    assert "paper_route_mismatch" in _output(capsys)
+    _not_prompted(runner)
+
+
+def test_book_requires_own_confirmation(runner, capsys):
+    runner._book_decoder_preflight = Mock(return_value=True)
+    assert runner.main([*_SEND, "--book"]) == 2
+    assert "confirmation_required" in _output(capsys)
+    runner.getpass.getpass.assert_not_called()
+    runner.kt.connect.assert_not_called()
+
+
+def test_book_changed_origin_after_prompt(runner, capsys):
+    runner._book_decoder_preflight = Mock(return_value=True)
+    runner.input.return_value = "READ PAPER BOOK kiwoom 005930"
+    plan = runner.plan_order_book_request("kiwoom", "005930", environment="paper",
+                                          venue="KRX", limit=1)
+    runner.plan_order_book_request = Mock(side_effect=[plan, replace(plan, origin="https://other")])
+    assert runner.main([*_SEND, "--book"]) == 1
+    assert "paper_route_mismatch" in _output(capsys)
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["symbol", "broker", "empty", "timeout", "ok"])
+def test_only_requested_book_and_no_retry(runner, case, capsys):
+    from ktradelink.models import OrderBook, OrderBookLevel
+
+    runner._book_decoder_preflight = Mock(return_value=True)
+    runner.input.return_value = "READ PAPER BOOK kiwoom 005930"
+    client = runner.kt.connect.return_value
+    client.fetch_order_book.return_value = OrderBook(
+        "000660" if case == "symbol" else "005930", "KRX", "kis" if case == "broker" else "kiwoom",
+        (OrderBookLevel(Decimal("123"), 1),),
+        () if case == "empty" else (OrderBookLevel(Decimal("73451.12"), 2),),
+    )
+    if case == "timeout":
+        client.fetch_order_book.side_effect = TimeoutError(_MARKER)
+    assert runner.main([*_SEND, "--book"]) == (0 if case == "ok" else 1)
+    text = _output(capsys)
+    assert ("book_contract=ok" in text) == (case == "ok")
+    client.fetch_order_book.assert_called_once_with("005930", venue="KRX", limit=1, params=None)
+    client.fetch_ticker.assert_not_called()
+    client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("broker", ["kiwoom", "kis"])
+@pytest.mark.parametrize("book", [False, True])
+def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monkeypatch, capsys):
+    pytest.importorskip("_ktradelink_native")
+    import http.client
+
+    from ktradelink._public_client import connect
+    from tests.test_public_fetch_order_book import HOSTS, connection, payload, token
+    from tests.test_public_fetch_ticker import QUOTE_BODIES
+
+    monkeypatch.setattr(runner.kt, "connect", connect)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 1798815600000)
+    auth = token(broker)
+    data = connection(payload(broker) if book else QUOTE_BODIES[broker])
+    factory = MagicMock(side_effect=[auth, data])
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    args = ["--broker", broker, "--send-paper"]
+    if broker == "kis":
+        args.append("--kis-expiry-offset=+09:00")  # synthetic clock only
+    if book:
+        args.append("--book")
+    action = "READ PAPER BOOK" if book else "SEND PAPER"
+    runner.input.return_value = f"{action} {broker} 005930"
+    status = runner.main(args)
+    text = _output(capsys)
+    assert status == 0, text
+    assert ("book_contract=ok" if book else "ticker_contract=ok") in text
+    assert all(value not in text for value in ("70100", "70000", "72000", "SYNTHETIC"))
+    assert factory.call_count == 2
+    for call in factory.call_args_list:
+        assert (call.args[0], call.kwargs["port"]) == HOSTS[broker, "paper"]
+    auth.request.assert_called_once()
+    data.request.assert_called_once()
+    assert auth.request.call_args.args == (
+        "POST", "/oauth2/tokenP" if broker == "kis" else "/oauth2/token",
+    )
+    assert data.request.call_args.args[1].split("?")[0] == {
+        ("kiwoom", False): "/api/dostk/stkinfo",
+        ("kiwoom", True): "/api/dostk/mrkcond",
+        ("kis", False): "/uapi/domestic-stock/v1/quotations/inquire-price",
+        ("kis", True): "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn",
+    }[broker, book]
