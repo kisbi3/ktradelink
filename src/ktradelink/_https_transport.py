@@ -30,6 +30,7 @@ from ktradelink._credential_runtime import (
     InMemoryTokenCache,
 )
 from ktradelink._diagnostics import GatewayStatus, gateway_status
+from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._request_plan import (
     AuthRequirements,
     QuoteRequestPlan,
@@ -196,7 +197,9 @@ def _release_toss_quote_write(client: bytes) -> None:
 class WireRequest:
     """Transient private request: body/headers can contain secrets; NEVER log."""
 
-    source: AuthRequirements | QuoteRequestPlan = field(repr=False, compare=False)
+    source: AuthRequirements | QuoteRequestPlan | OrderBookRequestPlan = field(
+        repr=False, compare=False
+    )
     method: str
     origin: str
     path: str
@@ -213,12 +216,19 @@ class WireRequest:
         return "WireRequest(<redacted>)"
 
     def __post_init__(self) -> None:
-        if type(self.source) is QuoteRequestPlan:
+        if type(self.source) in (QuoteRequestPlan, OrderBookRequestPlan):
             try:
-                canonical = plan_ticker_request(
-                    self.source.broker, self.source.symbol,
-                    venue=self.source.venue, environment=self.source.environment,
-                )
+                if type(self.source) is OrderBookRequestPlan:
+                    canonical = plan_order_book_request(
+                        self.source.broker, self.source.symbol,
+                        venue=self.source.venue, environment=self.source.environment,
+                        limit=self.source.limit,
+                    )
+                else:
+                    canonical = plan_ticker_request(
+                        self.source.broker, self.source.symbol,
+                        venue=self.source.venue, environment=self.source.environment,
+                    )
             except (TypeError, ValueError):
                 _reject(TransportFailure.INVALID_REQUEST)
             if self.source != canonical or self.purpose != "quote":
@@ -371,17 +381,18 @@ def build_token_request(
 
 
 def build_quote_request(
-    plan: QuoteRequestPlan, identity: CredentialIdentity,
+    plan: QuoteRequestPlan | OrderBookRequestPlan, identity: CredentialIdentity,
     provider: InMemoryCredentialProvider, tokens: InMemoryTokenCache,
     *, now_ms: int,
 ) -> WireRequest:
-    """Candidate HTTP quote request, never an attested broker or market adapter.
+    """Bind a ticker or order-book plan to one current credential and lease.
 
     A Toss quote needs the lease from the latest Toss token send to that
     client in this process; anything else, including a lease put into the
     cache by hand, fails ``TOKEN_UNAVAILABLE`` (ADR 0015).
     """
-    if (type(plan) is not QuoteRequestPlan or type(identity) is not CredentialIdentity
+    if (type(plan) not in (QuoteRequestPlan, OrderBookRequestPlan)
+            or type(identity) is not CredentialIdentity
             or type(provider) is not InMemoryCredentialProvider
             or type(tokens) is not InMemoryTokenCache):
         _reject(TransportFailure.INVALID_REQUEST)

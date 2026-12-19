@@ -79,7 +79,7 @@ def decode_order_book_candidate(
     Accepts caller-supplied JSON shaped like the pinned KIS FHKST01010200,
     Kiwoom ka10004 or LS t1101 publisher examples, KRX caller context only.
     ``limit`` caps levels per side (1..10); beyond the documented depth it
-    raises instead of clamping. Never expose this as fetch_order_book.
+    raises instead of clamping. Public calls also require the client gates.
     """
     result = _load_native()._decode_order_book_candidate(
         broker, symbol, venue, payload, limit=limit

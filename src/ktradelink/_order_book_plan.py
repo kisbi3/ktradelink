@@ -6,9 +6,8 @@ offline but is NOT planned, because its request documents no exchange
 selector (see docs/brokers/order-book-evidence-2026-11-05.md). DB, Toss and
 Meritz have no evidenced order-book decoder.
 
-No OAuth exchange, secrets, token management, HTTP client, transport wiring
-or public ``fetch_order_book``. A plan is an immutable TEMPLATE of public,
-non-secret values; executing it needs a separately reviewed transport.
+Plans contain only public, non-secret values. This module never sends a
+request. The opt-in quote transport revalidates a plan before using it.
 """
 
 import json
@@ -131,7 +130,7 @@ def plan_order_book_request(
 def decode_offline_order_book_response(
     plan: OrderBookRequestPlan, *, http_status: int, json_text: str
 ) -> OrderBook:
-    """Test-only status gate -> native order-book decoder -> Python OrderBook.
+    """Status gate -> native order-book decoder -> Python OrderBook.
 
     Nothing is sent. The HTTP status and JSON are caller-supplied, NOT a
     vouched broker response. Never log the body; it may hold sensitive data.

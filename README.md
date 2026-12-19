@@ -6,14 +6,13 @@ KTradeLink is an open-source, Python-native project to provide one consistent
 interface to the Open APIs of Korean securities brokers. It takes inspiration
 from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
-> **Status: pre-alpha.** One experimental market-data call exists:
-> `ktradelink.connect(...).fetch_ticker(symbol)` for KIS, Kiwoom, LS, DB and Toss
-> (KRX only). It is built from publisher documentation and tested only
-> against mocked HTTPS; it has **never been verified against a live or paper
-> gateway** (state `documented_candidate`, not `supported`). Network access is
-> off unless you opt in explicitly. No account, order or streaming operations
-> exist. See [the usage hub](docs/usage/README.md), [`fetch_ticker` guide](docs/usage/public-fetch-ticker.md) and
-> [ADR 0013](docs/decisions/0013-public-fetch-ticker-surface.md).
+> **Pre-alpha.** Two experimental KRX methods are available through
+> `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
+> covers KIS, Kiwoom, LS, DB and Toss. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
+> covers KIS and Kiwoom. Both are `documented_candidate` and tested only with
+> mocked HTTPS. Live and paper gateways remain unverified. Network access is
+> off by default. No account, order or streaming operations exist.
+> See [the usage hub](docs/usage/README.md).
 
 ## Mission
 
@@ -95,7 +94,7 @@ flowchart TB
     Bridge --> Dec
     Dec --> Core
     Core -->|"6. Validated values"| Bridge
-    Bridge -->|"7. Final Python model"| Models
+    Bridge -->|"7. Ticker or OrderBook"| Models
     Models --> User
 ```
 

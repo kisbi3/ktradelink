@@ -22,13 +22,13 @@ def main() -> None:
     paths = git("ls-tree", "-r", "--name-only", "-z", head).decode().split("\0")
     paths = sorted(path for path in paths if path)
     blocks = [
-        "KTradeLink Rust Core foundation: original source review\n",
+        "KTradeLink original source review\n",
         f"Repository: kisbi3/ktradelink\nHEAD: {head}\nBASE: {base}\n",
         f"Tracked files: {len(paths)}; changed paths: {len(changed)}\n",
         "All tracked file bodies are verbatim. Delimiters are outside each body.\n",
         "Line 1 of a source file begins after BEGIN SOURCE CONTENT.\n",
         "Review the Rust/Python boundary, exact prices, error handling and packaging.\n",
-        "No live broker payloads, credentials, network adapters or orders are implemented.\n",
+        "The SDK includes opt-in HTTPS code. Review offline with synthetic inputs only.\n",
     ]
     for path in paths:
         raw = git("show", f"{head}:{path}")

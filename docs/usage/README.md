@@ -1,9 +1,9 @@
 # KTradeLink Usage Guide
 
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
-> an experimental `ktradelink.connect(...).fetch_ticker(symbol)` interface for
-> KIS, Kiwoom, LS, DB and Toss (KRX only), built from publisher documentation and tested
-> against mocked HTTPS only. Nothing is live- or paper-verified yet. Network
+> experimental KRX ticker and order-book methods based on publisher
+> documentation and tested against mocked HTTPS. Both live and paper
+> gateways remain unverified. Network
 > access is disabled by default; no account, order or WebSocket operations are
 > exposed.
 
@@ -12,22 +12,25 @@ usage guide in `docs/usage/`.
 
 ## 1. Current capability overview
 
-| Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | Offline order-book decoder | Symbol grammar (ADR 0016) |
+| Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | Symbol grammar (ADR 0016) |
 | --- | --- | --- | --- | --- |
-| **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII `[0-9A-Z]` |
-| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | Decoder + request plan | 6 ASCII digits (`[0-9]`) |
-| **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | Decoder only (no KRX selector) | 6 ASCII digits (`[0-9]`) |
+| **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | 6 ASCII `[0-9A-Z]` |
+| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | 6 ASCII digits (`[0-9]`) |
+| **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | 6 ASCII digits (`[0-9]`) |
 | **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | 6 ASCII `[0-9A-Z]` |
 | **Meritz** | `unsupported` (blocked) | Blocked | — | 6 ASCII `[0-9A-Z]` (planner) |
 
-Check programmatic capability status at runtime:
+A dash means the method is unavailable. Discovery now returns four rows per
+broker, two per method. Filter by both `method` and `environment`, including
+when selecting ticker rows. Each client's `capabilities` contains the two
+rows for its environment.
 
 ```python
 import ktradelink
 
 for cap in ktradelink.capabilities("kis"):
-    print(cap.environment, cap.venue, cap.state, cap.reason)
+    print(cap.method, cap.environment, cap.venue, cap.state, cap.reason)
 ```
 
 ## 2. Installation & offline verification
@@ -40,13 +43,13 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-To run `fetch_ticker` with the native Rust decoders, build the optional local
+To run either method with the native Rust decoders, build the optional local
 PyO3 extension (requires a Rust toolchain and `maturin`):
 
 ```bash
-python -m pip install maturin
-maturin develop --manifest-path bindings/python/Cargo.toml
-python tools/check_native_install.py
+python -m pip install "maturin==1.16.0"
+python -m maturin develop --locked --release --manifest-path bindings/python/Cargo.toml
+python -m pytest -q tests bindings/python/tests
 ```
 
 ## 3. Quick start: `fetch_ticker`
@@ -110,6 +113,8 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 - [`public-fetch-ticker.md`](public-fetch-ticker.md) — Full guide to
   `ktradelink.connect()`, `Credentials`, `fetch_ticker()`, symbol rules,
   thread safety and error taxonomy.
+- [`public-fetch-order-book.md`](public-fetch-order-book.md) — KIS and Kiwoom
+  KRX order books, per-side limits and response restrictions.
 - [`live-smoke-ls.md`](live-smoke-ls.md) — Opt-in local smoke check for the LS
   gateway using `tools/live_smoke_ls.py` (never run in CI).
 
@@ -135,7 +140,7 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 ## 5. Architecture, evidence & collaboration docs
 
 - **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
-  (ADR 0001–0019)
+  (ADR 0001–0021)
 - **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
 - **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
 - **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)

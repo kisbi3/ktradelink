@@ -1,13 +1,13 @@
-"""Experimental public ``fetch_ticker`` surface (ADR 0013); not verified live.
+"""Experimental public ticker and order-book calls (ADRs 0013 and 0021).
 
 This module only composes the existing private pieces:
 
     request planner -> in-memory credential provider and token cache
     -> HttpsTransport token send -> save_example_token_response
-    -> HttpsTransport quote send -> root status check -> native decoder -> Ticker
+    -> HttpsTransport quote send -> root status check -> native decoder -> typed model
 
 Nothing is sent unless the caller created the client with
-``allow_network=True`` and ``accept_unverified=True``. Each ``fetch_ticker``
+``allow_network=True`` and ``accept_unverified=True``. Each market-data
 call sends at most one token request and at most one quote request. Nothing
 is retried or refreshed in the background. Errors carry static reasons only
 (see ``ktradelink.errors``).
@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from decimal import Decimal
+from typing import overload
 
 from ktradelink import _https_transport as _transport
 from ktradelink._credential_runtime import (
@@ -37,7 +38,14 @@ from ktradelink._https_transport import (
     build_quote_request,
     build_token_request,
 )
+from ktradelink._order_book_plan import (
+    ORDER_BOOK_DEPTH,
+    OrderBookRequestPlan,
+    decode_offline_order_book_response,
+    plan_order_book_request,
+)
 from ktradelink._request_plan import (
+    QuoteRequestPlan,
     _is_public_symbol,
     _symbol_evidenced_for,
     authentication_requirements,
@@ -62,7 +70,7 @@ from ktradelink.errors import (
     TransportError,
     UnsupportedCapability,
 )
-from ktradelink.models import Ticker
+from ktradelink.models import OrderBook, OrderBookLevel, Ticker
 
 KNOWN_BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
 ENVIRONMENTS = ("live", "paper")
@@ -77,9 +85,13 @@ _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
 
 
 @dataclass(frozen=True, slots=True)
-class _FetchTickerProfile:
+class _QuoteStatus:
     status_field: str | None  # root quote status field (None for Toss result/error)
     status_ok: str | int | None  # exact accepted value and JSON type
+
+
+@dataclass(frozen=True, slots=True)
+class _FetchTickerProfile(_QuoteStatus):
     preflight: str  # synthetic payload decoded before anything is sent
     preflight_volume: int | None = 0  # expected volume from preflight decode
     negative_preflight: str | None = None  # payload the native build MUST reject
@@ -111,6 +123,14 @@ _FETCH_TICKER = {
         preflight_volume=None,
     ),
 }
+
+# Explicit per-method allowlist. LS t1101 can be decoded offline but cannot
+# select KRX. Adding a ticker profile never enables a book route.
+_FETCH_ORDER_BOOK = {
+    "kis": _QuoteStatus("rt_cd", "0"),
+    "kiwoom": _QuoteStatus("return_code", 0),
+}
+_METHODS = {"fetch_ticker": _FETCH_TICKER, "fetch_order_book": _FETCH_ORDER_BOOK}
 
 _DELIVERY = {
     _transport.DeliveryState.NOT_SENT: DeliveryState.NOT_SENT,
@@ -146,7 +166,7 @@ class Capability:
     reason: str
 
 
-def _capability(broker: str, environment: str) -> Capability:
+def _capability(broker: str, environment: str, method: str) -> Capability:
     try:
         authentication_requirements(broker, environment=environment)
         documented = True
@@ -154,21 +174,21 @@ def _capability(broker: str, environment: str) -> Capability:
         documented = False
     if not documented:
         state, reason = UNSUPPORTED, "environment_not_documented"
-    elif broker not in _FETCH_TICKER:
+    elif broker not in _METHODS[method]:
         state, reason = UNSUPPORTED, "no_reviewed_token_and_quote_route"
     else:
         state, reason = DOCUMENTED_CANDIDATE, "publisher_documented_not_gateway_verified"
-    return Capability(broker, "fetch_ticker", environment, "KRX", state, reason)
+    return Capability(broker, method, environment, "KRX", state, reason)
 
 
 def capabilities(broker: str) -> tuple[Capability, ...]:
-    """``fetch_ticker`` state for ``broker`` per environment (KRX only).
+    """State by method and environment for ``broker`` (KRX only).
 
     Anything not listed (other methods, NXT, BROKER_COMPOSITE) is unsupported.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
-    return tuple(_capability(broker, environment) for environment in ENVIRONMENTS)
+    return tuple(_capability(broker, env, method) for method in _METHODS for env in ENVIRONMENTS)
 
 
 class Credentials:
@@ -280,7 +300,7 @@ def _no_constant(_value: str) -> None:
 
 
 def _status_failure(
-    broker: str, profile: _FetchTickerProfile, text: str,
+    broker: str, profile: _QuoteStatus, text: str,
 ) -> tuple[KTradeLinkError, bool] | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -357,6 +377,58 @@ def _decoder_preflight(broker: str) -> bool:
     return True
 
 
+def _book_decoder_preflight(broker: str) -> bool:
+    """Probe both sides, the output cap and rejection beyond it before any send."""
+    if broker not in _FETCH_ORDER_BOOK:
+        return False
+    levels: dict[str, object] = {}
+    root: dict[str, object]
+    if broker == "kis":
+        root = {"rt_cd": "0", "output1": levels}
+        for rank in range(1, ORDER_BOOK_DEPTH + 1):
+            levels[f"askp{rank}"] = str(100 + rank)
+            levels[f"bidp{rank}"] = str(100 - rank)
+            levels[f"askp_rsqn{rank}"] = str(rank)
+            levels[f"bidp_rsqn{rank}"] = str(rank - 1)
+        last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
+    elif broker == "kiwoom":
+        levels["return_code"] = 0
+        root = levels
+        for rank in range(1, ORDER_BOOK_DEPTH + 1):
+            part = "fpr" if rank == 1 else f"{rank}th_pre"
+            levels[f"sel_{part}_bid"] = str(100 + rank)
+            levels[f"buy_{part}_bid"] = str(100 - rank)
+            levels[f"sel_{part}_req"] = str(rank)
+            levels[f"buy_{part}_req"] = str(rank - 1)
+        last_price = f"buy_{ORDER_BOOK_DEPTH}th_pre_bid"
+        last_size = f"buy_{ORDER_BOOK_DEPTH}th_pre_req"
+    else:
+        return False
+    try:
+        from ktradelink._native import decode_order_book_candidate
+
+        book = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
+        expected = OrderBook(
+            symbol="005930", venue="KRX", broker=broker,
+            bids=(OrderBookLevel(Decimal(99), 0), OrderBookLevel(Decimal(98), 1)),
+            asks=(OrderBookLevel(Decimal(101), 1), OrderBookLevel(Decimal(102), 2)),
+        )
+        if type(book) is not OrderBook or book != expected:
+            return False
+    except Exception:
+        return False
+    # A decoder that truncates before validating the entire source book
+    # would hide an unverified zero-price placeholder at the last rank.
+    levels[last_price] = levels[last_size] = "0"
+    try:
+        decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
+    except ValueError as error:
+        return str(error) == f"{last_price}: UnverifiedEmptyLevel"
+    except Exception:
+        return False
+    return False
+
+
 _CONSTRUCT = object()
 
 
@@ -370,7 +442,7 @@ class BrokerClient:
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
                  "_transport", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
-                 "_token_lock", "_state_lock", "_closed", "_decoder_ready")
+                 "_token_lock", "_state_lock", "_closed", "_decoder_ready", "_book_decoder_ready")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
@@ -394,6 +466,7 @@ class BrokerClient:
         self._state_lock = threading.Lock()
         self._closed = False
         self._decoder_ready = False
+        self._book_decoder_ready = False
 
     @property
     def broker(self) -> str:
@@ -413,7 +486,7 @@ class BrokerClient:
 
     @property
     def capabilities(self) -> tuple[Capability, ...]:
-        return (_capability(self._broker, self._environment),)
+        return tuple(_capability(self._broker, self._environment, method) for method in _METHODS)
 
     def __repr__(self) -> str:
         network = "enabled" if self._network else "disabled"
@@ -456,10 +529,7 @@ class BrokerClient:
         _check_symbol(symbol, self._broker)
         _check_venue(venue)
         _check_params(params)
-        if self._closed:
-            raise ClientClosed("client_closed")
-        if not self._network:
-            raise NetworkDisabled("network_not_enabled")
+        self._require_network()
         if not self._decoder_ready:
             if not _decoder_preflight(self._broker):
                 raise UnsupportedCapability("native_decoder_unavailable")
@@ -468,6 +538,37 @@ class BrokerClient:
                                    environment=self._environment)
         self._ensure_token()
         return self._fetch_quote(plan)
+
+    def fetch_order_book(self, symbol: str, *, venue: str = "KRX", limit: int | None = None,
+                         params: Mapping[str, object] | None = None) -> OrderBook:
+        """Experimental KIS/Kiwoom KRX book, best level first on each side.
+
+        All ten levels per side must validate before applying the per-side
+        cap. Symbol and venue describe the request. The response cannot
+        independently attest either. No time is inferred and nothing retries.
+        """
+        _check_symbol(symbol, self._broker)
+        _check_venue(venue)
+        _check_params(params)
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= ORDER_BOOK_DEPTH):
+            raise InvalidParameter("order_book_limit_out_of_range")
+        if self._broker not in _FETCH_ORDER_BOOK:
+            raise UnsupportedCapability("order_book_not_enabled")
+        self._require_network()
+        if not self._book_decoder_ready:
+            if not _book_decoder_preflight(self._broker):
+                raise UnsupportedCapability("native_decoder_unavailable")
+            self._book_decoder_ready = True
+        plan = plan_order_book_request(self._broker, symbol, venue=venue,
+                                       environment=self._environment, limit=limit)
+        self._ensure_token()
+        return self._fetch_quote(plan)
+
+    def _require_network(self) -> None:
+        if self._closed:
+            raise ClientClosed("client_closed")
+        if not self._network:
+            raise NetworkDisabled("network_not_enabled")
 
     def _reusable_token(self) -> bool:
         now = _now_ms("token")
@@ -534,7 +635,13 @@ class BrokerClient:
         if current is rejected:
             self._cache.revoke(self._provider, self._identity)
 
-    def _fetch_quote(self, plan) -> Ticker:
+    @overload
+    def _fetch_quote(self, plan: QuoteRequestPlan) -> Ticker: ...
+
+    @overload
+    def _fetch_quote(self, plan: OrderBookRequestPlan) -> OrderBook: ...
+
+    def _fetch_quote(self, plan: QuoteRequestPlan | OrderBookRequestPlan) -> Ticker | OrderBook:
         failure: KTradeLinkError | None = None
         now = _now_ms("quote")
         try:
@@ -561,7 +668,10 @@ class BrokerClient:
             raise failure
         return self._decode(plan, request, response)
 
-    def _decode(self, plan, request, response) -> Ticker:
+    def _decode(
+        self, plan: QuoteRequestPlan | OrderBookRequestPlan,
+        request: _transport.WireRequest, response: _transport.WireResponse,
+    ) -> Ticker | OrderBook:
         received = DeliveryState.RESPONSE_RECEIVED
         if response.request is not request or response.status != 200:
             raise ResponseSchemaError("quote_response_unbound", delivery=received, stage="quote")
@@ -572,29 +682,42 @@ class BrokerClient:
         if text is None:
             raise ResponseSchemaError("quote_response_not_utf8", delivery=received,
                                       stage="quote")
-        status_result = _status_failure(self._broker, _FETCH_TICKER[self._broker], text)
+        profile = (_FETCH_ORDER_BOOK[self._broker] if type(plan) is OrderBookRequestPlan
+                   else _FETCH_TICKER[self._broker])
+        status_result = _status_failure(self._broker, profile, text)
         if status_result is not None:
             failure, drop_token = status_result
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
-        ticker = None
+        result = None
         detail = None
         try:
-            ticker = decode_offline_quote_response(plan, http_status=response.status,
-                                                   json_text=text)
+            if type(plan) is OrderBookRequestPlan:
+                result = decode_offline_order_book_response(
+                    plan, http_status=response.status, json_text=text
+                )
+            else:
+                result = decode_offline_quote_response(plan, http_status=response.status,
+                                                       json_text=text)
         except Exception as error:
             # The Rust decoder's ValueError text is a static "<field>: <Kind>".
             message = str(error) if type(error) is ValueError else ""
             detail = message if _DECODER_DETAIL.fullmatch(message) else None
-        if ticker is None:
+        if result is None:
             raise ResponseSchemaError("quote_rejected_by_decoder", delivery=received,
                                       stage="quote", detail=detail)
-        if (type(ticker) is not Ticker or ticker.symbol != plan.symbol
-                or ticker.venue != "KRX" or ticker.broker != self._broker):
+        expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
+        if (type(result) is not expected_type or result.symbol != plan.symbol
+                or result.venue != plan.venue or result.broker != self._broker):
             raise ResponseSchemaError("quote_provenance_mismatch", delivery=received,
                                       stage="quote")
-        return ticker
+        if type(plan) is OrderBookRequestPlan and type(result) is OrderBook:
+            depth = ORDER_BOOK_DEPTH if plan.limit is None else plan.limit
+            if len(result.bids) != depth or len(result.asks) != depth:
+                raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
+                                          stage="quote")
+        return result
 
 
 def connect(
@@ -608,7 +731,7 @@ def connect(
 
     - ``environment`` is required (``"live"`` or ``"paper"``); there is no
       fallback between them.
-    - ``allow_network=True`` is required before ``fetch_ticker`` sends
+    - ``allow_network=True`` is required before either market-data method sends
       anything, and then ``accept_unverified=True`` must acknowledge that the
       capability is only ``documented_candidate``.
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
@@ -621,7 +744,7 @@ def connect(
         raise InvalidParameter("unknown_broker")
     if type(environment) is not str or environment not in ENVIRONMENTS:
         raise InvalidParameter("unknown_environment")
-    if _capability(broker, environment).state != DOCUMENTED_CANDIDATE:
+    if _capability(broker, environment, "fetch_ticker").state != DOCUMENTED_CANDIDATE:
         raise UnsupportedCapability("broker_or_environment_not_enabled")
     if type(credentials) is not Credentials:
         raise InvalidParameter("credentials_required")

@@ -71,7 +71,8 @@ def _toss_client(*, allow_network: bool = True, accept_unverified: bool = True,
 
 def test_db_and_toss_live_capabilities_are_documented_candidate():
     for broker in ("db", "toss"):
-        caps = {c.environment: c for c in ktradelink.capabilities(broker)}
+        caps = {c.environment: c for c in ktradelink.capabilities(broker)
+                if c.method == "fetch_ticker"}
         assert caps["live"].state == "documented_candidate"
         assert caps["paper"].state == "unsupported"
     meritz = {c.environment: c for c in ktradelink.capabilities("meritz")}

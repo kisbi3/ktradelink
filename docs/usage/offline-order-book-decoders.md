@@ -1,7 +1,7 @@
 # Offline order-book (호가) decoder candidates
 
-This is **not** `fetch_order_book`. Nothing here sends a request, reads a
-credential or touches an account. It parses JSON **you** supply, shaped like
+For the client method see [`fetch_order_book`](public-fetch-order-book.md).
+The offline path here sends no requests and reads no credentials. It parses JSON **you** supply, shaped like
 the publisher examples pinned in
 [the evidence ledger](../brokers/order-book-evidence-2026-11-05.md), into the
 existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-offline-order-book-candidates.md).
@@ -15,7 +15,7 @@ existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-off
 
 ## Requirements
 
-The decoder lives in the optional native extension (contract version 2):
+The decoder lives in the optional native extension (contract version 3):
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"
@@ -42,13 +42,16 @@ from ktradelink._order_book_plan import (
     decode_offline_order_book_response, plan_order_book_request,
 )
 
+from pathlib import Path
+
+text = Path("tests/fixtures/order_book/kiwoom-ka10004-synthetic.json").read_text(encoding="utf-8")
 plan = plan_order_book_request("kiwoom", "005930", venue="KRX", environment="live")
 plan.path, plan.json_body   # ('/api/dostk/mrkcond', '{"stk_cd":"005930"}')
 book = decode_offline_order_book_response(plan, http_status=200, json_text=text)
 ```
 
 `plan_order_book_request("ls", ...)` raises `QuotePlanUnavailable`.
-A tampered plan, a non-2xx status or a non-text body is rejected before the
+A tampered plan, a status other than integer 200 or a non-text body is rejected before the
 decoder runs.
 
 ## What the decoder guarantees

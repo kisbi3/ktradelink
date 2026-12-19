@@ -137,3 +137,31 @@ Not documented / unverified:
   `exchgubun`; empty-level encoding.
 - All: gateway acceptance, error-status universe and rate limits, verified
   only with explicit maintainer authorization and never in CI.
+
+## Public candidate recheck, 2026-12-12 KST
+
+For [ADR 0021](../decisions/0021-public-fetch-order-book.md), the following
+publisher files were checked at the then-current default-branch commits.
+Git blob identities below match the November ledger except for the
+additional Kiwoom client entry.
+
+- KIS at `f098dc73cd418042d74f3c09c8dc6b80ee50f6a0` —
+  [request](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/inquire_asking_price_exp_ccn/inquire_asking_price_exp_ccn.py)
+  (`956ce6779b48a8c2f8fd052ef1a0c4703357fa09`),
+  [columns](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/domestic_stock/inquire_asking_price_exp_ccn/chk_inquire_asking_price_exp_ccn.py)
+  (`0e7385a2acbb431f2dc2ad6a66bf04146ca9f961`) and
+  [shared helper](https://github.com/koreainvestment/open-trading-api/blob/f098dc73cd418042d74f3c09c8dc6b80ee50f6a0/examples_llm/kis_auth.py)
+  (`0e722d6f3253033efe3cf2b99845397b2b329655`). Both modes still use
+  `FHKST01010200`, upper-case query keys, `J` for KRX and `output1` for the book.
+- Kiwoom at `9234fda16a6631588e210a608cabf66186dc40ef` —
+  [ka10004 example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/시세/get_domestic_stock_quote.py)
+  (`77eb09356c8af6a98200cac55688027bba376bb1`) and
+  [client](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/client.py)
+  (`52d915c9e2f38f21885efbc428d3b50593a452c9`) still show the bare KRX
+  code, `/api/dostk/mrkcond` and the `api-id` header. The
+  [Postman collection](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/postman/kiwoom-openapi.postman_collection.json)
+  was compared by tree entry (`88138bd9be24a6c39b2c8151fa6e465ce12319ce`).
+
+An absent Kiwoom status still fails under SDK policy. The recheck establishes
+no new sign semantics, empty-rank convention, source binding, session coverage
+or permission to redistribute data. No live or paper requests were made.
