@@ -79,6 +79,9 @@ def status_failure(
         return (ResponseSchemaError("quote_status_invalid", delivery=received, stage="quote"),
                 False)
     success = value == profile.status_ok
+    if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
+        return (ResponseSchemaError("quote_status_conflict", delivery=received,
+                                    stage="quote"), False)
     if (symbol is not None and broker in ("kis", "kiwoom")
             and _symbol_conflict(broker, root, symbol, order_book=order_book, success=success)):
         return (ResponseSchemaError("quote_symbol_unverified", delivery=received,
@@ -87,9 +90,6 @@ def status_failure(
         decision = classify_quote_body_error(broker, root)
         return (decision.error_cls(decision.reason, delivery=received, stage="quote"),
                 decision.drop_token)
-    if broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
-        return (ResponseSchemaError("quote_status_conflict", delivery=received,
-                                    stage="quote"), False)
     if broker == "kiwoom" and symbol is not None:
         # The field tables allow signed text but do not define its meaning.
         # Check the entire source depth, including levels beyond the output cap.

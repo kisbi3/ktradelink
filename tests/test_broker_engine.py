@@ -73,12 +73,8 @@ def response(data):
     return connection(data=body(data))
 
 
-@pytest.mark.parametrize("broker", BROKERS)
-@pytest.mark.parametrize("stage", ["token", "quote"])
-def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
-    """A different request can have the same credentials, route and attested response."""
+def _misdirect(monkeypatch, stage):
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
-    factory = serve(monkeypatch, response(TOKENS[broker]), response(QUOTES[broker]))
     send = HttpsTransport.send
 
     def misdirected(self, request, **options):
@@ -86,6 +82,14 @@ def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
         return send(self, other, **options)
 
     monkeypatch.setattr(HttpsTransport, "send", misdirected)
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
+    """A different request can have the same credentials, route and attested response."""
+    _misdirect(monkeypatch, stage)
+    factory = serve(monkeypatch, response(TOKENS[broker]), response(QUOTES[broker]))
     with BrokerEngine(environment="live") as scope:
         add(scope, broker)
         with pytest.raises(kt.ResponseSchemaError, match=f"{stage}_response_unbound") as caught:
@@ -95,6 +99,22 @@ def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
         assert caught.value.__context__ is caught.value.__cause__ is None
         assert scope.status(broker).token_reusable is (stage == "quote")
         assert factory.call_count == (1 if stage == "token" else 2)
+
+
+@pytest.mark.parametrize(("broker", "status", "data"), [
+    ("ls", 401, {}),
+    ("meritz", 500, {"rsp_cd": "EGW00123"}),
+])
+def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data):
+    _misdirect(monkeypatch, "quote")
+    factory = serve(monkeypatch, response(TOKENS[broker]), connection(status, body(data)))
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.ResponseSchemaError, match="quote_response_unbound") as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.delivery is kt.DeliveryState.UNKNOWN
+        assert scope.status(broker).token_reusable
+        assert factory.call_count == 2
 
 
 def _reject_untrusted_quote(monkeypatch, broker, method, quote, reason):
@@ -138,6 +158,11 @@ def test_kis_success_cannot_override_a_known_failure(monkeypatch, method, code):
     data = QUOTES["kis"] if method == "fetch_ticker" else books.payload("kis")
     quote = response({**data, "rt_cd": "0", "msg_cd": code, "msg1": "SYNTHETIC"})
     _reject_untrusted_quote(monkeypatch, "kis", method, quote, "quote_status_conflict")
+
+
+def test_kis_conflicting_status_precedes_a_missing_symbol(monkeypatch):
+    quote = response({"rt_cd": "0", "msg_cd": "EGW00123", "output": {}})
+    _reject_untrusted_quote(monkeypatch, "kis", "fetch_ticker", quote, "quote_status_conflict")
 
 
 @pytest.mark.parametrize("broker", ["kis", "kiwoom"])

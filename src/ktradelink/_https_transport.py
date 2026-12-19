@@ -102,6 +102,7 @@ class TransportError(RuntimeError):
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
                  diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
+        self._rejected_id: object | None = None
         self.unauthorized = unauthorized or kind in (
             TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
             TransportFailure.MERITZ_EXPIRED,
@@ -110,6 +111,9 @@ class TransportError(RuntimeError):
         self.delivery = delivery
         self.diagnostic = diagnostic
         super().__init__(kind.value)
+
+    def rejects(self, request: "WireRequest") -> bool:
+        return self.unauthorized and self._rejected_id is request._request_id
 
 
 def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
@@ -247,6 +251,8 @@ class WireRequest:
 
     bearer_lease: BearerLease | None = field(default=None, repr=False, compare=False)
     token_cache: InMemoryTokenCache | None = field(default=None, repr=False, compare=False)
+    # A rejection may outlive the request. Bind it without retaining any request data.
+    _request_id: object = field(default_factory=object, init=False, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return "WireRequest(<redacted>)"
@@ -814,9 +820,16 @@ class HttpsTransport:
 
     def send(self, request: WireRequest, *, deadline_ns: int | None = None) -> WireResponse:
         """One attempt. An optional absolute monotonic deadline spans multiple sends."""
-        if deadline_ns is None:
-            return self._send_once(request, None)
-        return _Attempt(deadline_ns).send(self, request)
+        try:
+            if deadline_ns is None:
+                return self._send_once(request, None)
+            return _Attempt(deadline_ns).send(self, request)
+        except TransportError as error:
+            # Include 401s observed just before timeout or a partial worker start.
+            if (error.unauthorized and error._rejected_id is None
+                    and type(request) is WireRequest):
+                error._rejected_id = request._request_id
+            raise
 
     def _send_once(self, request: WireRequest, attempt: _Attempt | None) -> WireResponse:
         if type(request) is not WireRequest:
