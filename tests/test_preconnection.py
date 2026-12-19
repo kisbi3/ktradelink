@@ -54,13 +54,81 @@ def test_no_fallback_and_no_secret_options():
     assert run_tool("--broker", MARKER).returncode == 2
 
 
-def test_forbid_socket_access():
+@pytest.fixture
+def checker():
     spec = importlib.util.spec_from_file_location("check_connection", TOOL)
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
+    return tool
+
+
+def test_forbid_socket_access(checker):
     for event in ("socket.__new__", "socket.getaddrinfo", "socket.connect"):
         with pytest.raises(RuntimeError):
-            tool._deny_sockets(event, (MARKER,))
+            checker._deny_sockets(event, (MARKER,))
+
+
+def test_broken_planner_cannot_supply_its_own_expected_host(checker, monkeypatch):
+    from ktradelink import _request_plan
+
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    monkeypatch.setitem(_request_plan._LIVE_ORIGINS, "ls", "https://probe.invalid:8080")
+    with pytest.raises(checker._Mismatch) as caught:
+        checker._check("ls", "live")
+    assert (caught.value.stage, caught.value.code) == ("token", "origin_mismatch")
+
+
+@pytest.mark.parametrize(("broker", "env", "stage", "mutation", "reason"), [
+    ("kis", "paper", "quote", "symbol", "target_mismatch"),
+    ("kiwoom", "paper", "quote", "symbol_body", "body_mismatch"),
+    ("ls", "live", "token", "secret", "body_mismatch"),
+    ("db", "live", "token", "query", "target_mismatch"),
+    ("toss", "live", "quote", "extra_header", "headers_mismatch"),
+    ("meritz", "live", "quote", "bearer", "headers_mismatch"),
+    ("kiwoom", "live", "token", "wrong_port", "origin_mismatch"),
+    ("kis", "live", "quote", "wrong_host", "origin_mismatch"),
+])
+def test_cli_rejects_wire_drift_without_echoing_it(
+        checker, monkeypatch, capsys, broker, env, stage, mutation, reason):
+    connect = checker._Replay.connection
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+
+    def altered(replay, host, **options):
+        if replay.writes != int(stage == "quote"):
+            return connect(replay, host, **options)
+        if mutation == "wrong_port":
+            options["port"] = 9999
+        if mutation == "wrong_host":
+            host = "probe.invalid"
+        connection = connect(replay, host, **options)
+        send = connection.request
+
+        def request(verb, target, *, headers, body):
+            if mutation == "query":
+                target += "?unexpected=" + MARKER
+            if mutation == "symbol":
+                target = target.replace("005930", "000660")
+            if mutation == "symbol_body":
+                body = body.replace(b"005930", b"000660")
+            if mutation == "secret":
+                body += b"&extra=" + MARKER.encode()
+            if mutation == "extra_header":
+                headers["x-tossinvest-account"] = MARKER
+            if mutation == "bearer":
+                del headers["authorization"]
+            send(verb, target, headers=headers, body=body)
+
+        connection.request = request
+        return connection
+
+    monkeypatch.setattr(checker._Replay, "connection", altered)
+    monkeypatch.setattr(sys, "argv", [str(TOOL), "--broker", broker, "--environment", env, "--json"])
+    assert checker.main() == 1
+    output = capsys.readouterr()
+    assert not output.err
+    assert json.loads(output.out) == dict(mode="offline", broker=broker, environment=env,
+                                          status="failed", category="contract", stage=stage,
+                                          delivery="not_sent", code=reason)
 
 
 def test_diagnostic_drops_messages_details_and_unrecognised_reasons():
