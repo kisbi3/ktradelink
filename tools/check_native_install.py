@@ -7,7 +7,23 @@ import tempfile
 import venv
 from pathlib import Path
 
-MISSING_CHECK = '''
+ENGINE_CHECK = '''
+import ktradelink
+from ktradelink.engine import BrokerEngine
+with BrokerEngine(environment="paper") as engine:
+    engine.add_broker("kiwoom", credentials=ktradelink.Credentials("SYNTHETIC", "SYNTHETIC"))
+    assert engine.brokers == ("kiwoom",)
+    try:
+        engine.fetch_ticker("kiwoom", "005930")
+    except ktradelink.NetworkDisabled:
+        pass
+    else:
+        raise AssertionError("engine requires explicit network opt-in")
+assert engine.closed and not engine.brokers
+print("Isolated SDK -> paper engine default-off and cleanup passed")
+'''
+
+MISSING_CHECK = ENGINE_CHECK + '''
 import ktradelink
 from decimal import Decimal
 from ktradelink._public_client import _book_decoder_preflight, _daily_decoder_preflight
@@ -83,7 +99,7 @@ for operation in (
         raise AssertionError("native extension unexpectedly present in fresh venv")
 '''
 
-INSTALLED_CHECK = '''
+INSTALLED_CHECK = ENGINE_CHECK + '''
 import json
 import sys
 from decimal import Decimal

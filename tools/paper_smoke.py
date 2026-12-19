@@ -1,4 +1,4 @@
-"""Check a fixed KRX ticker route offline. Sending requires separate approval."""
+"""Check a fixed KRX ticker or book route offline. Sending requires separate approval."""
 
 import argparse
 import getpass
@@ -11,11 +11,17 @@ from decimal import Decimal
 from typing import Never
 
 import ktradelink as kt
+from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._paper import paper_profile
-from ktradelink._public_client import _decoder_preflight
-from ktradelink._request_plan import authentication_requirements, plan_ticker_request
+from ktradelink._public_client import _book_decoder_preflight, _decoder_preflight
+from ktradelink._request_plan import (
+    QuoteRequestPlan,
+    authentication_requirements,
+    plan_ticker_request,
+)
 from ktradelink.diagnostics import diagnose
-from ktradelink.models import Ticker
+from ktradelink.engine import BrokerEngine
+from ktradelink.models import OrderBook, Ticker
 
 # Deliberately narrower than SDK discovery. Review any route change against
 # docs/brokers/paper-readiness-2026-12-19.md before updating these pins.
@@ -49,15 +55,18 @@ def _offset(text: str) -> timezone:
     return timezone(timedelta(minutes=minutes))
 
 
-def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None]:
+def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool]:
     parser = _Parser(prog="paper_smoke.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("--broker", choices=tuple(_ORIGINS), action="append", required=True)
+    parser.add_argument("--book", action="count", default=0,
+                        help="select one order book read instead of the default ticker")
     parser.add_argument("--send-paper", action="count", default=0,
                         help="request an interactive paper-only run after authorization")
     parser.add_argument("--kis-expiry-offset", action="append", default=[], metavar="±HH:MM",
                         help="operator-confirmed UTC offset for KIS token expiry")
     args = parser.parse_args(argv)
-    if len(args.broker) != 1 or args.send_paper > 1 or len(args.kis_expiry_offset) > 1:
+    if (len(args.broker) != 1 or args.send_paper > 1 or args.book > 1
+            or len(args.kis_expiry_offset) > 1):
         raise _UsageError
     broker = args.broker[0]
     zone = _offset(args.kis_expiry_offset[0]) if args.kis_expiry_offset else None
@@ -65,17 +74,24 @@ def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None]:
         broker == "kis" and args.send_paper and zone is None
     ):
         raise _UsageError
-    return broker, bool(args.send_paper), zone
+    return broker, bool(args.send_paper), zone, bool(args.book)
 
 
-def _route_ready(broker: str) -> bool:
-    profile = paper_profile(broker)
-    plan = plan_ticker_request(broker, "005930", venue="KRX", environment="paper")
+def _route_ready(broker: str, book: bool) -> bool:
+    method = "fetch_order_book" if book else "fetch_ticker"
+    profile = paper_profile(broker, method)
+    plan: OrderBookRequestPlan | QuoteRequestPlan
+    if book:
+        plan = plan_order_book_request(broker, "005930", venue="KRX", environment="paper", limit=1)
+        if type(plan.limit) is not int or plan.limit != 1:
+            return False
+    else:
+        plan = plan_ticker_request(broker, "005930", venue="KRX", environment="paper")
     auth = authentication_requirements(broker, environment="paper")
     origin = _ORIGINS[broker]
     if (
         (profile.broker, profile.method, profile.environment, profile.state, profile.origin)
-        != (broker, "fetch_ticker", "paper", "documented_candidate", origin)
+        != (broker, method, "paper", "documented_candidate", origin)
         or (plan.broker, plan.symbol, plan.venue, plan.environment, plan.origin)
         != (broker, "005930", "KRX", "paper", origin)
         or plan.auth != auth
@@ -83,6 +99,17 @@ def _route_ready(broker: str) -> bool:
         != (broker, "paper", origin, "json")
     ):
         return False
+    if broker == "kis" and book:
+        return (
+            auth.token_path == "/oauth2/tokenP"
+            and plan.method == "GET"
+            and plan.path == "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn"
+            and plan.query == (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", "005930"))
+            and plan.public_headers == (
+                ("tr_id", "FHKST01010200"), ("custtype", "P"), ("tr_cont", ""),
+            )
+            and plan.json_body is None
+        )
     if broker == "kis":
         return (
             auth.token_path == "/oauth2/tokenP"
@@ -94,10 +121,12 @@ def _route_ready(broker: str) -> bool:
         )
     return (
         auth.token_path == "/oauth2/token"
-        and plan.method == "POST" and plan.path == "/api/dostk/stkinfo"
+        and plan.method == "POST"
+        and plan.path == ("/api/dostk/mrkcond" if book else "/api/dostk/stkinfo")
         and plan.query == ()
         and plan.public_headers == (
-            ("api-id", "ka10001"), ("content-type", "application/json;charset=UTF-8")
+            ("api-id", "ka10004" if book else "ka10001"),
+            ("content-type", "application/json;charset=UTF-8"),
         )
         and plan.json_body == '{"stk_cd":"005930"}'
     )
@@ -119,37 +148,47 @@ def _credentials() -> kt.Credentials:
     return kt.Credentials(key, secret)
 
 
-def _run(broker: str, send: bool, zone: timezone | None) -> int:
+def _run(broker: str, send: bool, zone: timezone | None, book: bool) -> int:
     if send and not _interactive():
         print("blocked interactive_terminal_required_outside_ci")
         return 2
-    if not _route_ready(broker):
+    if not _route_ready(broker, book):
         print("blocked paper_route_mismatch")
         return 1
-    if not _decoder_preflight(broker):
+    preflight = _book_decoder_preflight if book else _decoder_preflight
+    if not preflight(broker):
         print("blocked native_decoder_unavailable")
         return 1
     if not send:
-        print(f"dry_run broker={broker} environment=paper route=ok decoder=ok sent=no")
+        method = "fetch_order_book" if book else "fetch_ticker"
+        print(f"dry_run broker={broker} environment=paper method={method} "
+              "route=ok decoder=ok sent=no")
         return 0
 
-    phrase = f"SEND PAPER {broker} 005930"
+    phrase = f"READ PAPER BOOK {broker} 005930" if book else f"SEND PAPER {broker} 005930"
     print("Separate approval required. At most one paper token request and one KRX quote.")
     if input(f"Type {phrase} to confirm: ") != phrase:
         print("blocked confirmation_required")
         return 2
     credentials = _credentials()
-    if not _route_ready(broker):
+    if not _route_ready(broker, book):
         print("blocked paper_route_mismatch")
         return 1
-    with kt.connect(
-        broker, environment="paper", credentials=credentials, kis_expiry_timezone=zone,
-        allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
-    ) as client:
-        if client.broker != broker or client.environment != "paper" or not client.network_enabled:
-            print("blocked client_mismatch")
-            return 1
-        quote = client.fetch_ticker("005930", venue="KRX")
+    with BrokerEngine(environment="paper") as engine:
+        engine.add_broker(
+            broker, credentials=credentials, kis_expiry_timezone=zone,
+            allow_network=True, accept_unverified=True,
+        )
+        if book:
+            snapshot = engine.fetch_order_book(broker, "005930", venue="KRX", limit=1)
+            if (type(snapshot) is not OrderBook
+                    or (snapshot.broker, snapshot.symbol, snapshot.venue) != (broker, "005930", "KRX")
+                    or len(snapshot.asks) != 1 or len(snapshot.bids) != 1):
+                print("failed book_contract")
+                return 1
+            print(f"passed broker={broker} environment=paper book_contract=ok")
+            return 0
+        quote = engine.fetch_ticker(broker, "005930", venue="KRX")
     if (type(quote) is not Ticker
             or (quote.broker, quote.symbol, quote.venue) != (broker, "005930", "KRX")
             or type(quote.last) is not Decimal or not quote.last.is_finite() or quote.last <= 0):

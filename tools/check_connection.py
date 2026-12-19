@@ -1,4 +1,4 @@
-"""Standalone, synthetic public-client preflight. No credentials or live mode."""
+"""Standalone, synthetic broker-engine preflight. No credentials or live mode."""
 
 import argparse
 import json
@@ -14,6 +14,7 @@ import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink._request_plan import plan_ticker_request
 from ktradelink.diagnostics import diagnose
+from ktradelink.engine import BrokerEngine
 from ktradelink.models import Ticker
 
 # This matrix is independent of discovery. A newly admitted route must
@@ -86,18 +87,19 @@ def _check(broker: str, environment: str) -> str:
     with (
         patch.object(wire, "http", http),
         patch.object(wire, "_wall_clock_ms", lambda: _NOW),
-        kt.connect(
-            broker, environment=environment, credentials=kt.Credentials(
+        BrokerEngine(environment=environment) as engine,
+    ):
+        engine.add_broker(
+            broker, credentials=kt.Credentials(
                 "SYNTHETIC", "SYNTHETIC",
                 meritz_mac_address="0" * 12 if broker == "meritz" else None,
             ),
-            allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000,
+            allow_network=True, accept_unverified=True,
             kis_expiry_timezone=_OFFSET if broker == "kis" else None,
             db_production_key_acknowledged=broker == "db",
             db_no_prior_token_acknowledged=broker == "db",
-        ) as client,
-    ):
-        quote = client.fetch_ticker("005930")
+        )
+        quote = engine.fetch_ticker(broker, "005930")
     if (replay.expected or replay.writes != 2 or type(quote) is not Ticker
             or (quote.broker, quote.symbol, quote.venue) != (broker, "005930", "KRX")
             or type(quote.last) is not Decimal or quote.last != Decimal("71000")
