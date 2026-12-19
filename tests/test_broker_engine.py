@@ -4,7 +4,7 @@ import copy
 import http.client
 import pickle
 import socket
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from unittest.mock import Mock
 
@@ -12,6 +12,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import engine
+from ktradelink._https_transport import HttpsTransport
 from ktradelink.catalog import Listing
 from ktradelink.engine import BrokerEngine, TickerResult
 from ktradelink.models import Candle, Market, OrderBook, Ticker
@@ -70,6 +71,30 @@ def add(scope, broker, enabled=True):
 
 def response(data):
     return connection(data=body(data))
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
+    """A different request can have the same credentials, route and attested response."""
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, response(TOKENS[broker]), response(QUOTES[broker]))
+    send = HttpsTransport.send
+
+    def misdirected(self, request, **options):
+        other = replace(request) if request.purpose == stage else request
+        return send(self, other, **options)
+
+    monkeypatch.setattr(HttpsTransport, "send", misdirected)
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.ResponseSchemaError, match=f"{stage}_response_unbound") as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.stage == stage
+        assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        assert caught.value.__context__ is caught.value.__cause__ is None
+        assert scope.status(broker).token_reusable is (stage == "quote")
+        assert factory.call_count == (1 if stage == "token" else 2)
 
 
 @pytest.mark.parametrize("value", [None, "demo", "simulation", "", "PAPER", True, []])

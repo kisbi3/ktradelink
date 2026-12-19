@@ -284,6 +284,16 @@ def _check_params(params: object) -> None:
         raise InvalidParameter("params_not_supported")
 
 
+def _require_bound_response(request: _transport.WireRequest,
+                            response: _transport.WireResponse) -> None:
+    """Even a transport-attested response can belong to a different send."""
+    if (type(response) is not _transport.WireResponse or response.request is not request
+            or type(response.status) is not int or response.status != 200):
+        stage = "token" if request.purpose == "token" else "quote"
+        raise ResponseSchemaError(f"{stage}_response_unbound",
+                                  delivery=DeliveryState.RESPONSE_RECEIVED, stage=stage)
+
+
 def _from_transport(error: _transport.TransportError, stage: str) -> KTradeLinkError:
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
     return cls(error.kind.value, delivery=_DELIVERY[error.delivery], stage=stage)
@@ -789,6 +799,7 @@ class BrokerClient:
         if failure is not None:
             raise failure
         self._check_deadline(end, "token", DeliveryState.RESPONSE_RECEIVED)
+        _require_bound_response(request, response)
         # The token response has arrived: a clock failure here must not claim
         # the token request was never sent (ChatGPT review of PR #28, M1).
         now = _now_ms("token", DeliveryState.RESPONSE_RECEIVED)
@@ -859,8 +870,7 @@ class BrokerClient:
         request: _transport.WireRequest, response: _transport.WireResponse,
     ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
         received = DeliveryState.RESPONSE_RECEIVED
-        if response.request is not request or response.status != 200:
-            raise ResponseSchemaError("quote_response_unbound", delivery=received, stage="quote")
+        _require_bound_response(request, response)
         try:
             text = response.json_text
         except _transport.TransportError:
