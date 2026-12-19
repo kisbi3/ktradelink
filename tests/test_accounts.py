@@ -141,6 +141,66 @@ def test_bad_or_incomplete_envelope_never_produces_partial_result(source, body):
         decode_account_page(source, body)
 
 
+@pytest.mark.parametrize("env", ["paper", "live"])
+def test_one_body_cannot_supply_two_different_queries(env):
+    prefix = "V" if env == "paper" else "T"
+    cases = [
+        (replace(KIS, environment=env, tr_id=prefix + "TTC8434R"),
+         replace(BUY, environment=env, tr_id=prefix + "TTC8908R"),
+         dict(balance(), output={"ord_psbl_cash": "0"})),
+        (replace(KIWOOM, environment=env), replace(CASH, environment=env),
+         dict(positions(), entr="0")),
+    ]
+    for first, second, body in cases:
+        before = copy.deepcopy(body)
+        for source in (first, second):
+            with pytest.raises(kt.ResponseSchemaError, match="ambiguous_account_fields"):
+                decode_account_page(source, body)
+        assert body == before
+
+
+@pytest.mark.parametrize("source,body", [
+    (KIS, dict(balance(), output=None)),
+    (KIS, dict(balance(), entr=MARKER)),
+    (BUY, {"rt_cd": "0", "output": {"nrcvb_buy_amt": "0"}, "output1": []}),
+    (KIWOOM, dict(positions(), ord_alow_amt=None)),
+    (CASH, {"return_code": 0, "ord_alow_amt": "0", "output2": []}),
+    (CASH, {"return_code": 0, "entr": "0", "acnt_evlt_remn_indv_tot": None}),
+    (KIS, dict(balance(), output2=[{"dnca_tot_amt": "0", "ord_psbl_cash": "9"}])),
+    (BUY, {"rt_cd": "0", "output": {"ord_psbl_cash": "0", "entr": "0"}}),
+    (KIS, balance({"pdno": "005930", "hldg_qty": "1"},
+                  {"pdno": "000660", "hldg_qty": "2", "stk_cd": MARKER, "rmnd_qty": "3"})),
+    (KIWOOM, positions({"stk_cd": "A005930", "rmnd_qty": "1", "ord_psbl_qty": "0"})),
+    (KIWOOM, positions({"stk_cd": "A005930", "rmnd_qty": "1", "return_code": -1})),
+    (KIS, balance({"pdno": "005930", "hldg_qty": "1", "dnca_tot_amt": "0"})),
+])
+def test_misplaced_account_fields_invalidate_the_whole_page(source, body):
+    with pytest.raises(kt.ResponseSchemaError, match="ambiguous_account_fields") as error:
+        decode_account_page(source, body)
+    assert MARKER not in repr(error.value)
+    assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+def test_unprojected_metadata_is_ignored_at_each_level():
+    raw = balance({"pdno": "005930", "hldg_qty": "1", "extra": MARKER})
+    raw["output2"][0]["extra"] = {"entr": MARKER}
+    raw["extra"] = [{"output": MARKER}]
+    assert decode_account_page(KIS, raw) == AccountPage(
+        KIS, holdings=(Holding("005930", 1, None),), deposit=Decimal("0"),
+    )
+
+
+@pytest.mark.parametrize("source,body,error", [
+    (KIS, dict(balance(), rt_cd="1", entr="0"), kt.BrokerRejected),
+    (CASH, dict(positions(), return_code=-1, entr="0"), kt.BrokerRejected),
+    (KIWOOM, dict(positions(), return_code=True, entr="0"), kt.ResponseSchemaError),
+])
+def test_status_checked_before_payload_fields(source, body, error):
+    with pytest.raises(error) as caught:
+        decode_account_page(source, body)
+    assert "ambiguous_account_fields" not in str(caught.value)
+
+
 @pytest.mark.parametrize("value", [None, "", True, 1.2, 0, "1e3", "NaN", "Infinity",
                                    " 1", "1 ", "１２", "1,000", "0"*33, "2.4.5", MARKER])
 def test_bad_amount_never_coerced_or_echoed(value):

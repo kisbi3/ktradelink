@@ -25,6 +25,20 @@ _STOCK = re.compile(r"A[0-9]{6}")
 _MONEY = re.compile(r"[+-]?[0-9]{1,32}(?:\.[0-9]{1,16})?")
 _SHARES = re.compile(r"\+?[0-9]{1,20}")
 
+# Reserve only fields this offline decoder projects, at their documented level.
+_KIS_BALANCE_ROOT = ("rt_cd", "output1", "output2")
+_KIS_POWER_ROOT = ("rt_cd", "output")
+_KIWOOM_HOLDINGS_ROOT = ("return_code", "acnt_evlt_remn_indv_tot")
+_KIWOOM_CASH_ROOT = ("return_code", "entr", "ord_alow_amt")
+_KIS_HOLDING = ("pdno", "hldg_qty", "ord_psbl_qty")
+_KIWOOM_HOLDING = ("stk_cd", "rmnd_qty", "trde_able_qty")
+_KIS_SUMMARY = ("dnca_tot_amt",)
+_KIS_POWER = ("ord_psbl_cash", "nrcvb_buy_amt")
+_ACCOUNT_FIELDS = frozenset(
+    _KIS_BALANCE_ROOT + _KIS_POWER_ROOT + _KIWOOM_HOLDINGS_ROOT + _KIWOOM_CASH_ROOT
+    + _KIS_HOLDING + _KIWOOM_HOLDING + _KIS_SUMMARY + _KIS_POWER
+)
+
 
 @dataclass(frozen=True, slots=True)
 class AccountSource:
@@ -124,6 +138,12 @@ def _object(raw: object) -> dict[str, object]:
     return raw
 
 
+def _check_fields(row: dict[str, object], allowed: tuple[str, ...]) -> None:
+    # Check presence even for null or empty values. Ignore unrelated metadata.
+    if not _ACCOUNT_FIELDS.intersection(row).issubset(allowed):
+        raise ResponseSchemaError("ambiguous_account_fields")
+
+
 def _money(row: dict[str, object], field: str) -> Decimal | None:
     if field not in row:
         return None
@@ -142,11 +162,12 @@ def _shares(value: object) -> int:
 def _holdings(raw: object, *, kis: bool) -> tuple[Holding, ...]:
     if type(raw) is not list:
         raise ResponseSchemaError("missing_account_holdings")
-    code, qty, available = (("pdno", "hldg_qty", "ord_psbl_qty") if kis
-                            else ("stk_cd", "rmnd_qty", "trde_able_qty"))
+    fields = _KIS_HOLDING if kis else _KIWOOM_HOLDING
+    code, qty, available = fields
     rows = []
     for item in raw:
         row = _object(item)
+        _check_fields(row, fields)
         symbol = row.get(code)
         if type(symbol) is not str or not (_SYMBOL if kis else _STOCK).fullmatch(symbol):
             raise ResponseSchemaError("invalid_holding_symbol")
@@ -170,21 +191,28 @@ def decode_account_page(source: AccountSource, body: dict[str, object]) -> Accou
         raise BrokerRejected("account_request_rejected")
 
     if source.tr_id in _BALANCE.values():
+        _check_fields(root, _KIS_BALANCE_ROOT)
         totals = root.get("output2")
         if type(totals) is not list or len(totals) != 1:
             raise ResponseSchemaError("invalid_account_summary")
+        summary = _object(totals[0])
+        _check_fields(summary, _KIS_SUMMARY)
         return AccountPage(
             source, holdings=_holdings(root.get("output1"), kis=True),
-            deposit=_money(_object(totals[0]), "dnca_tot_amt"),
+            deposit=_money(summary, "dnca_tot_amt"),
         )
     if source.tr_id == "kt00018":
+        _check_fields(root, _KIWOOM_HOLDINGS_ROOT)
         return AccountPage(source, holdings=_holdings(root.get("acnt_evlt_remn_indv_tot"), kis=False))
     if source.tr_id == "kt00001":
+        _check_fields(root, _KIWOOM_CASH_ROOT)
         if "entr" not in root and "ord_alow_amt" not in root:
             raise ResponseSchemaError("missing_account_amounts")
         return AccountPage(source, deposit=_money(root, "entr"),
                            orderable_amount=_money(root, "ord_alow_amt"))
+    _check_fields(root, _KIS_POWER_ROOT)
     output = _object(root.get("output"))
+    _check_fields(output, _KIS_POWER)
     if "ord_psbl_cash" not in output and "nrcvb_buy_amt" not in output:
         raise ResponseSchemaError("missing_account_amounts")
     return AccountPage(source, orderable_cash=_money(output, "ord_psbl_cash"),
