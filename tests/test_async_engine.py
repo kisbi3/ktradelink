@@ -13,7 +13,9 @@ import pytest
 import ktradelink as kt
 from ktradelink import async_engine
 from ktradelink.async_engine import AsyncBrokerEngine
-from ktradelink.engine import BrokerEngine
+from ktradelink.catalog import Listing
+from ktradelink.diagnostics import diagnose, recovery_hint
+from ktradelink.engine import BrokerEngine, SharedRequestBudget
 from ktradelink.models import Candle, Market, OrderBook, Ticker
 from tests import test_load_markets as listings
 from tests import test_public_fetch_ohlcv as daily
@@ -44,6 +46,70 @@ def test_bounds_and_explicit_environment(invalid):
         AsyncBrokerEngine(environment="simulation")
     with pytest.raises(kt.InvalidParameter):
         AsyncBrokerEngine(environment="paper", deadline_ms=None)
+
+
+def test_local_status_and_listing_gates_never_issue_a_token():
+    async def scenario():
+        engine = AsyncBrokerEngine(environment="paper")
+        with pytest.raises(kt.InvalidParameter, match="async_context_required"):
+            engine.status("kiwoom")
+        async with engine:
+            add(engine, "kiwoom", enabled=False)
+            status = engine.status("kiwoom")
+            assert not status.network_enabled and not status.token_reusable
+            with pytest.raises(kt.InvalidVenue, match="listing_venue_required"):
+                await engine.fetch_listing_ticker(Listing("kiwoom", "paper", "KOSPI", SYMBOL))
+            with pytest.raises(kt.UnsupportedCapability, match="broker_environment_mismatch"):
+                await engine.fetch_listing_ticker(Listing("kiwoom", "live", "KOSPI", SYMBOL, "KRX"))
+            with pytest.raises(kt.NetworkDisabled):
+                await engine.fetch_listing_ticker(Listing("kiwoom", "paper", "KOSPI", SYMBOL, "KRX"))
+            assert engine.status("kiwoom") == status
+        with pytest.raises(kt.ClientClosed):
+            engine.status("kiwoom")
+
+    asyncio.run(scenario())
+
+
+def test_sync_and_async_engines_share_only_admission(monkeypatch):
+    with pytest.raises(kt.InvalidParameter, match="invalid_shared_request_budget"):
+        AsyncBrokerEngine(environment="paper", request_budget=True)
+    budget = SharedRequestBudget()
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    factory = serve(monkeypatch, connection(request=OSError()))
+    with BrokerEngine(environment="paper", request_budget=budget) as first:
+        add(first, "kiwoom")
+        with pytest.raises(kt.TransportError) as original:
+            first.fetch_ticker("kiwoom", SYMBOL)
+        assert original.value.delivery is kt.DeliveryState.UNKNOWN
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper", request_budget=budget) as second:
+            add(second, "kiwoom")
+            with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as limited:
+                await second.fetch_listing_ticker(Listing("kiwoom", "paper", "KOSPI", SYMBOL, "KRX"))
+            assert limited.value.stage == "token"
+            assert limited.value.delivery is kt.DeliveryState.NOT_SENT
+            assert not second.status("kiwoom").token_reusable
+
+    asyncio.run(scenario())
+    assert factory.call_count == 1
+
+
+@pytest.mark.parametrize(("reason", "hint"), [
+    ("token_invalid_before_send", "check_session"),
+    ("token_exchange_already_in_flight", "review_failure"),
+    ("toss_quote_write_in_flight", "review_failure"),
+    ("credential_changed_before_send", "check_credentials_and_environment"),
+    ("http_unauthorized", "check_session"),
+    ("http_forbidden", "review_failure"),
+])
+def test_safe_session_reasons_survive_worker_boundary(reason, hint):
+    failure = kt.TransportError(reason, stage="quote", detail=MARKER)
+    with pytest.raises(kt.TransportError) as caught:
+        async_engine._invoke(Mock(side_effect=failure))
+    report = diagnose(caught.value)
+    assert report.code == reason and recovery_hint(report) == hint
+    assert MARKER not in repr((caught.value, vars(caught.value)))
 
 
 def test_context_and_synchronous_gates():
