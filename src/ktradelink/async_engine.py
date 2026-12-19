@@ -187,12 +187,14 @@ class AsyncBrokerEngine:
         return result
 
     def _stop_admission(self) -> None:
-        self._engine.close()
-        if self._pool is not None:
-            pool, self._pool = self._pool, None
-            # Cancelling queued futures would turn a later submit failure into
-            # CancelledError for an unrelated waiter. Let the gate report closure.
-            pool.shutdown(wait=False)
+        try:
+            self._engine.close()
+        finally:
+            if self._pool is not None:
+                pool, self._pool = self._pool, None
+                # Cancelling queued futures would turn a later submit failure into
+                # CancelledError for an unrelated waiter. Let the gate report closure.
+                pool.shutdown(wait=False)
 
     async def aclose(self) -> None:
         """Stop admission, close registered clients, then drain even cancelled awaits."""
@@ -201,10 +203,18 @@ class AsyncBrokerEngine:
             return
         if self._loop is not None and asyncio.get_running_loop() is not self._loop:
             raise kt.InvalidParameter("async_loop_mismatch")
-        self._stop_admission()
+        try:
+            self._stop_admission()
+        finally:
+            interrupted = await self._drain()
+        if interrupted:
+            raise asyncio.CancelledError
+
+    async def _drain(self) -> bool:
+        """Finish admitted work even when client cleanup raised. Report cancellation separately."""
+        interrupted = False
         if self._pending:
             drain = asyncio.gather(*self._pending, return_exceptions=True)
-            interrupted = False
             while not drain.done():
                 try:
                     await asyncio.shield(drain)
@@ -213,8 +223,7 @@ class AsyncBrokerEngine:
             # gather can finish inline before a completed job's callback
             # runs. Admission has stopped and every tracked job is now done.
             self._pending.clear()
-            if interrupted:
-                raise asyncio.CancelledError
+        return interrupted
 
     async def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
                            params: Mapping[str, object] | None = None) -> Ticker:
