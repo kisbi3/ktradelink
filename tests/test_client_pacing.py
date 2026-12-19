@@ -171,3 +171,40 @@ def test_elapsed_expiry_while_waiting_for_token_never_sends_quote(ticks, monkeyp
     assert caught.value.stage == "token"
     assert factory.call_count == 1 and not c._reusable_token()
     assert_clean(caught.value)
+
+
+def test_close_cannot_leave_a_lease_installed_by_an_in_flight_response(ticks, monkeypatch):
+    from threading import Event
+
+    from ktradelink._credential_runtime import InMemoryTokenCache
+
+    c = client()
+    issued = connection(data=token_body("ls"))
+    serve(monkeypatch, issued)
+    sent, removed, saved = Event(), Event(), Event()
+
+    def await_close(*args, **kwargs):
+        sent.set()
+        assert removed.wait(5)
+
+    issued.request.side_effect = await_close
+    original = InMemoryTokenCache.revoke
+
+    def interleave(cache, provider, identity):
+        original(cache, provider, identity)
+        removed.set()
+        assert saved.wait(5)
+
+    monkeypatch.setattr(InMemoryTokenCache, "revoke", interleave)
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        issuing = worker.submit(c._issue_token)
+        assert sent.wait(5)
+        closing = worker.submit(c.close)
+        try:
+            with pytest.raises(kt.ClientClosed) as exc:
+                issuing.result(timeout=5)
+            assert exc.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        finally:
+            saved.set()
+        closing.result(timeout=5)
+    assert c.closed and not c._cache._entries and not c._cache._deadlines

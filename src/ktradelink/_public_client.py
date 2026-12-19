@@ -601,8 +601,10 @@ class BrokerClient:
                 return
             self._closed = True
             self._market_cache.clear()
-            self._cache.revoke(self._provider, self._identity)
+            # A concurrent put either completes before clear (then revoke drops
+            # it) or sees a stale snapshot under the provider lock.
             self._provider.clear(self._identity)
+            self._cache.revoke(self._provider, self._identity)
 
     def load_markets(self, *, market: str, reload: bool = False) -> tuple[Market, ...]:
         """Active Toss listings for one explicit board. Cache for at most 24 hours.
