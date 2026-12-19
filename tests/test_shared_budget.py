@@ -133,3 +133,69 @@ def test_unfinished_token_blocks_another_engine_past_the_interval(monkeypatch, b
         # A new explicit call can reserve once both the send and interval end.
         assert budget.allows(broker, "live", "token", "/token")
         assert factory.call_count == 1
+
+
+def _start_toss_in_child(budget, start, entered, finish):
+    """The child receives only a pacing budget and synchronization events."""
+    def stall(limit):
+        entered.set()
+        if not finish.wait(20):
+            raise AssertionError("parent did not release the response")
+        raise OSError("synthetic read failure")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_pacing, "monotonic_ns", Clock(42))
+        patch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+        token = connection()
+        token.getresponse.return_value.read.side_effect = stall
+        factory = serve(patch, token)
+        with BrokerEngine(environment="live", request_budget=budget, deadline_ms=30_000) as engine:
+            add(engine, "toss")
+            assert start.wait(20)
+            with pytest.raises(kt.TransportError, match="response_body_read_failed") as caught:
+                engine.fetch_ticker("toss", SYMBOL)
+            assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+            assert finish.is_set() and factory.call_count == token.request.call_count == 1
+
+
+def test_parent_rechecks_after_tls_while_child_is_still_receiving(monkeypatch):
+    context = multiprocessing.get_context("spawn")
+    start, entered, finish = context.Event(), context.Event(), context.Event()
+    budget = SharedRequestBudget()
+    clock = Clock(42)
+    monkeypatch.setattr(_pacing, "monotonic_ns", clock)
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+
+    def handshake():
+        # The parent already passed its preflight. Let the child write first,
+        # then advance the parent clock well beyond the original interval.
+        start.set()
+        assert entered.wait(15)
+        clock.now += 61_000_000_000
+
+    parent = connection(status=429)
+    parent.connect.side_effect = handshake
+    factory = serve(monkeypatch, parent)
+    child = context.Process(target=_start_toss_in_child, args=(budget, start, entered, finish))
+    child.start()
+    try:
+        with BrokerEngine(environment="live", request_budget=budget, deadline_ms=30_000) as engine:
+            add(engine, "toss")
+            with pytest.raises(kt.RateLimitExceeded, match="local_rate_limit") as caught:
+                engine.fetch_ticker("toss", SYMBOL)
+            assert entered.is_set() and caught.value.stage == "token"
+            assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+            assert not budget.allows("toss", "live", "token", "/token")
+            assert factory.call_count == 1
+            parent.request.assert_not_called()
+            parent.close.assert_called_once()
+    finally:
+        start.set()
+        finish.set()
+        child.join(20)
+        if child.is_alive():
+            child.kill()
+            child.join(5)
+            pytest.fail("token worker did not finish")
+    assert child.exitcode == 0
+    assert budget.allows("toss", "live", "token", "/token")
