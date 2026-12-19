@@ -78,8 +78,11 @@ responses were not copied. Page hashes identify only the copy retrieved.
      that produced it. The record is kept even when that save is refused.
      A token returned again by a later send fails `TokenFailure.REISSUED`,
      whatever the caller acknowledges, across providers and profiles.
-     Re-saving the same response is allowed. A record is dropped once its
-     expiry is before a later send's attested start.
+     Re-saving the same response is allowed. For #17, retain the digest
+     until a later send starts strictly more than 24 hours after the first
+     observation, measured on the monotonic clock. Local reuse ends earlier
+     because it counts from the request write and can use a shorter lifetime.
+     Neither that deadline nor a wall-clock jump proves broker expiry.
    - Both acknowledgements must be exact booleans. Passing either one for
      another broker is refused (`INVALID_RESPONSE`), as is
      `kis_expiry_timezone` for DB.

@@ -9,6 +9,7 @@ import json
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from time import monotonic_ns
 
 from ktradelink._credential_runtime import (
     BearerLease,
@@ -64,21 +65,22 @@ class TokenFailure(Enum):
 # requested before the previous one expired, and the response cannot say which
 # happened. Every DB token this process has received is remembered by digest
 # (never the token itself) with the send that produced it, so a token returned
-# again by a later send is recognised as re-issued (ADR 0015). Entries are
-# dropped once their expiry is before a later send's attested start.
+# again by a later send is recognised as re-issued (ADR 0015). The local
+# lease is a lower bound on expiry. Only a complete lifetime after observing
+# the response supplies an upper bound, independent of wall-clock changes.
 _DB_ISSUE_LOCK = threading.Lock()
-_DB_ISSUED: dict[bytes, tuple[int, int]] = {}  # digest -> (send sequence, expires_at_ms)
+_DB_ISSUED: dict[bytes, tuple[int, int]] = {}  # digest -> (send sequence, retain_until_ns)
 
 
-def _db_reissued(access: str, sequence: int, send_start_ms: int, expires_at_ms: int) -> bool:
+def _db_reissued(access: str, sequence: int, send_start_ns: int) -> bool:
     digest = hashlib.sha256(access.encode("utf-8", "surrogatepass")).digest()
     with _DB_ISSUE_LOCK:
-        for key in [k for k, (_, exp) in _DB_ISSUED.items() if exp <= send_start_ms]:
+        for key in [k for k, (_, until) in _DB_ISSUED.items() if until < send_start_ns]:
             del _DB_ISSUED[key]
         seen = _DB_ISSUED.get(digest)
         if seen is not None:
             return seen[0] != sequence
-        _DB_ISSUED[digest] = (sequence, expires_at_ms)
+        _DB_ISSUED[digest] = (sequence, monotonic_ns() + DB_MAX_LIFETIME_S * 1_000_000_000)
         return False
 
 
@@ -332,8 +334,7 @@ def save_example_token_response(
     if identity.broker == "db":
         # Recorded before any refusal below: the gateway issued this token
         # whether or not this call caches it.
-        if _db_reissued(access, attestation.sequence, attestation.send_start_ms,
-                        expires_at_ms):
+        if _db_reissued(access, attestation.sequence, attestation.send_start_ns):
             raise TokenError(TokenFailure.REISSUED)
         if not all(db_acks):
             raise TokenError(TokenFailure.UNACKNOWLEDGED)
