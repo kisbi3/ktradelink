@@ -5,7 +5,6 @@ See docs/brokers/prepaper-accounts-2026-12-19.md for the source contracts.
 """
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -156,7 +155,7 @@ def _holdings(raw: object, *, kis: bool) -> tuple[Holding, ...]:
     return tuple(rows)
 
 
-def decode_account_page(source: AccountSource, body: Mapping[str, object]) -> AccountPage:
+def decode_account_page(source: AccountSource, body: dict[str, object]) -> AccountPage:
     """Project a synthetic body supplied as a plain dict. No network or JSON parsing."""
     if type(source) is not AccountSource:
         raise InvalidParameter("invalid_account_source")
