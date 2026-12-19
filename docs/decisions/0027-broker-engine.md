@@ -21,13 +21,15 @@ Only the selected paper broker is contacted after separate approval.
 
 ## Shutdown during a read
 
-Retire every client's credential provider before waiting for any individual
-client to clear its local state. A preselected batch still returns one result
+Every registered credential provider observes the same engine shutdown flag.
+Set it once before waiting for any individual client to clear its local state.
+A preselected batch still returns one result
 per broker. A later read blocked by shutdown reports a closed session and
 `NOT_SENT`. A prepared request still subject to the transport's binding check
 cannot use a retired provider. A write already admitted may finish.
 
-Attempt cleanup for every registered client even when one raises. Keep the
+Detach the client list before cleanup so a nested close cannot wait on the
+same client. Attempt cleanup for every registered client even when one raises. Keep the
 engine closed and propagate the failure. A later `close()` can finish the
 interrupted cleanup without reopening a session or repeating a read.
 

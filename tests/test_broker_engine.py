@@ -444,6 +444,79 @@ def test_interrupted_cleanup_closes_peers_and_can_be_finished(monkeypatch):
     assert not first._provider._entries and not scope._clients
 
 
+def test_interrupted_retirement_cannot_leave_a_selected_client_open(monkeypatch):
+    scope = BrokerEngine(environment="paper")
+    add(scope, "kis")
+    add(scope, "kiwoom")
+    first, second = scope._clients.values()
+    retire = InMemoryCredentialProvider.retire
+
+    def interrupt(provider):
+        if provider is second._provider:
+            monkeypatch.setattr(InMemoryCredentialProvider, "retire", retire)
+            raise KeyboardInterrupt
+        retire(provider)
+
+    monkeypatch.setattr(InMemoryCredentialProvider, "retire", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        scope.close()
+    assert scope.closed and first.closed and second.closed and not scope.brokers
+    with pytest.raises(kt.ClientClosed):
+        second.fetch_ticker(SYMBOL)
+    with pytest.raises(CredentialError):
+        second._provider.load(second._identity)
+    scope.close()
+    assert not first._provider._entries and not second._provider._entries
+
+
+@pytest.mark.parametrize("stage", ["registration", "cleanup"])
+def test_nested_close_does_not_deadlock_or_lose_cleanup(monkeypatch, stage):
+    scope = BrokerEngine(environment="paper")
+    created = []
+    connect = kt.connect
+    clear = InMemoryCredentialProvider.clear
+
+    def register(*args, **kwargs):
+        client = connect(*args, **kwargs)
+        created.append(client)
+        if stage == "registration":
+            scope.close()
+        return client
+
+    def nested(provider, identity):
+        if stage == "cleanup":
+            monkeypatch.setattr(InMemoryCredentialProvider, "clear", clear)
+            scope.close()
+            raise KeyboardInterrupt
+        clear(provider, identity)
+
+    monkeypatch.setattr(kt, "connect", register)
+    monkeypatch.setattr(InMemoryCredentialProvider, "clear", nested)
+    errors = []
+
+    def run():
+        try:
+            if stage == "registration":
+                with pytest.raises(kt.ClientClosed):
+                    add(scope, "kiwoom")
+            else:
+                add(scope, "kiwoom")
+                with pytest.raises(KeyboardInterrupt):
+                    scope.close()
+                scope.close()
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive()
+    if errors:
+        raise errors[0]
+    assert scope.closed and not scope._clients
+    assert created[0].closed and not created[0]._provider._entries
+
+
 def test_inherited_engine_detaches_without_inherited_lock(monkeypatch):
     scope = BrokerEngine(environment="paper")
     add(scope, "kiwoom")

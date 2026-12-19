@@ -546,16 +546,13 @@ class BrokerClient:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
-    def _stop_admission(self) -> None:
-        self._provider.retire()
-
     def close(self) -> None:
         """Drop the credentials and any cached token from this client.
 
         This removes references only; Python cannot erase strings from memory.
         A token already issued stays valid at the broker until it expires.
         """
-        self._stop_admission()
+        self._provider.retire()
         if self._token_owner_pid != getpid():
             # A fork can copy locks held by vanished threads. Detach this
             # child's private copies without entering any inherited locks.

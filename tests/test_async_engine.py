@@ -298,35 +298,42 @@ def test_cancelled_waiter_cannot_free_a_shared_token_slot(monkeypatch, offline):
     asyncio.run(scenario())
 
 
-def test_interrupted_client_cleanup_still_shuts_down_and_drains_workers(monkeypatch):
+@pytest.mark.parametrize("operation", ["clear", "retire"])
+def test_interrupted_client_cleanup_still_shuts_down_and_drains_workers(monkeypatch, operation):
     class Interrupted(BaseException):
         pass
 
     async def scenario():
         loop = asyncio.get_running_loop()
         started, release = asyncio.Event(), Event()
-        clear = InMemoryCredentialProvider.clear
+        original = getattr(InMemoryCredentialProvider, operation)
 
         def read(*args, **kwargs):
             loop.call_soon_threadsafe(started.set)
             assert release.wait(5)
             raise kt.ClientClosed("client_closed")
 
-        def interrupt(provider, identity):
-            monkeypatch.setattr(InMemoryCredentialProvider, "clear", clear)
+        def interrupt(provider, *args):
+            if provider is not client._provider:
+                return original(provider, *args)
+            monkeypatch.setattr(InMemoryCredentialProvider, operation, original)
             loop.call_soon(release.set)
             raise Interrupted
 
         monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
         async with AsyncBrokerEngine(environment="paper") as engine:
+            add(engine, "kis", False)
             add(engine, "kiwoom", False)
             client = engine._engine._clients["kiwoom"]
             task = asyncio.create_task(engine.fetch_ticker("kiwoom", SYMBOL))
             await asyncio.wait_for(started.wait(), timeout=3)
-            monkeypatch.setattr(InMemoryCredentialProvider, "clear", interrupt)
+            monkeypatch.setattr(InMemoryCredentialProvider, operation, interrupt)
             with pytest.raises(Interrupted):
                 await engine.aclose()
             assert engine.closed and engine._pool is None and not engine._pending
+            assert client.closed
+            with pytest.raises(kt.ClientClosed):
+                await engine.fetch_ticker("kiwoom", SYMBOL)
             with pytest.raises(kt.ClientClosed):
                 await task
         assert not client._provider._entries

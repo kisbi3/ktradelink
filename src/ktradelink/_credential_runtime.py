@@ -130,10 +130,19 @@ class _ProcessLocalStore:
         return self._mutex
 
 
+class EngineLifetime:
+    """A single shutdown flag shared by the engine and its providers."""
+
+    __slots__ = ("closed",)
+
+    def __init__(self) -> None:
+        self.closed = False
+
+
 class InMemoryCredentialProvider(_ProcessLocalStore):
     """Instance-local store; callers opt in to supplying every secret explicitly."""
 
-    __slots__ = ("_entries", "_revision", "_retired")
+    __slots__ = ("_entries", "_revision", "_retired", "_engine")
 
     def __init__(self) -> None:
         # Cache operations hold this across load() or require_current().
@@ -141,10 +150,17 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
         self._entries: dict[CredentialIdentity, CredentialSnapshot] = {}
         self._revision = 0
         self._retired = False
+        self._engine: EngineLifetime | None = None
+
+    def bind_engine(self, lifetime: EngineLifetime) -> None:
+        """Bind at registration, before the client can be selected for a read."""
+        if self._engine is not None or self._retired:
+            raise CredentialError(CredentialFailure.STALE)
+        self._engine = lifetime
 
     @property
     def retired(self) -> bool:
-        return self._retired
+        return self._retired or (self._engine is not None and self._engine.closed)
 
     def retire(self) -> None:
         """Stop new use immediately, without waiting for credential cleanup."""
@@ -154,7 +170,7 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
         if type(identity) is not CredentialIdentity or type(pair) is not CredentialPair:
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
-            if self._retired:
+            if self.retired:
                 raise CredentialError(CredentialFailure.STALE)
             self._revision += 1
             snapshot = CredentialSnapshot(identity, self._revision, pair, self)
@@ -166,7 +182,7 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
             raise CredentialError(CredentialFailure.INVALID)
         with self._lock:
             snapshot = self._entries.get(identity)
-        if self._retired:
+        if self.retired:
             raise CredentialError(CredentialFailure.STALE)
         if snapshot is None:
             raise CredentialError(CredentialFailure.MISSING)
@@ -177,7 +193,7 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
             raise CredentialError(CredentialFailure.STALE)
         with self._lock:
             current = self._entries.get(snapshot.identity)
-        if self._retired or current is not snapshot:
+        if self.retired or current is not snapshot:
             raise CredentialError(CredentialFailure.STALE)
 
     def clear(self, identity: CredentialIdentity) -> None:
