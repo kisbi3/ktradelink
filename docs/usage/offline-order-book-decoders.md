@@ -19,7 +19,7 @@ See [additional source evidence](../brokers/market-data-controls-2026-12-19.md).
 
 ## Requirements
 
-The decoder lives in the optional native extension (contract version 5):
+The decoder lives in the optional native extension (contract version 6):
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"

@@ -82,7 +82,7 @@ flowchart TB
         Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
         Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
         Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 5)"]
+        Native["Native loader (_native.py: CONTRACT_VERSION = 6)"]
         Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
     end
 

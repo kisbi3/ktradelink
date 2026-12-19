@@ -134,7 +134,7 @@ examples = {
     "ls": '{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","price":72000,"volume":0}}',
     "db": '{"rsp_cd":"00000","Out":{"Prpr":"72000"}}',
     "toss": '{"result":[{"symbol":"005930","currency":"KRW","lastPrice":"72000"}]}',
-    "meritz": '{"data":{"stck_prpr":"72000","acml_vol":"0"}}',
+    "meritz": '{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":"72000","acml_vol":"0"}}',
 }
 for broker, payload in examples.items():
     quote = decode_ticker_candidate(broker, "005930", "KRX", payload)
