@@ -757,13 +757,7 @@ class BrokerClient:
 
     def _drop_token(self, rejected: object) -> None:
         """After a quote 401 or in-body token rejection, stop reusing that token."""
-        try:
-            current = self._cache.get(self._provider, self._identity,
-                                      now_ms=_now_ms("quote", DeliveryState.RESPONSE_RECEIVED))
-        except (CredentialError, KTradeLinkError):
-            return
-        if current is rejected:
-            self._cache.revoke(self._provider, self._identity)
+        self._cache.revoke_if_current(self._provider, self._identity, rejected)
 
     @overload
     def _fetch_quote(self, plan: QuoteRequestPlan) -> Ticker: ...

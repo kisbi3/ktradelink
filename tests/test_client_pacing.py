@@ -113,3 +113,26 @@ def test_recheck_after_tls_detects_a_concurrent_write(ticks, monkeypatch):
     assert error.value.delivery is kt.DeliveryState.NOT_SENT
     quote.request.assert_not_called()
     quote.close.assert_called_once()
+
+
+def test_delayed_rejection_is_atomic_and_independent_of_wall_clock(ticks, monkeypatch):
+    from ktradelink._credential_runtime import CredentialError
+
+    c = client()
+    provider, identity = c._provider, c._identity
+
+    def issue(sequence):
+        return c._cache.put(provider, provider.load(identity), access_token="SYNTHETIC",
+                            now_ms=1, expires_at_ms=1000, issue_sequence=sequence)
+
+    old = issue(1)
+    fresh = issue(2)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: None)
+    c._drop_token(old)
+    assert c._cache.get(provider, identity, now_ms=2) is fresh
+    c._drop_token(fresh)
+    with pytest.raises(CredentialError):
+        c._cache.get(provider, identity, now_ms=2)
+    assert not c._cache._deadlines
+    with pytest.raises(CredentialError):
+        issue(1)

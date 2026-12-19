@@ -268,6 +268,17 @@ class InMemoryTokenCache:
             raise CredentialError(CredentialFailure.TOKEN_MISSING)
         return lease
 
+    def revoke_if_current(
+        self, provider: InMemoryCredentialProvider, identity: CredentialIdentity, rejected: object,
+    ) -> None:
+        """Only discard the exact lease rejected by the broker, never its successor."""
+        key = (provider, identity)
+        with self._lock:
+            if rejected is not None and self._entries.get(key) is rejected:
+                del self._entries[key]
+                if self._deadlines is not None:
+                    del self._deadlines[key]
+
     def revoke(self, provider: InMemoryCredentialProvider, identity: CredentialIdentity) -> None:
         """Drop the lease. The send-order watermark stays, so a response from
         the revoked or any earlier send cannot be saved again; only a new
