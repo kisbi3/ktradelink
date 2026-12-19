@@ -79,17 +79,18 @@ class SharedRequestBudget:
         group, interval = _policy(broker, environment, purpose, path)
         lock, deadline = self._slots[broker, environment, group]
         # Fail closed even if another process exits while owning a slot.
-        if not lock.acquire(False):
-            yield False
-            return
+        acquired = False
         try:
-            now = monotonic_ns()
-            if now >= deadline.value:
-                if reserve:
-                    deadline.value = now + interval * 1_000_000
-                yield True
-                return
+            acquired = lock.acquire(False)
+            if acquired:
+                now = monotonic_ns()
+                if now >= deadline.value:
+                    if reserve:
+                        deadline.value = now + interval * 1_000_000
+                    yield True
+                    return
         finally:
-            lock.release()
+            if acquired:
+                lock.release()
         # A refusal must not extend an earlier reservation through socket cleanup.
         yield False

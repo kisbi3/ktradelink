@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 
 import ktradelink as kt
+from ktradelink import _https_transport as wire
 from ktradelink import _pacing
 from ktradelink.engine import BrokerEngine, SharedRequestBudget
 from tests.test_broker_engine import BROKERS, SYMBOL, add
@@ -223,3 +224,32 @@ def test_refused_reservation_does_not_hold_the_slot_through_cleanup(monkeypatch)
         assert caught.value.delivery is kt.DeliveryState.NOT_SENT
     token.request.assert_not_called()
     assert observations == [True]
+
+
+@pytest.mark.parametrize("boundary", ["request", "getresponse", "read", "close"])
+def test_interrupt_releases_token_even_with_retained_traceback(monkeypatch, boundary):
+    class InterruptedStack(wire.ExitStack):
+        def _push_cm_exit(self, *args):
+            # Simulate interruption between dynamic context entry and exit
+            # registration if admission ever uses that two-step path again.
+            raise KeyboardInterrupt
+
+    budget = SharedRequestBudget()
+    clock = Clock(42)
+    monkeypatch.setattr(_pacing, "monotonic_ns", clock)
+    monkeypatch.setattr(wire, "ExitStack", InterruptedStack)
+    token = connection()
+    target = token.getresponse.return_value if boundary == "read" else token
+    getattr(target, boundary).side_effect = KeyboardInterrupt
+    serve(monkeypatch, token)
+    with BrokerEngine(environment="live", request_budget=budget) as engine:
+        add(engine, "toss")
+        client = engine._client("toss", "fetch_ticker")
+        request = wire.build_token_request(client._identity, client._provider)
+        with pytest.raises(KeyboardInterrupt) as interrupted:
+            client._transport.send(request)
+        clock.now += 61_000_000_000
+        assert budget.allows("toss", "live", "token", "/token")
+        assert not wire._TOKENS_IN_FLIGHT
+        assert interrupted.value.__traceback__ is not None
+        token.close.assert_called_once()
