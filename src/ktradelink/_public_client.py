@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import timezone
 from decimal import Decimal
 from time import monotonic_ns
-from typing import overload
+from typing import cast, overload
 
 from ktradelink import _https_transport as _transport
 from ktradelink._credential_runtime import (
@@ -139,7 +139,7 @@ _FETCH_ORDER_BOOK = {
     "toss": _QuoteStatus(None, None),
 }
 _FETCH_OHLCV = {"kiwoom": _QuoteStatus("return_code", 0)}
-_METHODS = {
+_METHODS: Mapping[str, Mapping[str, _QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
@@ -256,7 +256,7 @@ def _check_symbol(symbol: object, broker: str) -> None:
 
     ``broker`` is required so that no caller can skip the per-broker rule.
     """
-    if not _is_public_symbol(symbol):
+    if type(symbol) is not str or not _is_public_symbol(symbol):
         raise InvalidSymbol("symbol_must_be_six_uppercase_alphanumerics")
     if not _symbol_evidenced_for(broker, symbol):
         raise UnsupportedCapability("alphanumeric_symbol_not_evidenced_for_broker")
@@ -803,16 +803,13 @@ class BrokerClient:
         # The token response has arrived: a clock failure here must not claim
         # the token request was never sent (ChatGPT review of PR #28, M1).
         now = _now_ms("token", DeliveryState.RESPONSE_RECEIVED)
-        token_kwargs: dict[str, object] = {}
-        if self._broker == "kis":
-            token_kwargs["kis_expiry_timezone"] = self._kis_tz
-        elif self._broker == "db":
-            token_kwargs["db_production_key_acknowledged"] = self._db_prod_ack
-            token_kwargs["db_no_prior_token_acknowledged"] = self._db_no_prior_ack
         try:
             save_example_token_response(
                 response, self._identity, self._provider, self._cache, now_ms=now,
-                **token_kwargs)
+                kis_expiry_timezone=self._kis_tz,
+                db_production_key_acknowledged=self._db_prod_ack,
+                db_no_prior_token_acknowledged=self._db_no_prior_ack,
+            )
         except TokenError as error:
             failure = _from_token(error)
         if failure is not None:
@@ -896,7 +893,7 @@ class BrokerClient:
             if drop_token:
                 self._drop_token(request.bearer_lease)
             raise failure
-        result = None
+        result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:
             if type(plan) is RegularDailyPlan:
@@ -911,7 +908,7 @@ class BrokerClient:
                 result = decode_offline_order_book_response(
                     plan, http_status=response.status, json_text=text
                 )
-            else:
+            elif type(plan) is QuoteRequestPlan:
                 result = decode_offline_quote_response(plan, http_status=response.status,
                                                        json_text=text)
         except Exception as error:
@@ -922,11 +919,14 @@ class BrokerClient:
             raise ResponseSchemaError("quote_rejected_by_decoder", delivery=received,
                                       stage="quote", detail=detail)
         if type(plan) is RegularDailyPlan:
-            return select_daily(plan, result, continuation=response.daily_continuation)
+            return select_daily(plan, cast(tuple[Candle, ...], result),
+                                continuation=response.daily_continuation)
         if type(plan) is MarketPlan:
-            return result
+            return cast(tuple[Market, ...], result)
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
-        if (type(result) is not expected_type or result.symbol != plan.symbol
+        if (not isinstance(result, (Ticker, OrderBook)) or type(result) is not expected_type
+                or not isinstance(plan, (QuoteRequestPlan, OrderBookRequestPlan))
+                or result.symbol != plan.symbol
                 or result.venue != plan.venue or result.broker != self._broker):
             raise ResponseSchemaError("quote_provenance_mismatch", delivery=received,
                                       stage="quote")
