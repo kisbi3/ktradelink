@@ -18,7 +18,9 @@ persistence or extra broker route. See the [async guide](../usage/async-engine.k
 Publish loop ownership only after pool construction. If construction fails,
 close the engine and report `NOT_SENT`. A failure during submission still
 reports `UNKNOWN` because a worker may already have taken the job. Register
-the completion callback and track the job before the worker can enter the SDK.
+the completion callback, shield the await and track the job before allowing
+the worker into the SDK. Close clears completed jobs even if their callbacks
+have yet to run.
 On shutdown, a previously queued job that reaches a closed gate returns
 `ClientClosed` with `NOT_SENT`. A job already inside the SDK can finish.
 

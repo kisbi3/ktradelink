@@ -23,21 +23,24 @@ _T = TypeVar("_T")
 
 
 def _invoke(read: Callable[[], _T]) -> _T | RequestFailure:
-    """Return values or static failure facts, never an exception with worker frames."""
+    """Report read failures without passing worker exception frames to the caller."""
     try:
-        return read()
-    except kt.KTradeLinkError as error:
-        report = diagnose(error)
-        if report.category != "unexpected" and report.delivery != "unknown":
-            # diagnose only recognizes exact SDK classes. Preserve delivery even
-            # if the particular static reason is outside its public allowlist.
-            return RequestFailure(
-                type(error), report.code or report.category,
-                stage=None if report.stage == "request" else report.stage,
-                delivery=kt.DeliveryState(report.delivery),
-            )
-    except (Exception, asyncio.CancelledError):
-        # A synchronous worker cannot know whether its asyncio waiter was cancelled.
+        try:
+            return read()
+        except kt.KTradeLinkError as error:
+            report = diagnose(error)
+            if report.category != "unexpected" and report.delivery != "unknown":
+                # Only exact SDK classes and allowlisted codes cross the boundary.
+                return RequestFailure(
+                    type(error), report.code or report.category,
+                    stage=None if report.stage == "request" else report.stage,
+                    delivery=kt.DeliveryState(report.delivery),
+                )
+    except (KeyboardInterrupt, SystemExit, GeneratorExit):
+        raise
+    except BaseException:
+        # Classification can fail too. Neither a worker cancellation nor a
+        # group containing it establishes cancellation of the awaiting task.
         pass
     return RequestFailure(kt.TransportError, "async_read_failed", delivery=kt.DeliveryState.UNKNOWN)
 
@@ -164,9 +167,10 @@ class AsyncBrokerEngine:
 
         try:
             job = loop.run_in_executor(self._pool, gated, read)
-            # A failed callback registration must never leave an unretirable
-            # entry in the pending set. The worker is still behind the gate.
+            # Both retirement and shield install callbacks. Keep the gate
+            # closed until all registrations and pending tracking succeed.
             job.add_done_callback(self._retire)
+            waiter = asyncio.shield(job)
             self._pending.add(job)
             admitted = True
         except BaseException as exc:
@@ -177,7 +181,7 @@ class AsyncBrokerEngine:
             registered.set()
         if not admitted:
             raise kt.TransportError("async_worker_unavailable", delivery=kt.DeliveryState.UNKNOWN)
-        result = await asyncio.shield(job)
+        result = await waiter
         if isinstance(result, RequestFailure):
             raise result.exception()
         return result
@@ -206,6 +210,9 @@ class AsyncBrokerEngine:
                     await asyncio.shield(drain)
                 except asyncio.CancelledError:
                     interrupted = True
+            # gather can finish inline before a completed job's callback
+            # runs. Admission has stopped and every tracked job is now done.
+            self._pending.clear()
             if interrupted:
                 raise asyncio.CancelledError
 

@@ -389,6 +389,35 @@ def test_worker_cancellation_is_not_a_cancelled_waiter():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("case", ["cancel_group", "missing_field", "classification"])
+def test_unexpected_worker_failures_remain_private(monkeypatch, case):
+    failure = kt.InvalidParameter(MARKER)
+    if case == "missing_field":
+        del failure.stage
+    elif case == "classification":
+        monkeypatch.setattr(async_engine, "diagnose", Mock(side_effect=RuntimeError(MARKER)))
+
+    class Params(dict):
+        def __len__(self):
+            if case == "cancel_group":
+                raise BaseExceptionGroup(MARKER, [asyncio.CancelledError(MARKER)])
+            raise failure
+
+    async def scenario():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            add(engine, "kiwoom", False)
+            with pytest.raises(kt.TransportError, match="async_read_failed") as caught:
+                await engine.fetch_ticker("kiwoom", SYMBOL, params=Params())
+            error = caught.value
+            assert error.delivery is kt.DeliveryState.UNKNOWN
+            assert error.__cause__ is error.__context__ is None
+            assert MARKER not in repr((error, vars(error)))
+            assert "_invoke" not in {f.name for f in traceback.extract_tb(error.__traceback__)}
+            http.client.HTTPSConnection.assert_not_called()
+
+    asyncio.run(scenario())
+
+
 def test_handled_worker_error_keeps_no_worker_traceback_or_request_cycle():
     class Params(dict):
         pass
@@ -553,12 +582,14 @@ def test_already_complete_job_does_not_hold_capacity_until_next_loop_tick(monkey
             for _ in range(3):
                 with pytest.raises(kt.InvalidParameter):
                     await engine.fetch_ticker("kis", "")
+        assert not engine._pending
 
     asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
-def test_callback_registration_failure_does_not_leave_an_orphan(monkeypatch, failure):
+@pytest.mark.parametrize("registration", [1, 2], ids=["retirement", "shield"])
+def test_callback_registration_failure_does_not_leave_an_orphan(monkeypatch, failure, registration):
     read = Mock(return_value=None)
     monkeypatch.setattr(BrokerEngine, "fetch_ticker", read)
 
@@ -570,14 +601,27 @@ def test_callback_registration_failure_does_not_leave_an_orphan(monkeypatch, fai
         def incomplete(*args):
             job = submit(*args)
             jobs.append(job)
-            job.add_done_callback = Mock(side_effect=failure(MARKER))
+            register = job.add_done_callback
+            calls = 0
+
+            def intercept(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == registration:
+                    raise failure(MARKER)
+                return register(*args, **kwargs)
+
+            job.add_done_callback = intercept
             return job
 
         async with AsyncBrokerEngine(environment="paper") as engine:
             monkeypatch.setattr(loop, "run_in_executor", incomplete)
             expected = kt.TransportError if failure is RuntimeError else KeyboardInterrupt
-            with pytest.raises(expected):
+            with pytest.raises(expected) as caught:
                 await engine.fetch_ticker("kiwoom", SYMBOL)
+            if failure is RuntimeError:
+                assert caught.value.__context__ is None
+                assert MARKER not in str(caught.value)
             assert engine.closed
             assert len(jobs) == 1
             del jobs[0].add_done_callback

@@ -38,3 +38,10 @@ def test_uncertain_delivery_has_priority(delivery):
 def test_arbitrary_diagnostic_fields_are_never_echoed():
     assert recovery_hint(Diagnostic("SYNTHETIC", "SYNTHETIC", "not_sent", [])) == "review_failure"
     assert recovery_hint(object()) == "review_failure"
+
+
+@pytest.mark.parametrize("field", ["stage", "delivery", "reason"])
+def test_incomplete_sdk_error_has_no_trusted_fields(field):
+    error = ResponseSchemaError("SYNTHETIC_UPSTREAM_MESSAGE", stage="quote")
+    delattr(error, field)
+    assert diagnose(error) == Diagnostic("unexpected", "unknown", "unknown", None)
