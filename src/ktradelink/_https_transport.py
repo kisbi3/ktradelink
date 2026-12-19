@@ -105,7 +105,9 @@ class TransportError(RuntimeError):
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
                  diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
-        self._rejected_id: object | None = None
+        # A shallow copy shares field values but is a different send. Never
+        # retain a request or its credentials just to identify a rejection.
+        self._rejected_request: weakref.ReferenceType[WireRequest] | None = None
         self.unauthorized = unauthorized or kind in (
             TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
             TransportFailure.MERITZ_EXPIRED,
@@ -116,7 +118,8 @@ class TransportError(RuntimeError):
         super().__init__(kind.value)
 
     def rejects(self, request: "WireRequest") -> bool:
-        return self.unauthorized and self._rejected_id is request._request_id
+        return (self.unauthorized and self._rejected_request is not None
+                and self._rejected_request() is request)
 
 
 def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_SENT) -> Never:
@@ -236,7 +239,7 @@ def _release_toss_quote_write(client: bytes, owner: object) -> None:
                 del _TOSS_QUOTE_WRITES[client]
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False, weakref_slot=True)
 class WireRequest:
     """Transient private request: body/headers can contain secrets; NEVER log."""
 
@@ -254,8 +257,6 @@ class WireRequest:
 
     bearer_lease: BearerLease | None = field(default=None, repr=False, compare=False)
     token_cache: InMemoryTokenCache | None = field(default=None, repr=False, compare=False)
-    # A rejection may outlive the request. Bind it without retaining any request data.
-    _request_id: object = field(default_factory=object, init=False, repr=False, compare=False)
 
     def __repr__(self) -> str:
         return "WireRequest(<redacted>)"
@@ -895,9 +896,9 @@ class HttpsTransport:
             return _Attempt(deadline_ns).send(self, request)
         except TransportError as error:
             # Include 401s observed just before timeout or a partial worker start.
-            if (error.unauthorized and error._rejected_id is None
+            if (error.unauthorized and error._rejected_request is None
                     and type(request) is WireRequest):
-                error._rejected_id = request._request_id
+                error._rejected_request = weakref.ref(request)
             raise
 
     def _send_once(self, request: WireRequest, attempt: _Attempt | None) -> WireResponse:

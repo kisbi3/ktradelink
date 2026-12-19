@@ -73,12 +73,12 @@ def response(data):
     return connection(data=body(data))
 
 
-def _misdirect(monkeypatch, stage):
+def _misdirect(monkeypatch, stage, duplicate=replace):
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
     send = HttpsTransport.send
 
     def misdirected(self, request, **options):
-        other = replace(request) if request.purpose == stage else request
+        other = duplicate(request) if request.purpose == stage else request
         return send(self, other, **options)
 
     monkeypatch.setattr(HttpsTransport, "send", misdirected)
@@ -153,8 +153,9 @@ def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
     ("ls", 401, {}),
     ("meritz", 500, {"rsp_cd": "EGW00123"}),
 ])
-def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data):
-    _misdirect(monkeypatch, "quote")
+@pytest.mark.parametrize("duplicate", [replace, copy.copy])
+def test_another_send_cannot_revoke_a_quote_lease(monkeypatch, broker, status, data, duplicate):
+    _misdirect(monkeypatch, "quote", duplicate)
     factory = serve(monkeypatch, response(TOKENS[broker]), connection(status, body(data)))
     with BrokerEngine(environment="live") as scope:
         add(scope, broker)

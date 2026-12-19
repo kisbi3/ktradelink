@@ -8,6 +8,7 @@ import http.client
 import io
 import time
 import traceback
+import weakref
 from unittest.mock import MagicMock
 
 import pytest
@@ -124,6 +125,19 @@ def test_error_status_survives_but_short_diagnostic_is_discarded(
     assert (error.diagnostic is None) is bool(missing)
     assert "SYNTH99" not in repr(error) and error.__context__ is None
     assert len(connections) == 1 and connections[0].closed
+
+
+def test_rejection_binding_does_not_keep_request_alive(monkeypatch):
+    _serve(monkeypatch, b"HTTP/1.1 401 Error\r\nContent-Length: 0\r\n\r\n")
+    request = _token_request()
+    ref = weakref.ref(request)
+    with pytest.raises(TransportError) as caught:
+        HttpsTransport(network_enabled=True).send(request)
+    error = caught.value.with_traceback(None)
+    assert error.rejects(request)
+    del caught, request
+    assert ref() is None
+    assert not error.rejects(_token_request())
 
 
 def test_exact_content_length_body_is_accepted(monkeypatch):
