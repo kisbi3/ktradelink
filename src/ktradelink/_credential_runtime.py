@@ -119,9 +119,12 @@ class _ProcessLocalStore:
 
     __slots__ = ("_pid", "_mutex")
 
-    def __init__(self, *, reentrant: bool) -> None:
+    def __init__(self, *, reentrant: bool, share_with: "_ProcessLocalStore | None" = None) -> None:
         self._pid = getpid()
-        self._mutex = threading.RLock() if reentrant else threading.Lock()
+        if share_with is None:
+            self._mutex = threading.RLock() if reentrant else threading.Lock()
+        else:
+            self._mutex = share_with._lock
 
     @property
     def _lock(self):
@@ -175,6 +178,9 @@ class InMemoryCredentialProvider(_ProcessLocalStore):
             self._revision += 1
             snapshot = CredentialSnapshot(identity, self._revision, pair, self)
             self._entries[identity] = snapshot
+            if self.retired:
+                self._entries.pop(identity, None)
+                raise CredentialError(CredentialFailure.STALE)
         return snapshot
 
     def load(self, identity: CredentialIdentity) -> CredentialSnapshot:
@@ -249,8 +255,9 @@ class InMemoryTokenCache(_ProcessLocalStore):
 
     __slots__ = ("_entries", "_high_water", "_deadlines")
 
-    def __init__(self, *, bound_elapsed: bool = False) -> None:
-        super().__init__(reentrant=False)
+    def __init__(self, *, bound_elapsed: bool = False,
+                 client_provider: InMemoryCredentialProvider | None = None) -> None:
+        super().__init__(reentrant=False, share_with=client_provider)
         # Public clients use both clocks. Offline replays use supplied time only.
         self._deadlines: dict[tuple[InMemoryCredentialProvider, CredentialIdentity], int] | None = (
             {} if bound_elapsed else None
@@ -294,13 +301,20 @@ class InMemoryTokenCache(_ProcessLocalStore):
                     if send_deadline_ns is not None:
                         deadline = min(deadline, send_deadline_ns)
                     if same_live_lease:
-                        deadline = min(deadline, self._deadlines[cache_key])
+                        deadline = min(deadline, self._deadlines.get(cache_key, 0))
+                    if provider.retired:
+                        raise CredentialError(CredentialFailure.STALE)
                     if deadline <= now_ns:
                         raise CredentialError(CredentialFailure.INVALID)
                     self._deadlines[cache_key] = deadline
                 if issue_sequence is not None:
                     self._high_water[cache_key] = issue_sequence
                 self._entries[cache_key] = lease
+                # A same-thread close can revoke the old value while this
+                # write is in progress. Never leave a lease behind it.
+                if provider.retired:
+                    self._discard_locked(cache_key)
+                    raise CredentialError(CredentialFailure.STALE)
         return lease
 
     def get(
@@ -336,7 +350,9 @@ class InMemoryTokenCache(_ProcessLocalStore):
             if (lease is not None and lease.snapshot is snapshot
                     and now_ms + min_remaining_ms < lease.expires_at_ms
                     and (self._deadlines is None or monotonic_ns()
-                         + min_remaining_ms * 1_000_000 < self._deadlines[cache_key])):
+                         + min_remaining_ms * 1_000_000 < self._deadlines.get(cache_key, 0))):
+                if provider.retired:
+                    raise CredentialError(CredentialFailure.STALE)
                 return lease
             if evict:
                 self._discard_locked(cache_key)
