@@ -95,6 +95,12 @@ with kt.connect(
 오류를 공유할 때는 `diagnose(error)`의 분류만 사용하고 예외 원문, 상세 메시지,
 요청 헤더나 응답 본문을 붙이지 마세요.
 
+응답을 받았더라도 본문 길이가 맞지 않거나 길이 헤더가 중복되면 토큰과 시세를
+채택하지 않습니다. `response_body_read_failed`는 본문을 읽거나 검증하지 못했다는
+뜻입니다. `response_body_exceeds_library_limit`는 선언한 길이나 수신량이 SDK의
+1 MiB 한도를 넘었다는 뜻입니다. 오류 본문을 신뢰할 수 없으면 HTTP 상태에 따른
+분류만 남깁니다. [응답 본문 검사 기준](../decisions/0009-opt-in-credential-https-foundation.md#response-body-checks-for-17)
+
 ## 종목 검색
 
 `MarketCatalog.from_markets`는 기존 `load_markets`의 결과를 받아 로컬에서

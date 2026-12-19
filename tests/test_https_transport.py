@@ -117,6 +117,8 @@ class _StubResponse:
         self.status=status
         self.data=data
         self.read_failure=read_failure
+    def getheaders(self):
+        return []
     def read(self, limit):
         if self.read_failure:
             raise RuntimeError('SECRET_SERVER_CONTENT')

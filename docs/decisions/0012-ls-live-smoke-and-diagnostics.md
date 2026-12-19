@@ -58,8 +58,10 @@ had to be solved:
        review of PR #27, H1).
 2. **`HttpsTransport(collect_diagnostics=True)`** (default off)
    - For an HTTP error status, the transport reads the error body within the
-     usual 1 MiB bound. It extracts a `GatewayStatus` into
-     `TransportError.diagnostic` and then discards the body.
+     usual 1 MiB bound. Only bodies passing the
+     [shared length and framing checks](0009-opt-in-credential-https-foundation.md#response-body-checks-for-17)
+     can populate `TransportError.diagnostic`. Otherwise keep the HTTP error
+     classification without a `GatewayStatus`. Discard the body in either case.
    - `GatewayStatus` takes only the root `rsp_cd` or `error` as the code, and
      `rsp_msg` or `error_description` as the message:
      - Redaction covers the app key, the secret and (for quotes) the bearer

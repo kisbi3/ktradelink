@@ -41,6 +41,7 @@ from ktradelink._daily_history import (
     plan_regular_daily,
 )
 from ktradelink._diagnostics import GatewayStatus, gateway_status
+from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._pacing import SharedRequestBudget, WritePacer
@@ -538,11 +539,7 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
 def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
     """Read a bounded HTTP 500 envelope. Preserve no message, device or unknown code."""
     try:
-        body = response.read(MAX_RESPONSE_BYTES + 1)
-        remaining = getattr(response, "length", None)
-        if (type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES
-                or (remaining is not None and (type(remaining) is not int or remaining != 0))):
-            return TransportFailure.SERVER
+        body = read_bounded_body(response, MAX_RESPONSE_BYTES)
         root = parse_wire_json(body.decode("utf-8"))
         if (type(root) is not dict or not root.keys() <= {"rsp_cd", "rsp_msg"}
                 or type(root.get("rsp_msg", "")) is not str):
@@ -563,10 +560,8 @@ def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
 def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
     """Redacted status envelope of an HTTP error body; the body is discarded."""
     try:
-        body = response.read(MAX_RESPONSE_BYTES + 1)
+        body = read_bounded_body(response, MAX_RESPONSE_BYTES)
     except Exception:
-        return None
-    if type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES:
         return None
     if request.credential_snapshot is None:
         return None
@@ -1041,18 +1036,9 @@ class HttpsTransport:
                         daily_continuation = continuation_hint(
                             response.getheader("cont-yn"), response.getheader("next-key")
                         )
-                    response_body = response.read(MAX_RESPONSE_BYTES + 1)
-                    # read(amt) does not raise IncompleteRead when the peer
-                    # closes before the declared Content-Length; http.client
-                    # leaves the unread remainder in ``length`` (None when the
-                    # body is chunked or close-delimited).
-                    remaining = getattr(response, "length", None)
-                    if type(response_body) is not bytes:
-                        failure = TransportFailure.READ
-                    elif len(response_body) > MAX_RESPONSE_BYTES:
-                        failure = TransportFailure.OVERSIZED
-                    elif remaining is not None and (type(remaining) is not int or remaining != 0):
-                        failure = TransportFailure.READ
+                    response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
+                except BodyTooLarge:
+                    failure = TransportFailure.OVERSIZED
                 except Exception:
                     failure = TransportFailure.READ
         finally:

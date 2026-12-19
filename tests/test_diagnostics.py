@@ -172,6 +172,7 @@ def _serve_error(monkeypatch, status, body):
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 2)
     conn = MagicMock()
     conn.getresponse.return_value.status = status
+    conn.getresponse.return_value.length = None
     conn.getresponse.return_value.read.return_value = body
     monkeypatch.setattr(http.client, "HTTPSConnection", MagicMock(return_value=conn))
     return conn
