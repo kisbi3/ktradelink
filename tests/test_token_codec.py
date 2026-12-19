@@ -108,3 +108,64 @@ def test_duplicate_nonfinite_and_oversize_token_json_are_rejected(body):
                                     InMemoryTokenCache(), now_ms=0)
     assert caught.value.kind is TokenFailure.INVALID_RESPONSE
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("seconds,expected_ms", [(60, 62_000), (120, 122_000), (86_400, 122_000)])
+def test_kis_relative_lifetime_can_only_shorten_the_explicit_absolute_expiry(
+        receive_token_response, seconds, expected_ms):
+    identity, provider, request = setup("kis")
+    cache = InMemoryTokenCache()
+    payload = {
+        "access_token": "SYNTHETIC", "token_type": "Bearer", "expires_in": seconds,
+        "access_token_token_expired": "1970-01-01 09:02:02",
+    }
+    response = receive_token_response(request, json.dumps(payload).encode(), clock=(1000, 2000))
+    lease = save_example_token_response(
+        response, identity, provider, cache, now_ms=5000, kis_expiry_timezone=KST,
+    )
+    assert lease.expires_at_ms == expected_ms
+    assert cache.get(provider, identity, now_ms=expected_ms - 1) is lease
+    with pytest.raises(CredentialError):
+        cache.get(provider, identity, now_ms=expected_ms)
+
+
+@pytest.mark.parametrize("seconds", [None, 0, -1, True, 1.0, "86400", 86_401, [], {}])
+def test_malformed_kis_relative_cap_is_rejected_without_caching(receive_token_response, seconds):
+    identity, provider, request = setup("kis")
+    cache = InMemoryTokenCache()
+    payload = {
+        "access_token": "SYNTHETIC", "token_type": "Bearer", "expires_in": seconds,
+        "access_token_token_expired": "2027-01-02 09:02:02",
+    }
+    response = receive_token_response(request, json.dumps(payload).encode())
+    with pytest.raises(TokenError) as caught:
+        save_example_token_response(
+            response, identity, provider, cache, now_ms=1000, kis_expiry_timezone=KST,
+        )
+    assert caught.value.kind is TokenFailure.INVALID_RESPONSE
+    assert caught.value.__context__ is None and "SYNTHETIC" not in str(caught.value)
+    with pytest.raises(CredentialError):
+        cache.get(provider, identity, now_ms=1000)
+
+
+@pytest.mark.parametrize("case", ["no_zone", "no_date", "expired_date", "expired_cap"])
+def test_kis_seconds_never_replace_expiry_or_caller_timezone(receive_token_response, case):
+    identity, provider, request = setup("kis")
+    payload = {
+        "access_token": "SYNTHETIC", "token_type": "Bearer", "expires_in": 1,
+        "access_token_token_expired": "1970-01-01 09:00:30",
+    }
+    if case == "no_date":
+        del payload["access_token_token_expired"]
+    elif case == "expired_date":
+        payload["access_token_token_expired"] = "1970-01-01 09:00:01"
+    response = receive_token_response(request, json.dumps(payload).encode())
+    with pytest.raises(TokenError) as caught:
+        save_example_token_response(
+            response, identity, provider, InMemoryTokenCache(),
+            now_ms=2000 if case == "expired_cap" else 1000,
+            kis_expiry_timezone=None if case == "no_zone" else KST,
+        )
+    assert caught.value.kind is (
+        TokenFailure.EVIDENCE_MISSING if case == "no_zone" else TokenFailure.INVALID_RESPONSE
+    )
