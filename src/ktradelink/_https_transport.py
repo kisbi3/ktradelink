@@ -18,7 +18,7 @@ import ssl
 import threading
 import time
 import weakref
-from contextlib import AbstractContextManager, ExitStack, nullcontext
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns as _elapsed_ns
@@ -832,15 +832,15 @@ class HttpsTransport:
             source.broker, source.environment, purpose, path, reserve=reserve
         )
 
-    def _write_admission(self, request: WireRequest) -> AbstractContextManager[bool]:
+    def _admit_write(self, request: WireRequest, scope: ExitStack) -> bool:
         source = request.source
         if isinstance(source, AuthRequirements) and isinstance(self._pacer, SharedRequestBudget):
             if self._pid != os.getpid():
-                return nullcontext(False)
-            return self._pacer._admission(
-                source.broker, source.environment, "token", source.token_path, reserve=True,
+                return False
+            return self._pacer._try_admit(
+                scope, source.broker, source.environment, "token", source.token_path, reserve=True,
             )
-        return nullcontext(self.allows(source, request.purpose, reserve=True))
+        return self.allows(source, request.purpose, reserve=True)
 
     @staticmethod
     def _now_ms() -> int | None:
@@ -974,10 +974,10 @@ class HttpsTransport:
         if attempt is not None and attempt.expired():
             _reject(TransportFailure.DEADLINE)
 
-        # Direct entry keeps acquisition and cleanup together even if the
-        # caller is interrupted exactly as the shared slot becomes ours.
-        with self._write_admission(request) as allowed:
-            if not allowed:
+        # A refusal releases the slot before socket cleanup. An admitted
+        # token holds it until the worker has finished closing the connection.
+        with ExitStack() as admission:
+            if not self._admit_write(request, admission):
                 _reject(TransportFailure.LOCAL_LIMIT)
             try:
                 if failure is None and toss_client is not None:

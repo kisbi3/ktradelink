@@ -56,6 +56,32 @@ def test_contended_slot_is_fail_closed_and_independent(monkeypatch):
         assert sum(pool.map(lambda _: _reserve(budget), range(64))) == 1
 
 
+@pytest.mark.parametrize("reserve", [False, True])
+@pytest.mark.parametrize("boundary", ["entry", "clock"])
+def test_interrupt_before_deadline_check_leaves_slot_free(monkeypatch, reserve, boundary):
+    class InterruptedStack(_pacing.ExitStack):
+        def __enter__(self):
+            super().__enter__()
+            # The caller has not installed __exit__ yet.
+            raise KeyboardInterrupt
+
+    def interrupted_clock():
+        # The caller already owns the slot.
+        raise KeyboardInterrupt
+
+    budget = SharedRequestBudget()
+    monkeypatch.setattr(_pacing, "monotonic_ns", Clock(42))
+    with monkeypatch.context() as interrupt:
+        if boundary == "entry":
+            interrupt.setattr(_pacing, "ExitStack", InterruptedStack)
+        else:
+            interrupt.setattr(_pacing, "monotonic_ns", interrupted_clock)
+        with pytest.raises(KeyboardInterrupt) as caught:
+            budget.allows("kis", "paper", "token", "/token", reserve=reserve)
+    assert _reserve(budget)
+    assert caught.value.__traceback__ is not None
+
+
 @pytest.mark.parametrize("broker,path", [
     ("db", "/api/v1/quote/kr-stock/inquiry/orderbook"), ("toss", "/api/v1/stocks/all"),
 ])
