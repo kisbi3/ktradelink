@@ -348,6 +348,9 @@ pub fn decode_ticker_candidate(
         Broker::Kis => {
             status(root, "rt_cd", StatusSpec::ExactText("0"))?;
             let row = child_object(root, "output")?;
+            // Legacy offline fragments can lack the echo. Never accept
+            // a contradictory short code, even if the quote status is successful.
+            matching_identifier(row, "stck_shrn_iscd", symbol)?;
             prices.last = price(row, "stck_prpr", true, false)?;
             prices.open = price(row, "stck_oprc", false, false)?;
             prices.high = price(row, "stck_hgpr", false, false)?;

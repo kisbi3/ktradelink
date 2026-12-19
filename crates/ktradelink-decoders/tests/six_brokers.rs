@@ -16,7 +16,7 @@ fn last(id: &str, json: &str) -> String {
 fn six_brokers_have_distinct_documented_candidate_fields() {
     assert_eq!(Broker::ALL.len(), 6);
     let samples = [
-        ("kis", r#"{"rt_cd":"0","output":{"stck_prpr":"72000.00","stck_oprc":"71900","stck_hgpr":"72400","stck_lwpr":"71600","acml_vol":"0"}}"#),
+        ("kis", r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"005930","stck_prpr":"72000.00","stck_oprc":"71900","stck_hgpr":"72400","stck_lwpr":"71600","acml_vol":"0"}}"#),
         ("kiwoom", r#"{"return_code":0,"stk_cd":"005930","cur_prc":"72000.00","open_pric":"71900","high_pric":"72400","low_pric":"71600","trde_qty":"0"}"#),
         ("ls", r#"{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","hname":"synthetic","price":72000,"volume":0}}"#),
         ("db", r#"{"rsp_cd":"00000","Out":{"Prpr":"72000.00","Oprc":"71900","Hprc":"72400","Lprc":"71600","Sdpr":"70100"}}"#),
@@ -123,6 +123,7 @@ fn toss_symbol_selection_is_exact_and_unambiguous() {
 #[test]
 fn request_symbol_mismatch_and_invalid_market_context_are_errors() {
     for (id, payload) in [
+        ("kis", r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"000660","stck_prpr":"10"}}"#),
         ("kiwoom", r#"{"stk_cd":"000660","cur_prc":"10"}"#),
         ("ls", r#"{"rsp_cd":"00000","t1102OutBlock":{"shcode":"000660","price":10}}"#),
     ] {
@@ -335,4 +336,26 @@ fn db_root_status_is_required_and_exact() {
         let err = decode(Broker::Db, "005930", Venue::Krx, payload).unwrap_err();
         assert_eq!((err.field, err.kind), ("rsp_cd", kind), "{payload}");
     }
+}
+
+#[test]
+fn kis_short_code_cannot_be_rewritten_or_hidden_by_a_root_match() {
+    for (value, kind) in [
+        (r#""""#, DecodeKind::AmbiguousSymbol),
+        (r#""A005930""#, DecodeKind::AmbiguousSymbol),
+        (r#""005930 ""#, DecodeKind::AmbiguousSymbol),
+        ("5930", DecodeKind::InvalidField),
+        ("null", DecodeKind::InvalidField),
+        ("false", DecodeKind::InvalidField),
+    ] {
+        let payload = format!(
+            r#"{{"rt_cd":"0","stck_shrn_iscd":"005930","output":{{"stck_shrn_iscd":{value},"stck_prpr":"0"}}}}"#
+        );
+        let err = decode(Broker::Kis, "005930", Venue::Krx, &payload).unwrap_err();
+        assert_eq!(err.field, "stck_shrn_iscd");
+        assert_eq!(err.kind, kind);
+    }
+    let payload = r#"{"rt_cd":"0","output":{"stck_shrn_iscd":"0101N0","stck_prpr":"0.00"}}"#;
+    let ticker = decode(Broker::Kis, "0101N0", Venue::Krx, payload).unwrap();
+    assert_eq!(ticker.input().symbol, "0101N0");
 }

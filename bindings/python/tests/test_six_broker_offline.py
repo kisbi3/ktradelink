@@ -11,7 +11,8 @@ from ktradelink._native import decode_ticker_candidate
 from ktradelink.models import Ticker
 
 SYNTHETIC = {
-    "kis": {"rt_cd": "0", "output": {"stck_prpr": "72000.00", "stck_oprc": "71000",
+    "kis": {"rt_cd": "0", "output": {"stck_shrn_iscd": "005930",
+                                   "stck_prpr": "72000.00", "stck_oprc": "71000",
                                    "stck_hgpr": "72500", "stck_lwpr": "70500",
                                    "acml_vol": "0"}},
     "kiwoom": {"return_code": 0, "stk_cd": "005930", "cur_prc": "72000.00",
@@ -250,3 +251,13 @@ def test_exact_maximum_json_bytes_and_one_byte_too_many() -> None:
     assert decode_ticker_candidate("kis", "005930", "KRX", exactly).last == Decimal("10")
     with pytest.raises(ValueError, match=r"^payload: OversizedInput$"):
         decode_ticker_candidate("kis", "005930", "KRX", exactly + " ")
+
+
+@pytest.mark.parametrize(("echo", "kind"), [
+    ("000660", "AmbiguousSymbol"), ("", "AmbiguousSymbol"),
+    (None, "InvalidField"), (5930, "InvalidField"),
+])
+def test_kis_short_code_if_present_must_match(echo, kind):
+    payload = json.dumps({"rt_cd": "0", "output": {"stck_shrn_iscd": echo, "stck_prpr": "0"}})
+    with pytest.raises(ValueError, match=rf"^stck_shrn_iscd: {kind}$"):
+        decode_ticker_candidate("kis", "005930", "KRX", payload)
