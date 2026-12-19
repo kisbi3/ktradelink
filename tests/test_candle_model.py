@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import zoneinfo
 from dataclasses import FrozenInstanceError, fields, replace
 from decimal import Decimal
 from pathlib import Path
@@ -83,11 +84,31 @@ def test_anchor_requires_integer_not_bool(bad: object) -> None:
 
 @pytest.mark.parametrize(
     "bad", [None, 20261028, "20261028", "2026-2-01", "2026-02-29",
-            "2026-10-28T00:00:00", "2026-10-28\n", "2026-13-01", "0001-01-01"],
+            "2026-10-28T00:00:00", "2026-10-28\n", "2026-13-01", "2026-W44-3"],
 )
 def test_invalid_session_date(bad: object) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^session_date"):
         example_candle(session_date=bad)
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "1969-12-31", "1970-01-01"])
+@pytest.mark.parametrize("timestamp", [0, -32_400_000])
+def test_pre_epoch_session_rejected_before_timestamp(day, timestamp):
+    with pytest.raises(ValueError, match="^session_date must be 1970-01-02"):
+        example_candle(session_date=day, timestamp=timestamp)
+
+
+def test_first_nonnegative_seoul_midnight_uses_packaged_tzdata():
+    original = zoneinfo.TZPATH
+    try:
+        zoneinfo.reset_tzpath(())
+        zoneinfo.ZoneInfo.clear_cache()
+        bar = example_candle(session_date="1970-01-02", timestamp=54_000_000)
+        assert bar.timestamp == 54_000_000
+        assert example_candle().timestamp == 1_793_113_200_000
+    finally:
+        zoneinfo.reset_tzpath(original)
+        zoneinfo.ZoneInfo.clear_cache()
 
 
 def test_anchor_is_kst_midnight_not_utc_midnight() -> None:

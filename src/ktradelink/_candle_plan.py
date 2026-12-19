@@ -9,11 +9,10 @@ planned for ``timeframe="1d"``, ``venue="KRX"``, ``session="regular"``:
   candles as KRX+NXT integrated (G-V1).
 - Meritz ``/market/v1/candles/days`` ``J`` includes the after-market (G-V3).
 
-No OAuth exchange, secrets, HTTP client, transport wiring, automatic
-pagination, Rust candle decoder or public ``fetch_ohlcv`` exists here.
+Only caller-supplied JSON reaches the optional Rust decoder (ADR 0020).
+There is no authentication, HTTP, pagination or public ``fetch_ohlcv``.
 """
 
-import datetime as dt
 import json
 from dataclasses import dataclass
 
@@ -26,6 +25,7 @@ from ktradelink._request_plan import (
     authentication_requirements,
 )
 from ktradelink.models import Candle
+from ktradelink.models.candle import _session_day
 
 #: Uncompressed maximum row count documented by LS OpenAPI t8451.
 LS_DAILY_CANDLE_MAX_LIMIT = 500
@@ -61,15 +61,13 @@ class DailyCandleRequestPlan:
 
 def _checked_iso_date(name: str, value: object) -> tuple[str, str]:
     """Validate canonical ``YYYY-MM-DD`` and return ``(YYYY-MM-DD, YYYYMMDD)``."""
-    if type(value) is not str or len(value) != 10 or not value.isascii():
+    if type(value) is not str:
         raise QuotePlanUnavailable(f"{name} must be a canonical YYYY-MM-DD string")
     try:
-        parsed = dt.date.fromisoformat(value)
+        _session_day(value)
     except ValueError as exc:
-        raise QuotePlanUnavailable(f"{name} must be a valid calendar date") from exc
-    if parsed.isoformat() != value:
-        raise QuotePlanUnavailable(f"{name} must be canonical YYYY-MM-DD")
-    return value, parsed.strftime("%Y%m%d")
+        raise QuotePlanUnavailable(f"{name} must be YYYY-MM-DD on or after 1970-01-02") from exc
+    return value, value.replace("-", "")
 
 
 def plan_daily_candle_request(
@@ -235,9 +233,10 @@ def plan_daily_candle_request(
 def decode_offline_daily_candle_response(
     plan: DailyCandleRequestPlan, *, http_status: int, json_text: str,
 ) -> tuple[Candle, ...]:
-    """Test-only status gate -> native daily candle decoder -> tuple[Candle, ...].
+    """Decode one synthetic page and reject any row outside the supplied plan.
 
-    Nothing is sent. Never log the body; it may hold sensitive data.
+    Boundary dates are admissible. An empty page does not establish that
+    the interval is complete. Nothing is sent and no rows are filtered.
     """
     if type(plan) is not DailyCandleRequestPlan:
         raise QuotePlanUnavailable("Invalid offline daily candle plan")
@@ -261,6 +260,24 @@ def decode_offline_daily_candle_response(
         raise OfflineResponseRejected("Offline response body must be JSON text")
     from ktradelink._native import decode_daily_candles_candidate
 
-    return decode_daily_candles_candidate(
+    bars = decode_daily_candles_candidate(
         plan.broker, plan.symbol, plan.venue, plan.adjustment, json_text
     )
+    # The native decoder has no since/until/limit arguments. Enforce those
+    # constraints here without turning a mismatched page into partial data.
+    if plan.limit is not None and len(bars) > plan.limit:
+        raise OfflineResponseRejected("Daily candle page exceeds requested limit")
+    previous_date = None
+    for bar in bars:
+        if (type(bar) is not Candle or bar.symbol != plan.symbol or bar.broker != plan.broker
+                or bar.venue != plan.venue or bar.timeframe != plan.timeframe
+                or bar.session != plan.session or bar.adjustment != plan.adjustment):
+            raise OfflineResponseRejected("Daily candle does not match request context")
+        # Both sides are validated canonical YYYY-MM-DD session labels.
+        if (bar.session_date > plan.until
+                or (plan.since is not None and bar.session_date < plan.since)):
+            raise OfflineResponseRejected("Daily candle outside requested date range")
+        if previous_date is not None and bar.session_date <= previous_date:
+            raise OfflineResponseRejected("Daily candle dates must be strictly increasing")
+        previous_date = bar.session_date
+    return bars

@@ -88,7 +88,9 @@ impl CoreCandle {
             input.venue,
             input.scope_description.as_deref(),
         )?;
-        if !is_valid_iso_date(&input.session_date) {
+        // The public model requires nonnegative UTC milliseconds. The first
+        // midnight in Asia/Seoul after the Unix epoch is 1970-01-02.
+        if !is_valid_iso_date(&input.session_date) || input.session_date.as_str() < "1970-01-02" {
             return Err(CoreError { field: "session_date", kind: ErrorKind::InvalidDate });
         }
         let within = |value: &Price| {

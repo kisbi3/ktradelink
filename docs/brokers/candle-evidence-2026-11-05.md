@@ -4,8 +4,9 @@
   intervals, plus year where a broker documents it. Brokers: KIS, Kiwoom
   REST, LS, DB, Toss and Meritz. The Shinhan comparison stays separate.
 - **Status:** publisher-documentation audit only. **Nothing here is live- or
-  paper-verified.** No KTradeLink candle decoder or request plan exists, and
-  this file does not authorize one.
+  paper-verified.** The original audit predates the
+  [offline planner and decoder](../usage/offline-daily-candles.md).
+  A 2026-12-12 recheck for the three candidate routes appears below.
 - **No broker API request was sent.** No token, credential, account, MAC
   value or order was used. Only public documentation pages, publisher JSON
   documentation endpoints and public Git repositories were fetched.
@@ -1409,3 +1410,27 @@ written. Broker tags are in brackets.
   - bound inclusivity;
   - whether equity minute rows can be sentinels.
 - Holiday, suspended-trading and partial-session behaviour on every route.
+
+## Daily page validation recheck, 2026-12-12 KST
+
+- Kiwoom [ka10081 example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/차트/get_domestic_stock_daily_chart.py)
+  at `9234fda16a6631588e210a608cabf66186dc40ef`, blob
+  `c6ec6b33393b1f45e98e7cfbb2db5699e4239b53`. The example still uses
+  `base_dt` as the reference date and `upd_stkpc_tp` as an explicit input.
+- LS [t8451 public guide](https://openapi.ls-sec.co.kr/guide/api/afda5e31-3414-4463-8f89-035b59cc170d?type=rest&api=12320341-ad85-429a-90bd-5b3771c5e89f)
+  returned 30,576 bytes, SHA-256
+  `445482b6bdc1369d73d4872779245de76f165c499ff698984dbc7519bcb9587e`
+  (matches the L5 prefix above). The example has an object
+  `t8451OutBlock` with `shcode` and a distinct array `t8451OutBlock1`.
+  The offline decoder allows omitted summary metadata but rejects a
+  malformed summary. No immutable guide revision was identified.
+- DB [CHARTDAY SDK](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/dbsec_sdk/apis/kr_chart/endpoints.py#L158-L209)
+  at `564b5100b80a3a785468b77ee8c0557f6edcfdeb`, blob
+  `0b80a958e7c97e73bf2f4430b1550625fe3ab204` (D1), still uses explicit
+  `InputDate1` and `InputDate2` labels.
+
+The private SDK rejects rows strictly outside the supplied dates and pages
+above the requested count. Admitting equal dates as possible labels does
+not establish whether either endpoint is inclusive on an actual gateway.
+No claim of complete history, venue coverage or verified session semantics
+follows. Only public documentation was retrieved.

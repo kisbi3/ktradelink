@@ -60,6 +60,32 @@ fn ls_daily_candles_accept_int_and_string_and_check_shcode() {
 }
 
 #[test]
+fn ls_optional_summary_must_be_an_object_and_cannot_hide_a_wrong_echo() {
+    let decode = |text: &str| {
+        decode_daily_candles_candidate(
+            Broker::Ls, "005930", Venue::Krx, Adjustment::Raw, text,
+        )
+    };
+    let empty = r#"{"rsp_cd":"00000","t8451OutBlock1":[]}"#;
+    assert!(decode(empty).unwrap().is_empty());
+    let with_summary = |summary: &str| {
+        let text = format!(
+            r#"{{"rsp_cd":"00000","t8451OutBlock":{summary},"t8451OutBlock1":[]}}"#
+        );
+        decode(&text)
+    };
+    assert!(with_summary("{}").unwrap().is_empty());
+    for value in ["null", "false", "0", r#""005930""#, r#"[{"shcode":"000660"}]"#] {
+        let err = with_summary(value).unwrap_err();
+        assert_eq!(err.field, "t8451OutBlock");
+        assert_eq!(err.kind, DecodeKind::InvalidEnvelope);
+    }
+    for value in [r#"{"shcode":null}"#, r#"{"shcode":5930}"#, r#"{"shcode":"000660"}"#] {
+        assert_eq!(with_summary(value).unwrap_err().field, "shcode");
+    }
+}
+
+#[test]
 fn db_daily_candles_decode_alphanumeric_and_reject_blank_volume() {
     let bars = decode_daily_candles_candidate(
         Broker::Db, "0000D0", Venue::Krx, Adjustment::Adjusted, DB_PAYLOAD,
