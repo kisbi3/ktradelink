@@ -86,6 +86,54 @@ def _misdirect(monkeypatch, stage):
 
 @pytest.mark.parametrize("broker", BROKERS)
 @pytest.mark.parametrize("stage", ["token", "quote"])
+def test_conflicting_lengths_cannot_publish_token_or_price(monkeypatch, broker, stage):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    exchanges = [response(TOKENS[broker])]
+    if stage == "quote":
+        exchanges.append(response(QUOTES[broker]))
+    invalid = exchanges[-1].getresponse.return_value
+    size = len(invalid.read.return_value)
+    invalid.getheaders.return_value = [
+        ("Content-Length", str(size)), ("content-length", str(size + 1)),
+    ]
+    factory = serve(monkeypatch, *exchanges)
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(kt.TransportError, match="response_body_read_failed") as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.stage == stage
+        assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        assert scope.status(broker).token_reusable is (stage == "quote")
+    invalid.read.assert_not_called()
+    assert factory.call_count == len(exchanges)
+
+
+@pytest.mark.parametrize(("broker", "status", "payload", "error", "reason", "reusable"), [
+    ("meritz", 500, {"rsp_cd": "EGW00123"}, kt.BrokerUnavailable, "http_server_error", True),
+    ("kis", 200, {"rt_cd": "1", "msg_cd": "EGW00123"}, kt.TransportError,
+     "response_body_read_failed", True),
+    ("ls", 401, {}, kt.AuthenticationError, "http_unauthorized", False),
+])
+def test_only_status_can_reject_a_lease_when_body_is_ambiguous(
+    monkeypatch, broker, status, payload, error, reason, reusable,
+):
+    monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    quote = connection(status, body(payload))
+    invalid = quote.getresponse.return_value
+    invalid.getheaders.return_value = [("Content-Length", "invalid")]
+    factory = serve(monkeypatch, response(TOKENS[broker]), quote)
+    with BrokerEngine(environment="live") as scope:
+        add(scope, broker)
+        with pytest.raises(error, match=reason) as caught:
+            scope.fetch_ticker(broker, SYMBOL)
+        assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+        assert scope.status(broker).token_reusable is reusable
+    invalid.read.assert_not_called()
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+@pytest.mark.parametrize("stage", ["token", "quote"])
 def test_response_must_belong_to_the_exact_send(monkeypatch, broker, stage):
     """A different request can have the same credentials, route and attested response."""
     _misdirect(monkeypatch, stage)
