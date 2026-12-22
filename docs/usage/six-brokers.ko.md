@@ -30,7 +30,8 @@ for broker in ("kis", "kiwoom", "ls", "db", "toss", "meritz"):
 | 메리츠증권 | 가능 | 후보, 명시적 단말 정보 필요 | 공식 모의계좌 미제공 |
 
 ‘후보’는 공식 자료를 근거로 코드를 구현하고 가짜 응답으로 검사한 단계입니다.
-실제 접속은 검증하지 않았습니다. [공식 모의투자 사전 점검](paper-smoke.md)과
+실제 접속은 [키움 모의투자 조회 몇 건](../brokers/kiwoom-paper-reads-2026-12-22.md)만
+확인했습니다. [공식 모의투자 사전 점검](paper-smoke.md)과
 [증권사별 근거](../brokers/paper-readiness-2026-12-19.md)를 참고하세요.
 일반 `ktradelink.connect`는 모의 경로가 없으면 중단합니다. 로컬 재생이나
 실전 서버로 자동 전환하지 않습니다.

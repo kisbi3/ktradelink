@@ -129,17 +129,29 @@ _KIWOOM_TOKEN_CODES = {
 }
 
 
+_KIWOOM_ISSUED_FIELDS = frozenset({"token", "token_type", "expires_dt"})
+_KIWOOM_TOKEN_FIELDS = _KIWOOM_ISSUED_FIELDS | {"return_code", "return_msg"}
+
+
 def classify_token_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision | None:
-    """Recognize only unambiguous failure envelopes, never parse message text.
+    """Recognize only unambiguous failure envelopes, never expose message text.
 
     These are conditional classifications, not claims that a token endpoint
     will return HTTP 200 or these fields. See auth-failures-2026-12-19.md.
+    The wrapped 8030 rule follows a sanitized paper status, ``2[8030]``, seen
+    on 2026-12-22. Its JSON type and field set are unknown, so requiring an
+    integer and empty token fields is a conservative rule tested offline.
     """
-    if broker == "kiwoom" and root.keys() <= {"return_code", "return_msg"}:
+    if broker == "kiwoom":
         code = root.get("return_code")
-        if type(code) is int:
+        if type(code) is not int or not root.keys() <= _KIWOOM_TOKEN_FIELDS:
+            return None
+        if code == 2 and kiwoom_rest_marker(root.get("return_msg")) == "8030":
+            if all(root.get(key) in ("", None) for key in _KIWOOM_ISSUED_FIELDS):
+                return _KIWOOM_BODY_CODES[8030]
+        if root.keys().isdisjoint(_KIWOOM_ISSUED_FIELDS):
             return _KIWOOM_TOKEN_CODES.get(code)
     if broker == "kis" and root.keys() <= {"rt_cd", "msg_cd", "msg1"}:
         if root.get("rt_cd") == "1" and root.get("msg_cd") == "MCA00124":

@@ -86,8 +86,9 @@ through HTTP 429/401/403 alone:
 
 ## Not verified (stated limits)
 
-- **Nothing here is live- or paper-verified.** All tests use synthetic
-  mocked-HTTPS responses.
+- **No quote mapping here is live- or paper-verified.** All tests use synthetic
+  mocked-HTTPS responses. The Kiwoom token route has its own table in
+  [token failures](../brokers/auth-failures-2026-12-19.md).
 - Whether KIS returns `EGW00201`, `EGW00123` or `MCA00124` on HTTP 200 or
   on a non-200 status (403/500) in production/paper is not verified (G-E2).
   If a gateway returns them on a non-200 status, the existing HTTP-status

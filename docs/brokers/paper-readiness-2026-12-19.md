@@ -3,7 +3,8 @@
 Scope is offline KR equity market data for #17. The private
 [readiness check](../../src/ktradelink/_paper.py) uses no keys or accounts.
 The readiness check adds no route to the public client or transport.
-No paper or live gateway has been verified. Any future authenticated check
+No live gateway has been verified. [Kiwoom paper reads](kiwoom-paper-reads-2026-12-22.md)
+on 2026-12-22 are the only gateway evidence and postdate this check. Any future authenticated check
 needs separate approval for the broker, environment and operations.
 
 | Broker | Ticker | Order book | Daily | Paper REST decision |
@@ -99,7 +100,8 @@ retains historical observations and contradictions.
   separate enrollment. No immutable page revision was shown. See the
   [per-TR records](market-data-controls-2026-12-19.md) and
   [regular daily evidence](daily-regular-ohlcv-2026-12-12.md) for the
-  adjusted ka11081 path. Per-key and per-TR acceptance remain untested.
+  adjusted ka11081 path. One paper key was later accepted for the three
+  [listed reads](kiwoom-paper-reads-2026-12-22.md). Other keys remain untested.
 - Toss [OpenAPI 1.2.32](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json)
   lists one server. The absence of a documented paper route leaves the
   check blocked. Meritz explicitly excludes mock trading in its

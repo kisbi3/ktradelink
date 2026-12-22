@@ -149,6 +149,9 @@ SDK는 한 클라이언트의 요청 간격을 제한하고 인증과 시세 조
 키움은 `return_code`에 일반 코드 3을 넣고 실제 코드를 `return_msg` 안에
 `[8030:...]`처럼 적기도 합니다([공식 클라이언트](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L8-L11)).
 이때는 첫 번째 대괄호의 숫자만 덧붙여 `native=3[8030]`으로 표시합니다.
+토큰 발급이 `native=2[8030]`으로 실패하면 `next` 값과 관계없이 실전용 키를
+모의 서버에 보냈을 가능성이 큽니다([확인 기록](../brokers/kiwoom-paper-reads-2026-12-22.md)).
+모의투자 App Key 관리 탭에서 받은 키인지 확인하세요.
 메시지와 응답 본문은 출력하지 않습니다. `check_broker_status`가 나오면
 해당 코드와 증권사 공지를 확인하세요. `check_response_source`가 나오면
 요청 경로와 응답 형식을 확인하세요. 어느 경우에도 자동 재시도하지 않습니다.

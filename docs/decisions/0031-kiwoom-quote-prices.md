@@ -38,4 +38,5 @@ uses magnitude for direction-marked prices, including
 Neither ka10001 nor ka10004 has its own signed nonzero example. Applying
 this rule to both is an inference. During the first separately authorized
 Kiwoom paper read, compare the magnitude with the broker's displayed price.
-No gateway behavior has been verified.
+Later [paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md) decoded plausible
+prices, but recorded neither raw signs nor a ticker or book screen comparison.

@@ -13,8 +13,9 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > [`load_markets`](docs/usage/market-data-controls.md) provides active Toss
 > listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom. All four are
-> `documented_candidate` and tested only with
-> mocked HTTPS. Live and paper gateways remain unverified. Network access is
+> `documented_candidate` and tested with mocked HTTPS. The only gateway
+> evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md).
+> Every live gateway and all other brokers remain unverified. Network access is
 > off by default. No account, order or streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the

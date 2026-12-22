@@ -1,8 +1,9 @@
 # Experimental `fetch_ticker` (KIS, Kiwoom, LS, DB, Toss, Meritz)
 
 > **Experimental and unverified.** `fetch_ticker` is built from publisher
-> documentation and examples and tested only against mocked HTTPS. It has
-> **never** been run against a live or paper gateway. Its capability state is
+> documentation and examples and tested against mocked HTTPS. Kiwoom paper has
+> answered [a few reads](../brokers/kiwoom-paper-reads-2026-12-22.md). No live gateway and no other
+> broker has been tried. Its capability state is
 > `documented_candidate`, not `supported`. Merging it authorised no live run.
 > Use your own app key, on your own machine, at your own risk.
 
@@ -145,7 +146,8 @@ uses local intervals and cannot guarantee the broker’s changing quota.
 
 ## What is not verified
 
-Everything about the real gateways: whether they accept these exact
+Except for the [Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md),
+everything about the real gateways: whether they accept these exact
 requests, the KIS expiry time zone, the full set of status codes, rate
 limits, agreement with Kiwoom's displayed prices, and KRX provenance.
 See the [2026-11-05 ledger](../brokers/live-auth-transport-gates-2026-11-05.md).

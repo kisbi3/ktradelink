@@ -2,6 +2,8 @@
 
 Reviewed 2026-12-19 KST for #17. Offline policy and synthetic tests only.
 No token, account, quote or order request was sent to a broker.
+The wrapped Kiwoom row below was added after an authorized
+[paper read on 2026-12-22](kiwoom-paper-reads-2026-12-22.md).
 
 ## Evidence and limits
 
@@ -29,6 +31,7 @@ application registration and credentials before deciding how to proceed.
 | --- | --- | --- | --- |
 | KIS | `rt_cd="1"`, `msg_cd="MCA00124"` | AuthenticationError | broker_environment_mismatch |
 | Kiwoom | `return_code` 8030 or 8031 | AuthenticationError | broker_environment_mismatch |
+| Kiwoom | Integer `return_code` 2 and `[8030:` as the first marker in `return_msg` | AuthenticationError | broker_environment_mismatch |
 | Kiwoom | 8001, 8002 or 8020 | AuthenticationError | broker_credentials_rejected |
 | Kiwoom | 8040 or 8050 | AuthenticationError | broker_device_authentication_failed |
 | Kiwoom | 8010 | PermissionDenied | broker_ip_mismatch |
@@ -36,8 +39,11 @@ application registration and credentials before deciding how to proceed.
 | Kiwoom | 8104 | UnsupportedCapability | broker_paper_route_unsupported |
 
 Kiwoom codes must be JSON integers. Only the broker's optional message
-field (`return_msg` or `msg1`) may accompany those fields. Text is never
-searched. A malformed failure, mixed success and error, or unknown failure
+field (`return_msg` or `msg1`) may accompany those fields. Text is searched
+only for the wrapped Kiwoom row, using the [ADR 0017 marker](../decisions/0017-broker-body-error-mapping.md).
+That row also tolerates `token`, `token_type` and `expires_dt` when each is an
+empty string or null. This is a conservative SDK rule tested offline. The
+paper read did not establish the JSON type or field set. Other wrapped codes stay schema errors. A malformed failure, mixed success and error, or unknown failure
 remains a schema error. KIS gateway status fields on a token success are
 rejected. Non-200 status handling and ADR 0017 quote mappings are unchanged,
 including Kiwoom 8031 invalidating the matching rejected quote lease.
