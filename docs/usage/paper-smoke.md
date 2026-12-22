@@ -113,6 +113,9 @@ SDK는 한 클라이언트의 요청 간격을 제한하고 인증과 시세 조
 실패한 요청의 응답을 받으면 이 도구에만 `http=500`처럼 HTTP 상태가 표시됩니다.
 응답 최상위의 `msg_cd`, `return_code`, `error_code` 중 해당 증권사에서
 사용하는 짧은 코드가 하나이고 인증 정보와 겹치지 않으면 `native`도 표시합니다.
+키움은 `return_code`에 일반 코드 3을 넣고 실제 코드를 `return_msg` 안에
+`[8030:...]`처럼 적기도 합니다([공식 클라이언트](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L8-L11)).
+이때는 첫 번째 대괄호의 숫자만 덧붙여 `native=3[8030]`으로 표시합니다.
 메시지와 응답 본문은 출력하지 않습니다. `check_broker_status`가 나오면
 해당 코드와 증권사 공지를 확인하세요. `check_response_source`가 나오면
 요청 경로와 응답 형식을 확인하세요. 어느 경우에도 자동 재시도하지 않습니다.

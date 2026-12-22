@@ -73,6 +73,12 @@ def kis_quote_failure(code: object) -> BodyErrorDecision | None:
 _KIWOOM_REST_MARKER = re.compile(r"\[([0-9]{3,5}):")
 
 
+def kiwoom_rest_marker(message: object) -> str | None:
+    """Digits of the first ``[NNNN:`` marker in ``return_msg``, never its text."""
+    marker = _KIWOOM_REST_MARKER.search(message) if type(message) is str else None
+    return None if marker is None else marker[1]
+
+
 def classify_quote_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision:
@@ -87,11 +93,8 @@ def classify_quote_body_error(
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is int:  # excludes bool
-            message = root.get("return_msg")
-            if code == 3 and type(message) is str:
-                marker = _KIWOOM_REST_MARKER.search(message)
-                if marker is not None and marker[1] == "8005":
-                    return _KIWOOM_BODY_CODES[8005]
+            if code == 3 and kiwoom_rest_marker(root.get("return_msg")) == "8005":
+                return _KIWOOM_BODY_CODES[8005]
             return _KIWOOM_BODY_CODES.get(code, _DEFAULT_REJECTION)
         return _DEFAULT_REJECTION
     if broker == "meritz" and root.keys() <= {"rsp_cd", "rsp_msg"}:

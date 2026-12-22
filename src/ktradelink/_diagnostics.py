@@ -24,6 +24,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from ktradelink._error_codes import kiwoom_rest_marker
 from ktradelink._wire_json import parse_wire_json
 
 MAX_SHAPE_LINES = 200
@@ -152,7 +153,13 @@ def _code(value: object, secrets: tuple[str, ...]) -> str | None:
 
 
 def paper_code(broker: str, body: bytes, secrets: tuple[str, ...]) -> str | None:
-    """Operator only. Accept one root code, never a message or nested field."""
+    """Operator only. Accept one root code, never a message or nested field.
+
+    A failed Kiwoom response can carry a generic ``return_code`` with the
+    specific code inside ``return_msg`` as ``[8030:...]``. Append only those
+    digits, as ``3[8030]``. This is display only and never selects an error
+    class, a token eviction or a retry (ADR 0017).
+    """
     payload, problem = _parse(body)
     if problem is not None or type(payload) is not dict:
         return None
@@ -163,7 +170,13 @@ def paper_code(broker: str, body: bytes, secrets: tuple[str, ...]) -> str | None
     tokens = tuple(payload[key] for key in ("access_token", "token")
                    if type(payload.get(key)) is str and payload[key])
     value = _code(codes[0], secrets + tokens)
-    return value if value is not None and _PAPER_CODE.fullmatch(value) else None
+    if value is None or not _PAPER_CODE.fullmatch(value):
+        return None
+    if broker == "kiwoom" and value.strip("-0"):
+        marker = kiwoom_rest_marker(payload.get("return_msg"))
+        if marker is not None and marker != value and not _contains_secret(marker, secrets + tokens):
+            return f"{value}[{marker}]"
+    return value
 
 
 @dataclass(slots=True, repr=False)

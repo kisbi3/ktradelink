@@ -357,6 +357,19 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
     ("kiwoom", "quote", 200, {"return_code": 8999, "return_msg": "PRIVATE"},
      "quote_status_not_success", "8999"),
     ("kiwoom", "token", 403, {"return_code": 8005}, "http_forbidden", "8005"),
+    ("kiwoom", "quote", 200, {"return_code": 3, "return_msg": "PRIVATE[8030:PRIVATE] [8005:x]"},
+     "quote_status_not_success", "3[8030]"),
+    ("kiwoom", "quote", 200, {"return_code": 3, "return_msg": "PRIVATE[8005:PRIVATE]"},
+     "broker_token_rejected", "3[8005]"),
+    ("kiwoom", "token", 200, {"return_code": 3, "return_msg": "[8001:PRIVATE]"},
+     "token_response_invalid_or_unverified", "3[8001]"),
+    ("kiwoom", "quote", 500, {"return_code": "3", "return_msg": "[8030:PRIVATE]"},
+     "http_server_error", "3[8030]"),
+    ("kiwoom", "quote", 500, {"return_code": 8030, "return_msg": "[8030:PRIVATE]"},
+     "http_server_error", "8030"),
+    ("kiwoom", "quote", 500, {"return_msg": "[8030:PRIVATE]"}, "http_server_error", None),
+    ("kis", "quote", 500, {"msg_cd": "EGW00201", "return_msg": "[8030:PRIVATE]"},
+     "http_server_error", "EGW00201"),
     ("kis", "quote", 200, {}, "quote_status_missing", None),
     ("kis", "quote", 502, b"PRIVATE", "http_server_error", None),
     ("kis", "quote", 500, {"msg_cd": "PRIVATE"}, "http_server_error", None),
@@ -397,10 +410,32 @@ def test_operator_status_is_bounded_and_private(
     assert f"http={status}" in output
     assert ("native=" in output) is (code is not None)
     if code is not None:
-        assert f"native={code}" in output
+        assert output.rstrip().endswith(f"native={code}")
     for secret in ("PRIVATE", "ABC12345", "XYZ54321", "TOK12345"):
         assert secret not in output.upper()
     assert factory.call_count == len(attempts)
+
+
+@pytest.mark.parametrize("message", [
+    None, 8030, ["[8030:x]"], "8030", "CODE=8030", "[8030]", "[80300000:x]", "[８０３０:x]", "[80 30:x]",
+])
+def test_unrecognised_kiwoom_message_adds_nothing(message):
+    import json
+
+    from ktradelink._diagnostics import paper_code
+
+    body = json.dumps({"return_code": 3, "return_msg": message}).encode()
+    assert paper_code("kiwoom", body, ("secret",)) == "3"
+
+
+@pytest.mark.parametrize("code,secrets", [(0, ("secret",)), ("0000", ("secret",)), (3, ("8030",))])
+def test_kiwoom_marker_needs_a_failure_and_no_secret_overlap(code, secrets):
+    import json
+
+    from ktradelink._diagnostics import paper_code
+
+    body = json.dumps({"return_code": code, "return_msg": "[8030:x]"}).encode()
+    assert paper_code("kiwoom", body, secrets) == str(code)
 
 
 @pytest.mark.parametrize("drift", ["legacy_query", "missing_headers", "wrong_customer"])
