@@ -157,7 +157,8 @@ def paper_code(broker: str, body: bytes, secrets: tuple[str, ...]) -> str | None
 
     A failed Kiwoom response can carry a generic ``return_code`` with the
     specific code inside ``return_msg`` as ``[8030:...]``. Append only those
-    digits, as ``3[8030]``. This is display only and never selects an error
+    digits, as ``3[8030]``, and only if the joined text repeats no secret.
+    This is display only and never selects an error
     class, a token eviction or a retry (ADR 0017).
     """
     payload, problem = _parse(body)
@@ -172,10 +173,11 @@ def paper_code(broker: str, body: bytes, secrets: tuple[str, ...]) -> str | None
     value = _code(codes[0], secrets + tokens)
     if value is None or not _PAPER_CODE.fullmatch(value):
         return None
-    if broker == "kiwoom" and value.strip("-0"):
+    if broker == "kiwoom" and "return_code" in payload and value.strip("-0"):
         marker = kiwoom_rest_marker(payload.get("return_msg"))
-        if marker is not None and marker != value and not _contains_secret(marker, secrets + tokens):
-            return f"{value}[{marker}]"
+        joined = f"{value}[{marker}]"
+        if marker is not None and marker != value and not _contains_secret(joined, secrets + tokens):
+            return joined
     return value
 
 

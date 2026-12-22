@@ -11,10 +11,10 @@ from decimal import Decimal
 from typing import Never
 
 import ktradelink as kt
-from ktradelink._diagnostics import PaperStatus
+from ktradelink._diagnostics import PaperStatus, _contains_secret
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._paper import paper_profile
-from ktradelink._public_client import _book_decoder_preflight, _decoder_preflight
+from ktradelink._public_client import _book_decoder_preflight, _decoder_preflight, _now_ms
 from ktradelink._request_plan import (
     QuoteRequestPlan,
     authentication_requirements,
@@ -143,10 +143,28 @@ def _credentials() -> kt.Credentials:
     return kt.Credentials(key, secret)
 
 
-def _prices(**values: Decimal | None) -> str:
-    return "price " + " ".join(
-        f"{name}={'none' if value is None else format(value, 'f')}" for name, value in values.items()
-    )
+def _prices(client: kt.BrokerClient, credentials: kt.Credentials,
+            **values: Decimal | None) -> str:
+    """Format accepted prices, or hide them all if any could repeat a secret.
+
+    Call before the engine closes, while the bearer this run used is cached.
+    """
+    hidden = "price hidden=credential_overlap"
+    try:
+        lease = client._cache.get(client._provider, client._identity,
+                                  now_ms=_now_ms("quote"), min_remaining_ms=0)
+        secrets = (credentials._pair.client_key, credentials._pair.client_secret, lease.access_token)
+        texts = {name: "none" if value is None else format(value, "f")
+                 for name, value in values.items()}
+        line = "price " + " ".join(f"{name}={text}" for name, text in texts.items())
+        # A long value inside a secret covers one that lost its sign or zeros.
+        if _contains_secret(line, secrets) or any(
+            len(text) >= 8 and text in secret for text in texts.values() for secret in secrets
+        ):
+            return hidden
+        return line
+    except Exception:
+        return hidden  # Unknown bearer: nothing to compare with.
 
 
 def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
@@ -182,7 +200,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
             allow_network=True, accept_unverified=True,
         )
         method = "fetch_order_book" if book else "fetch_ticker"
-        engine._client(broker, method)._transport._paper_status = status
+        client = engine._client(broker, method)
+        client._transport._paper_status = status
         if book:
             snapshot = engine.fetch_order_book(broker, "005930", venue="KRX", limit=1)
             if (type(snapshot) is not OrderBook
@@ -192,18 +211,20 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
                 return 1
             print(f"passed broker={broker} environment=paper book_contract=ok")
             if show:
-                print(_prices(best_bid=snapshot.bids[0].price, best_ask=snapshot.asks[0].price))
+                print(_prices(client, credentials, best_bid=snapshot.bids[0].price,
+                              best_ask=snapshot.asks[0].price))
             return 0
         quote = engine.fetch_ticker(broker, "005930", venue="KRX")
-    if (type(quote) is not Ticker
-            or (quote.broker, quote.symbol, quote.venue) != (broker, "005930", "KRX")
-            or type(quote.last) is not Decimal or not quote.last.is_finite() or quote.last <= 0):
-        print("failed ticker_contract")
-        return 1
-    print(f"passed broker={broker} environment=paper ticker_contract=ok")
-    if show:
-        print(_prices(last=quote.last, open=quote.open, high=quote.high, low=quote.low))
-    return 0
+        if (type(quote) is not Ticker
+                or (quote.broker, quote.symbol, quote.venue) != (broker, "005930", "KRX")
+                or type(quote.last) is not Decimal or not quote.last.is_finite() or quote.last <= 0):
+            print("failed ticker_contract")
+            return 1
+        print(f"passed broker={broker} environment=paper ticker_contract=ok")
+        if show:
+            print(_prices(client, credentials, last=quote.last, open=quote.open,
+                          high=quote.high, low=quote.low))
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

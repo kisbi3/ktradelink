@@ -154,7 +154,8 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price
 
 현재가는 `price last=... open=... high=... low=...`, 호가는
 `price best_bid=... best_ask=...` 형식입니다. 응답에 없거나 0인 시가·고가·저가는
-`none`으로 표시합니다.
+`none`으로 표시합니다. 표시할 값이 앱 키, 시크릿이나 토큰과 겹치면 가격을 모두
+숨기고 `price hidden=credential_overlap`을 출력합니다.
 
 1. 증권사 앱이나 HTS에서 `005930`의 **KRX** 시세 화면을 먼저 열어 둡니다.
    통합 시세나 NXT 시세는 다를 수 있습니다.

@@ -463,19 +463,92 @@ def test_show_price_prints_decoded_ticker_magnitudes(runner, sign, monkeypatch, 
     assert factory.call_count == 2
 
 
-def test_show_price_prints_only_the_best_book_level(runner, capsys):
-    from ktradelink.models import OrderBook, OrderBookLevel
+def _paper_run(runner, monkeypatch, body, *, bearer="TOK12345", keys=("abc12345", "xyz54321"),
+               status=200, token_body=None, book=False):
+    """Real engine, transport and decoder over a fake HTTPSConnection."""
+    pytest.importorskip("_ktradelink_native")
+    import http.client
 
-    runner._book_decoder_preflight = Mock(return_value=True)
-    runner.input.return_value = "READ PAPER BOOK kiwoom 005930"
-    client = runner.kt.connect.return_value
-    client.fetch_order_book.return_value = OrderBook(
-        "005930", "KRX", "kiwoom",
-        (OrderBookLevel(Decimal("70000"), 1),), (OrderBookLevel(Decimal("70100"), 2),),
-    )
-    assert runner.main([*_SEND, "--book", "--show-price"]) == 0
-    assert _output(capsys).splitlines()[-1] == "price best_bid=70000 best_ask=70100"
-    client.fetch_order_book.assert_called_once_with("005930", venue="KRX", limit=1, params=None)
+    from ktradelink._public_client import connect
+    from tests.test_public_fetch_order_book import connection
+
+    monkeypatch.setattr(runner.kt, "connect", connect)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 1798815600000)
+    runner.getpass.getpass.side_effect = list(keys)
+    runner.input.return_value = f"{'READ PAPER BOOK' if book else 'SEND PAPER'} kiwoom 005930"
+    auth = connection(token_body or {"token": bearer, "token_type": "Bearer", "return_code": 0,
+                                     "expires_dt": "20270102120103"})
+    quote = connection(body, status=status)
+    quote.getresponse.return_value.getheader.side_effect = {
+        "api-id": "ka10004" if book else "ka10001"}.get
+    factory = MagicMock(side_effect=[auth, quote])
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    code = runner.main([*_SEND, "--show-price"] + (["--book"] if book else []))
+    if token_body is None:
+        assert f"Bearer {bearer}" in str(quote.request.call_args)
+    return code
+
+
+@pytest.mark.parametrize("case", ["secret", "bearer", "token", "access_token"])
+def test_joined_native_code_never_repeats_a_secret(runner, case, monkeypatch, capsys):
+    joined = "3[8030]"
+    body = {"return_code": 3, "return_msg": "[8030:x]"}
+    kwargs = {"secret": {"keys": ("abc12345", joined)}, "bearer": {"bearer": joined}}.get(
+        case, {"token_body": {**body, case: joined}})
+    assert _paper_run(runner, monkeypatch, body, **kwargs) == 1
+    output = _output(capsys)
+    assert output.rstrip().endswith("native=3") and joined not in output
+
+
+def test_marker_needs_a_return_code():
+    from ktradelink._diagnostics import paper_code
+
+    assert paper_code("kiwoom", b'{"error_code":"8001","return_msg":"[8030:x]"}', ("s",)) == "8001"
+
+
+def _ticker_body(**fields):
+    from tests.test_public_fetch_ticker import QUOTE_BODIES
+
+    return {**QUOTE_BODIES["kiwoom"], "open_pric": "71900", "high_pric": "0", "low_pric": "0", **fields}
+
+
+_LONG = "7312345678901234567890"
+
+
+@pytest.mark.parametrize("field", ["cur_prc", "open_pric"])
+@pytest.mark.parametrize("sent,secret", [
+    ("-" + _LONG, _LONG), ("-" + _LONG, "-" + _LONG), ("00" + _LONG, "00" + _LONG),
+    ("73451", "73451"), ("173451", "73451"),
+])
+@pytest.mark.parametrize("where", ["key", "secret", "bearer"])
+def test_show_price_hides_ticker_values_that_repeat_a_secret(
+        runner, field, sent, secret, where, monkeypatch, capsys):
+    keys = {"key": (secret, "xyz54321"), "secret": ("abc12345", secret)}.get(
+        where, ("abc12345", "xyz54321"))
+    bearer = secret if where == "bearer" else "TOK12345"
+    assert _paper_run(runner, monkeypatch, _ticker_body(**{field: sent}), keys=keys, bearer=bearer) == 0
+    output = _output(capsys)
+    assert output.splitlines()[-1] == "price hidden=credential_overlap"
+    assert sent.lstrip("-0") not in output
+
+
+@pytest.mark.parametrize("bearer,line", [
+    ("TOK12345", "price best_bid=70000 best_ask=70100"),
+    ("70000", "price hidden=credential_overlap"), ("70100", "price hidden=credential_overlap"),
+])
+def test_show_price_prints_only_the_best_book_level(runner, bearer, line, monkeypatch, capsys):
+    from tests.test_public_fetch_order_book import payload
+
+    assert _paper_run(runner, monkeypatch, payload("kiwoom"), bearer=bearer, book=True) == 0
+    output = _output(capsys)
+    assert output.splitlines()[-1] == line
+    assert "TOK12345" not in output
+
+
+def test_show_price_hides_values_when_the_bearer_is_unknown(runner, capsys):
+    runner.kt.connect.return_value._cache.get.side_effect = RuntimeError(_MARKER)
+    assert runner.main([*_SEND, "--show-price"]) == 0
+    assert _output(capsys).splitlines()[-1] == "price hidden=credential_overlap"
 
 
 @pytest.mark.parametrize("quote", [None, replace(_QUOTE, symbol="000660"), replace(_QUOTE, last=Decimal(0))])
