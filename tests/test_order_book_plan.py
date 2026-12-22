@@ -117,10 +117,10 @@ def test_symbols_reuse_the_quote_route_check(symbol) -> None:
 
 @pytest.mark.parametrize("symbol", ["0000D0", "0101N0", "00593A"])
 def test_alphanumeric_symbols_follow_the_per_broker_rule(symbol) -> None:
-    # ADR 0016: KIS master files carry such codes; Kiwoom documents neither
-    # show nor exclude them. Gateway acceptance is NOT verified.
-    with pytest.raises(QuotePlanUnavailable, match="Symbol"):
-        plan_order_book_request("kiwoom", symbol, venue="KRX", environment="live")
+    # ADR 0016: KIS master files carry such codes. ADR 0036: Kiwoom listed and
+    # served them on paper.
+    kiwoom = plan_order_book_request("kiwoom", symbol, venue="KRX", environment="live")
+    assert json.loads(kiwoom.json_body) == {"stk_cd": symbol}
     kis = plan_order_book_request("kis", symbol, venue="KRX", environment="live")
     assert kis.symbol == symbol
     assert kis.query == (("FID_COND_MRKT_DIV_CODE", "J"), ("FID_INPUT_ISCD", symbol))

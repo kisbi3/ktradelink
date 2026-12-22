@@ -35,7 +35,7 @@ PAGE = tuple(map(bar, ("2026-10-30", "2026-11-02", "2026-11-03", "2026-11-04")))
 
 
 @pytest.mark.parametrize("changes", [
-    {"broker": "db"}, {"venue": "BROKER_COMPOSITE"}, {"symbol": "00001A"},
+    {"broker": "db"}, {"venue": "BROKER_COMPOSITE"}, {"symbol": "00001a"},
     {"environment": "mock"}, {"since_ms": True}, {"since_ms": -1}, {"until_ms": 10**100},
     {"limit": 0}, {"limit": 1.0}, {"since_ms": None}, {"until_ms": None},
     {"since_ms": THU}, {"until_ms": MON - 1},

@@ -44,6 +44,8 @@ from ktradelink._daily_history import (
 from ktradelink._diagnostics import GatewayStatus, PaperStatus, gateway_status, paper_code
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
+from ktradelink._minute import MinutePlan, plan_minutes
+from ktradelink._order import OrderPlan, plan_order
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._pacing import SharedRequestBudget, WritePacer
 from ktradelink._request_plan import (
@@ -61,9 +63,11 @@ from ktradelink._transport_status import (
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState
 
-_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan)
+_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
+                MinutePlan, OrderPlan)
 _QuotePlan = (
     QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
+    | MinutePlan | OrderPlan
 )
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
@@ -217,7 +221,21 @@ class WireRequest:
                     )
                 elif type(self.source) is AccountPlan:
                     canonical = plan_account(
-                        self.source.broker, self.source.environment, self.source.account_method
+                        self.source.broker, self.source.environment, self.source.account_method,
+                        self.source.symbol,
+                    )
+                elif type(self.source) is MinutePlan:
+                    canonical = plan_minutes(
+                        self.source.broker, self.source.environment, self.source.symbol,
+                        self.source.minutes, until_date=self.source.until_date,
+                        limit=self.source.limit,
+                    )
+                elif type(self.source) is OrderPlan:
+                    canonical = plan_order(
+                        self.source.broker, self.source.environment, self.source.action,
+                        self.source.symbol, quantity=self.source.quantity,
+                        price=self.source.price, order_type=self.source.order_type,
+                        order_id=self.source.order_id,
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
@@ -1033,7 +1051,7 @@ class HttpsTransport:
 
                 if failure is None:
                     try:
-                        if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan, AccountPlan))
+                        if (not isinstance(request.source, (AuthRequirements, RegularDailyPlan))
                                 and request.source.broker in ("kis", "kiwoom")):
                             # Kiwoom requires the response ID. Check any KIS echo
                             # defensively. Duplicate headers join with commas and fail.
@@ -1051,7 +1069,7 @@ class HttpsTransport:
                             regular_daily_api_matched = (
                                 type(api_id) is str and api_id == REGULAR_DAILY_API_ID
                             )
-                        if type(request.source) in (RegularDailyPlan, AccountPlan):
+                        if type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan):
                             daily_continuation = continuation_hint(
                                 response.getheader("cont-yn"), response.getheader("next-key")
                             )

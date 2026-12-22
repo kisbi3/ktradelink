@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from ktradelink.errors import InvalidParameter, InvalidVenue, UnsupportedCapability
+from ktradelink.errors import InvalidParameter, InvalidSymbol, InvalidVenue
 from ktradelink.orders import OrderRef, OrderStatus, kis_daily_report, kiwoom_unfilled_report
 
 KIS = OrderRef(broker="kis", environment="paper", venue="KRX", symbol="005930", local_id=UUID(int=1))
@@ -97,7 +97,10 @@ def test_projection_rechecks_context_before_using_reference(project, row, field,
 def test_kiwoom_matching_fields_do_not_override_symbol_policy():
     ref = replace(KIWOOM)
     object.__setattr__(ref, "symbol", "0101N0")
-    with pytest.raises(UnsupportedCapability):
+    # ADR 0036 enabled letters for Kiwoom. The rest of the symbol policy still applies.
+    assert kiwoom_unfilled_report(**dict(KIWOOM_ROW, ref=ref, stk_cd=ref.symbol)).ref is ref
+    object.__setattr__(ref, "symbol", "A005930")
+    with pytest.raises(InvalidSymbol):
         kiwoom_unfilled_report(**dict(KIWOOM_ROW, ref=ref, stk_cd=ref.symbol))
 
 

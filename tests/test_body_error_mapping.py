@@ -127,12 +127,32 @@ def test_classify_quote_body_error(
 
 @pytest.mark.parametrize("message", [
     None, 8005, ["[8005:x]"], "8005", "CODE=8005", "[8005]", "8005:x]",
-    "[8005 :x]", "[80050:x]", "[08005:x]", "[８００５:x]", "[8031:x]",
+    "[8005 :x]", "[80050:x]", "[08005:x]", "[８００５:x]", "[8001:x]",
     "[8030:x] [8005:y]",
 ])
 def test_kiwoom_unverified_wrappers_cannot_revoke(message):
     decision = classify_quote_body_error("kiwoom", {"return_code": 3, "return_msg": message})
     assert decision.error_cls is BrokerRejected and not decision.drop_token
+
+
+@pytest.mark.parametrize("code", ["8031", "8103"])
+def test_kiwoom_wrapped_token_codes_revoke(code):
+    decision = classify_quote_body_error(
+        "kiwoom", {"return_code": 3, "return_msg": f"x[{code}:y] [8030:z]"})
+    assert (decision.reason, decision.drop_token) == ("broker_token_rejected", True)
+
+
+@pytest.mark.parametrize("message,cls,reason", [
+    ("[2000](RC4058:x)", BrokerRejected, "broker_paper_market_closed"),
+    ("[2000](RC7006:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
+    ("(RC9000:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
+    ("(RC1234:x)", BrokerRejected, "quote_status_not_success"),
+    ("RC4058", BrokerRejected, "quote_status_not_success"),
+    (4058, BrokerRejected, "quote_status_not_success"),
+])
+def test_kiwoom_business_refusals(message, cls, reason):
+    decision = classify_quote_body_error("kiwoom", {"return_code": 20, "return_msg": message})
+    assert (decision.error_cls, decision.reason, decision.drop_token) == (cls, reason, False)
 
 
 # --- mocked-HTTPS BrokerClient integration tests ----------------------------

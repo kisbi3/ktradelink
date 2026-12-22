@@ -25,12 +25,14 @@ _TICKER = "fetch_ticker"
 _BOOK = "fetch_order_book"
 _DAILY = "fetch_ohlcv"
 _ACCOUNT = {"fetch_balance": "kt00001", "fetch_positions": "kt00018"}
+_OTHER = {"fetch_minute_ohlcv", "load_markets", "fetch_open_orders", "fetch_fills",
+          "create_order", "amend_order", "cancel_order"}
 _DATES = {"since": "2026-01-02", "until": "2026-01-05", "adjustment": "adjusted"}
 
 
 @pytest.mark.parametrize("broker,origin,candidates,metadata", [
     ("kis", "https://openapivts.koreainvestment.com:29443", {_TICKER, _BOOK}, set()),
-    ("kiwoom", "https://mockapi.kiwoom.com", {_TICKER, _BOOK, _DAILY, *_ACCOUNT}, set()),
+    ("kiwoom", "https://mockapi.kiwoom.com", {_TICKER, _BOOK, _DAILY, *_ACCOUNT, *_OTHER}, set()),
     ("ls", None, set(), set()),
     ("db", None, set(), {_TICKER, _BOOK, _DAILY}),
     ("toss", None, set(), set()),
@@ -42,7 +44,7 @@ def test_paper_matrix_matches_sdk_without_promoting_metadata(broker, origin, can
         row.method for row in kt.capabilities(broker)
         if row.environment == "paper" and row.state == "documented_candidate"
     }
-    for method in (_TICKER, _BOOK, _DAILY, "load_markets", *_ACCOUNT):
+    for method in (_TICKER, _BOOK, _DAILY, *_ACCOUNT, *_OTHER):
         profile = paper_profile(broker, method)
         assert (profile.broker, profile.environment, profile.method) == (broker, "paper", method)
         assert profile.reason
@@ -52,6 +54,9 @@ def test_paper_matrix_matches_sdk_without_promoting_metadata(broker, origin, can
                 account = plan_account(broker, "paper", method)
                 assert profile.origin == account.origin == origin
                 assert ("api-id", _ACCOUNT[method]) in account.public_headers
+                continue
+            if method in _OTHER:
+                assert profile.origin == origin  # Plans: test_kiwoom_bundle.py.
                 continue
             if method == _DAILY:
                 plan = plan_regular_daily(
@@ -97,7 +102,7 @@ class _Alias(str):
 
 
 @pytest.mark.parametrize("broker,method", [
-    ("KIS", _TICKER), (_Alias("ls"), _TICKER), ("kis", _Alias(_BOOK)), ("db", "create_order"),
+    ("KIS", _TICKER), (_Alias("ls"), _TICKER), ("kis", _Alias(_BOOK)), ("db", "transfer"),
 ])
 def test_unknown_profiles_are_rejected(broker, method):
     with pytest.raises(QuotePlanUnavailable):

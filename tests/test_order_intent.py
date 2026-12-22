@@ -45,7 +45,7 @@ def test_common_values_do_not_add_broker_capabilities(broker):
     {"local_id": "raw"}, {"local_id": UUID(int=0)}, {"broker": "other"},
     {"environment": "demo"}, {"venue": "BROKER_COMPOSITE"}, {"venue": "NXT"},
     {"symbol": "A005930"}, {"symbol": " 005930"}, {"symbol": "005930_NX"},
-    {"broker": "kiwoom", "symbol": "0101N0"},
+    {"broker": "ls", "symbol": "0101N0"},
 ])
 def test_invalid_ref(kwargs):
     with pytest.raises(kt.KTradeLinkError):

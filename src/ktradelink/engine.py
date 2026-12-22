@@ -4,9 +4,10 @@ from collections.abc import Mapping
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import timezone
+from decimal import Decimal
 from os import getpid
 from threading import RLock
-from typing import Never, Self, SupportsIndex
+from typing import Literal, Never, Self, SupportsIndex
 
 import ktradelink as kt
 from ktradelink._credential_runtime import EngineLifetime
@@ -22,7 +23,18 @@ from ktradelink._public_client import (
 )
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
-from ktradelink.models import Balance, Candle, Market, OrderBook, Position, Ticker
+from ktradelink.models import (
+    Balance,
+    Candle,
+    Fill,
+    Market,
+    MinuteCandle,
+    OpenOrder,
+    OrderBook,
+    OrderReceipt,
+    Position,
+    Ticker,
+)
 
 __all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
 
@@ -163,6 +175,7 @@ class BrokerEngine:
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
         db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
+        allow_orders: bool = False,
     ) -> None:
         """Register one client without sending. Duplicate registrations are rejected."""
         self._check_process()
@@ -179,7 +192,7 @@ class BrokerEngine:
                 deadline_ms=self._deadline_ms, request_budget=self._budget,
                 db_production_key_acknowledged=db_production_key_acknowledged,
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
-                allow_account=allow_account,
+                allow_account=allow_account, allow_orders=allow_orders,
             )
             if (client.broker != broker or client.environment != self.environment
                     or client.network_enabled is not allow_network):
@@ -253,6 +266,39 @@ class BrokerEngine:
 
     def fetch_positions(self, broker: str) -> tuple[Position, ...]:
         return self._client(broker, "fetch_positions").fetch_positions()
+
+    def fetch_minute_ohlcv(
+        self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
+        limit: int | None = None, venue: str = "KRX",
+    ) -> tuple[MinuteCandle, ...]:
+        return self._client(broker, "fetch_minute_ohlcv").fetch_minute_ohlcv(
+            symbol, minutes, until_date=until_date, limit=limit, venue=venue,
+        )
+
+    def fetch_open_orders(self, broker: str, symbol: str | None = None) -> tuple[OpenOrder, ...]:
+        return self._client(broker, "fetch_open_orders").fetch_open_orders(symbol)
+
+    def fetch_fills(self, broker: str, symbol: str | None = None) -> tuple[Fill, ...]:
+        return self._client(broker, "fetch_fills").fetch_fills(symbol)
+
+    def create_order(
+        self, broker: str, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
+        order_type: Literal["limit", "market"], price: int | Decimal | None = None,
+    ) -> OrderReceipt:
+        """Send one paper order at most once. See ``BrokerClient.create_order``."""
+        return self._client(broker, "create_order").create_order(
+            symbol, side, quantity, order_type=order_type, price=price,
+        )
+
+    def amend_order(self, broker: str, order_id: str, symbol: str, quantity: int, *,
+                    price: int | Decimal) -> OrderReceipt:
+        return self._client(broker, "amend_order").amend_order(
+            order_id, symbol, quantity, price=price,
+        )
+
+    def cancel_order(self, broker: str, order_id: str, symbol: str,
+                     quantity: int) -> OrderReceipt:
+        return self._client(broker, "cancel_order").cancel_order(order_id, symbol, quantity)
 
     def fetch_tickers(self, symbol: str, *, brokers: tuple[str, ...],
                       venue: str = "KRX") -> tuple[TickerResult, ...]:

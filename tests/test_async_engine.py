@@ -153,8 +153,10 @@ def test_context_and_synchronous_gates():
             assert engine.environment == "paper" and engine.brokers == ("kiwoom",)
             with pytest.raises(kt.NetworkDisabled):
                 await engine.fetch_ticker("kiwoom", SYMBOL)
-            with pytest.raises(kt.UnsupportedCapability):
+            with pytest.raises(kt.NetworkDisabled):
                 await engine.load_markets("kiwoom", market="KOSPI")
+            with pytest.raises(kt.UnsupportedCapability):
+                await engine.cancel_order("kiwoom", "0000001", SYMBOL, 1)
         assert engine.closed and not engine.brokers
         await engine.aclose()
         with pytest.raises(kt.ClientClosed):
