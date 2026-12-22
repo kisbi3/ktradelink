@@ -52,6 +52,7 @@ Prices are omitted here.
   gateway stopped capping new rows after 2026-09-11, but older rows keep the marker.
 - A request for 2026-12-21 and 22 alone was still rejected because of those older rows.
 - The maintainer checked the broker's chart and agreed that the 2026-09-11 volume is truncated.
+  The other 107 marker rows were not compared with another source.
 
 ## What this does not establish
 

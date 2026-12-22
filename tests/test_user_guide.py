@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import time
+import traceback
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -20,7 +21,8 @@ BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8")
                     re.MULTILINE | re.DOTALL)
 KST = clock.timezone(clock.timedelta(hours=9))
 NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
-SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234")
+SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
+PAIR = {"appkey": "GUIDEKEY", "secretkey": "GUIDESECRET"}
 
 
 class FixedDatetime(clock.datetime):
@@ -55,6 +57,8 @@ def run(monkeypatch, tmp_path, capsys):
             sent = json.loads(body)
             api = headers.get("api-id", "au10001")
             calls.append((api, sent.get("stk_cd")))
+            if api == "au10001":
+                assert {name: sent[name] for name in PAIR} == PAIR
             data = {
                 "au10001": lambda: {"token": "GUIDETOKEN", "token_type": "Bearer",
                                     "return_code": 0, "expires_dt": "20261223100000"},
@@ -86,12 +90,21 @@ def run(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(clock, "datetime", FixedDatetime)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
 
-    def execute(index):
-        exec(compile(BLOCKS[index], f"guide block {index}", "exec"), {"__name__": "__main__"})
-        output = capsys.readouterr().out
-        assert not any(secret in output for secret in SECRETS)
-        return output.splitlines(), calls
+    def execute(index, ending="1234"):
+        source = BLOCKS[index].replace('"1234"', repr(ending))
+        shown = ""
+        try:
+            exec(compile(source, f"guide block {index}", "exec"), {"__name__": "__main__"})
+        except SystemExit as stop:
+            shown = "".join(traceback.format_exception(stop))
+            assert stop.args == ("키 파일을 확인하세요. 아무것도 보내지 않았습니다.",)
+            assert stop.__cause__ is stop.__context__ is None
+        output = capsys.readouterr()
+        assert not any(secret in text for secret in SECRETS
+                       for text in (output.out, output.err, shown))
+        return output.out.splitlines(), calls, bool(shown)
 
+    execute.keys = keys
     yield execute
     sys.modules.pop("common", None)
 
@@ -112,8 +125,8 @@ def test_guide_has_only_the_tested_examples():
     (6, [("ka10001", "005930")]),
 ])
 def test_guide_example_runs_with_one_token(run, index, expected):
-    output, calls = run(index)
-    assert calls == [TOKEN, *expected]
+    output, calls, stopped = run(index)
+    assert not stopped and calls == [TOKEN, *expected]
     assert output and not any(line.startswith("실패") for line in output)
     if index == 4:
         assert (output[0][:10], output[-1][:10]) == ("2026-12-08", "2026-12-21")
@@ -121,9 +134,62 @@ def test_guide_example_runs_with_one_token(run, index, expected):
         assert output == ["단기 상승"]
 
 
-def test_guide_credentials_need_one_matching_account(run):
-    from common import load_credentials
+def _link(kind, make):
+    def change(keys):
+        target = keys / f"555501234_{kind}.txt"
+        target.unlink()
+        make(target, keys / f"555509999_{kind}.txt")
+    return change
 
-    for ending in ("0000", ""):
-        with pytest.raises(SystemExit):
-            load_credentials(ending)
+
+def _write(name, data=b"GUIDEKEY"):
+    return lambda keys: (keys / name).write_bytes(data)
+
+
+def _twin(keys):
+    for kind in PAIR:
+        (keys / f"777701234_{kind.upper()}.TXT").write_bytes(b"OTHER")
+
+
+def _only_one_account(keys):
+    for kind in PAIR:
+        (keys / f"555509999_{kind}.txt").unlink()
+
+
+@pytest.mark.parametrize("change,ending", [
+    (None, "0000"),
+    (None, "x1234"),
+    (_only_one_account, ""),
+    (_twin, "1234"),
+    (_write("777701234_appkey.txt"), "1234"),
+    (_link("appkey", Path.hardlink_to), "1234"),
+    (_link("secretkey", Path.hardlink_to), "1234"),
+    (_link("appkey", Path.symlink_to), "1234"),
+    (_link("secretkey", Path.symlink_to), "1234"),
+    (lambda keys: (keys / "555501234_secretkey.txt").unlink(), "1234"),
+    (lambda keys: (keys / "555501234_appkey.txt").unlink(), "1234"),
+    (_write("555501234_secretkey.txt", b""), "1234"),
+    (_write("555501234_secretkey.txt", b"\xffGUIDESECRET"), "1234"),
+    (lambda keys: keys.rename(keys.with_name("moved")), "1234"),
+], ids=["no-match", "not-digits", "empty-ending", "uppercase-twin", "incomplete-twin",
+        "hardlinked-key", "hardlinked-secret", "symlinked-key", "symlinked-secret",
+        "missing-secret", "missing-key", "empty-secret", "undecodable-secret", "missing-folder"])
+@pytest.mark.parametrize("index", [1, 6])
+def test_guide_stops_before_authentication(run, index, change, ending):
+    if change:
+        try:
+            change(run.keys)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:  # Symlink privilege not held.
+                raise
+            pytest.skip("symlink privilege unavailable")
+    assert run(index, ending) == ([], [], True)
+
+
+def test_guide_accepts_uppercase_suffixes_and_ignores_backups(run):
+    for kind in PAIR:
+        path = run.keys / f"555501234_{kind}.txt"
+        path.rename(run.keys / f"555501234_{kind.upper()}.TXT")
+        (run.keys / f"backup-888801234_{kind}.txt").write_bytes(b"OTHER")
+    _output, calls, stopped = run(1)
+    assert not stopped and calls == [TOKEN, ("ka10001", "005930")]

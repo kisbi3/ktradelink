@@ -89,35 +89,70 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir 
 아래 내용을 `common.py`로 저장하세요. 뒤의 예제는 모두 이 파일을 불러옵니다.
 
 ```python
+import re
+import stat
 from pathlib import Path
 
 import ktradelink as kt
 from ktradelink.engine import BrokerEngine
 
 FOLDER = Path.home() / ".ktradelink" / "kiwoom-paper"
+KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt", re.IGNORECASE)
+
+
+def _is_plain(path):
+    """링크가 아닌 일반 파일인지 확인합니다. 링크는 다른 계좌의 키일 수 있습니다."""
+    info = path.lstat()
+    link = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not link
+
+
+def _read_pair(ending):
+    """끝자리가 맞는 계좌가 정확히 하나이고 파일 한 쌍이 온전할 때만 읽습니다."""
+    accounts = {}
+    for path in FOLDER.iterdir():
+        if match := KEY_FILE.fullmatch(path.name):
+            accounts.setdefault(match[1], []).append((match[2].lower(), path))
+    found = [files for account, files in accounts.items()
+             if account.replace("-", "").endswith(ending)]
+    if not re.fullmatch(r"[0-9]+", ending) or len(found) != 1:
+        return None
+    if sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
+        return None
+    paths = [path for _, path in sorted(found[0])]    # appkey, secretkey 순서
+    if not all(_is_plain(path) for path in paths):
+        return None
+    keys = [path.read_text(encoding="utf-8-sig").strip() for path in paths]
+    return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
 
 
 def load_credentials(ending):
-    """계좌번호 끝자리로 키 파일 한 쌍을 고릅니다."""
-    found = [path for path in FOLDER.glob("*_appkey.txt")
-             if path.name.removesuffix("_appkey.txt").endswith(ending)]
-    if len(found) != 1:
-        raise SystemExit("끝자리에 맞는 키 파일이 하나가 아닙니다.")
-    app = found[0]
-    secret = app.with_name(app.name.removesuffix("_appkey.txt") + "_secretkey.txt")
-    return kt.Credentials(app.read_text(encoding="utf-8-sig").strip(),
-                          secret.read_text(encoding="utf-8-sig").strip())
+    """계좌번호 끝자리로 키를 고릅니다. 조금이라도 애매하면 멈춥니다."""
+    try:
+        keys = _read_pair(ending)
+    except (OSError, ValueError):
+        keys = None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
+    if keys is None:
+        raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
+    return kt.Credentials(*keys)
 
 
 def open_kiwoom(ending):
+    credentials = load_credentials(ending)
     engine = BrokerEngine(environment="paper")
     engine.add_broker(
-        "kiwoom", credentials=load_credentials(ending),
+        "kiwoom", credentials=credentials,
         allow_network=True,        # 실제 통신을 허용합니다. 기본값은 차단입니다.
         accept_unverified=True,    # 아직 검증 중인 기능임을 알고 씁니다.
     )
     return engine
 ```
+
+`키 파일을 확인하세요`가 나오면 다음을 확인하세요.
+
+- 끝자리에 맞는 계좌가 폴더에 하나뿐인지. 둘 이상이면 숫자를 더 길게 넣습니다.
+- 그 계좌의 `_appkey.txt`와 `_secretkey.txt`가 하나씩 있고 비어 있지 않은지.
+- 바로 가기나 링크가 아니라 직접 옮겨 넣은 파일인지.
 
 - 토큰은 첫 조회 때 자동으로 발급받고 유효한 동안 다시 씁니다. 조회할 때마다
   `open_kiwoom`을 부르지 말고 **한 번 열어서 계속** 쓰세요.
@@ -279,23 +314,31 @@ with open_kiwoom("1234") as engine:
 
 ## 10. 데이터를 쓸 때 알아둘 점
 
-### 거래량이 아주 많은 종목은 과거 일봉 거래량이 잘려 있습니다
+### 거래량이 아주 많은 종목은 과거 일봉 거래량을 믿을 수 없는 날이 있습니다
 
-키움 일봉에서 거래량이 정확히 **4,294,967,295**인 날은 실제 거래량이 아닙니다.
-32비트로 저장할 수 있는 가장 큰 수(2³² − 1)이고, 실제로는 그보다 많이 거래됐다는
-뜻입니다. [키움 공식 플러그인](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L59-L78)도
-이 값을 같은 뜻으로 처리합니다. API 문서에는 설명이 없습니다.
+KTradeLink는 키움이 보낸 거래량이 정확히 **4,294,967,295**이면 믿을 수 없는 값으로
+봅니다. 32비트로 저장할 수 있는 가장 큰 수(2³² − 1)라서, 실제 거래량이 더 많은데
+이 숫자에서 잘렸을 가능성이 큽니다. 실제 거래량이 우연히 이 숫자인 경우와는
+구분할 수 없습니다.
+
+키움 API 문서에는 이 값에 대한 설명이 없습니다.
+[키움 공식 플러그인](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L59-L78)은
+이 값 **이상**을 모두 잘린 값으로 표시합니다. KTradeLink는 **정확히 이 값일 때만** 걸러
+내고 더 큰 값은 그대로 돌려줍니다.
 
 2026년 12월 22일에 KODEX 200선물인버스2X(`252670`) 일봉을 조회한 결과입니다.
 
 - 응답에 담긴 600일 중 108일이 이 값이었고, 가장 최근은 2026년 9월 11일입니다.
-- 확인한 12월 17, 18, 21, 22일은 43억 주가 넘는 거래량도 잘리지 않고 나왔습니다.
-- 12월 22일은 현재가 조회의 거래량도 잘리지 않았습니다.
+  증권사 차트와 비교해 잘린 것으로 확인한 날은 9월 11일 하루입니다.
+- 확인한 12월 17, 18, 21, 22일은 이 값보다 큰 거래량이 나왔습니다.
+- 12월 22일은 현재가 조회의 거래량도 이 값보다 컸습니다.
 
-잘린 날의 실제 거래량은 이 API로 알 수 없습니다. 지금 KTradeLink는 틀린 거래량을
-내보내지 않으려고 응답에 이런 날이 하나라도 있으면 **일봉 조회 전체를 거부**합니다.
-요청한 기간이 최근이어도 마찬가지입니다. 이때 오류는 `ResponseSchemaError`이고
-`error.detail`은 `trde_qty: SaturatedVolume`입니다.
+이런 날의 실제 거래량은 이 API로 알 수 없습니다. KTradeLink는 다음과 같이 처리합니다.
+
+- **현재가:** 가격은 그대로 주고 `volume`만 `None`으로 둡니다.
+- **일봉:** 응답에 이런 날이 하나라도 있으면 **조회 전체를 거부**합니다. 요청한
+  기간이 최근이어도 마찬가지입니다. 오류는 `ResponseSchemaError`이고
+  `error.detail`은 `trde_qty: SaturatedVolume`입니다.
 
 ### 그 밖의 특징
 
