@@ -47,11 +47,10 @@ with kt.connect(
 
 ## What the call means
 
-- Kiwoom ka11081 requires volume. A [saturation marker](../decisions/0033-kiwoom-volume-saturation.md)
-  of `4294967295` in any row rejects the page, even beyond `limit`.
-  `ResponseSchemaError` reports `quote_rejected_by_decoder` with detail
-  `trde_qty: SaturatedVolume`. Zero volume is valid. Rebuild the native
-  extension before the preflight.
+- Kiwoom ka11081 requires volume and it is returned as received, including zero.
+  Kiwoom can send `4294967295` when the true volume is larger
+  ([ADR 0033](../decisions/0033-kiwoom-volume-saturation.md)). Rebuild the native
+  extension, since an older build fails the preflight.
 
 - Use six ASCII digits. Supply `since` and `until` as integer UTC milliseconds.
   The half-open range includes a bar when its Seoul midnight timestamp is

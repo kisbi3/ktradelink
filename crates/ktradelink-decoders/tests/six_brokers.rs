@@ -59,19 +59,17 @@ fn missing_optional_and_invalid_present_field_are_not_confused() {
 }
 
 #[test]
-fn ka10001_volume_saturation_is_unknown_only_at_the_marker() {
+fn ka10001_volume_is_returned_as_received() {
     for raw in [r#""4294967295""#, r#""0004294967295""#, "4294967295"] {
         let payload = format!(r#"{{"cur_prc":"4294967295","trde_qty":{raw}}}"#);
         let ticker = offline("kiwoom", &payload);
-        assert_eq!(ticker.input().volume, None);
+        assert_eq!(ticker.input().volume, Some(4_294_967_295));
         assert_eq!(ticker.input().prices.last.as_ref().unwrap().as_str(), "4294967295");
     }
     for value in [0, 4_294_967_294, 4_294_967_296, u64::MAX] {
         let payload = format!(r#"{{"cur_prc":"1","trde_qty":"{value}"}}"#);
         assert_eq!(offline("kiwoom", &payload).input().volume, Some(value));
     }
-    let kis = offline("kis", r#"{"output":{"stck_prpr":"1","acml_vol":"4294967295"}}"#);
-    assert_eq!(kis.input().volume, Some(4_294_967_295));
 }
 
 #[test]

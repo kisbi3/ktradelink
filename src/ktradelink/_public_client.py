@@ -354,11 +354,10 @@ def _decoder_preflight(broker: str) -> bool:
         if broker == "kiwoom":
             if ticker.open is not None or ticker.high != 72100 or ticker.low != 71900:
                 return False
-            # Distinguish a real zero from saturation and from dropping all volume.
-            saturated = json.loads(profile.preflight)
-            saturated["trde_qty"] = "4294967295"
-            probe = decode_ticker_candidate(broker, "005930", "KRX", json.dumps(saturated))
-            if type(probe) is not Ticker or probe != replace(ticker, volume=None):
+            # Refuse an older build that dropped this volume (ADR 0033).
+            root = json.loads(profile.preflight) | {"trde_qty": "4294967295"}
+            probe = decode_ticker_candidate(broker, "005930", "KRX", json.dumps(root))
+            if type(probe) is not Ticker or probe != replace(ticker, volume=4_294_967_295):
                 return False
     except Exception:
         return False
@@ -499,14 +498,13 @@ def _daily_decoder_preflight() -> bool:
         return False
     else:
         return False
+    # Refuse an older build that rejected a page with this volume (ADR 0033).
     row["trde_qty"] = "4294967295"
     try:
-        decode("005930", "KRX", "adjusted", json.dumps(root))
-    except ValueError as error:
-        return str(error) == "trde_qty: SaturatedVolume"
+        result = decode("005930", "KRX", "adjusted", json.dumps(root))
     except Exception:
         return False
-    return False
+    return type(result) is tuple and result == (replace(expected, volume=4_294_967_295),)
 
 
 _CONSTRUCT = object()
