@@ -1,4 +1,4 @@
-"""Kiwoom paper account reads (ADR 0034), order lookups (ADR 0035) and Meritz
+"""Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035) and Meritz
 live account reads (ADR 0038).
 
 The token selects the account. No account number is sent, read or returned,
@@ -61,7 +61,7 @@ def plan_account(broker: str, environment: str, account_method: str,
         path, query = _MERITZ_REQUESTS[account_method]
         return AccountPlan(broker, environment, account_method, None,
                            _origin(broker, environment), (), None, "GET", path, query)
-    if ((broker, environment) != ("kiwoom", "paper") or type(account_method) is not str
+    if (broker != "kiwoom" or environment not in ("paper", "live") or type(account_method) is not str
             or account_method not in _REQUESTS):
         raise QuotePlanUnavailable("account route not enabled")
     api_id, body = _REQUESTS[account_method]

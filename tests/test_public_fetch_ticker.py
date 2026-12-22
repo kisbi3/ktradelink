@@ -165,6 +165,7 @@ def test_public_all_is_exact_and_resolvable():
         "OrderOutcomeUnknown",
         "PermissionDenied", "RateLimitExceeded", "ResponseSchemaError", "TransportError",
         "UnsupportedCapability", "__version__", "capabilities", "connect",
+        "load_credentials", "open_broker",
     ])
     for name in ktradelink.__all__:
         assert getattr(ktradelink, name) is not None

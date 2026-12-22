@@ -133,7 +133,7 @@ fn crossed_and_locked_books_are_preserved() {
 }
 
 #[test]
-fn zero_rank_tails_are_specific_to_ka10004() {
+fn zero_rank_tails_need_a_documented_exception() {
     for (broker, fixture) in BROKERS {
         let (p3, _) = keys(broker, true, 3);
         let tail = edited(broker, fixture, |r| {
@@ -400,5 +400,36 @@ fn unmapped_fields_never_enter_the_book_or_errors() {
         let (p, _) = keys(broker, true, 1);
         let bad = edited(broker, fixture, |r| { r.insert(p, json!("secret-value")); });
         assert!(!err(broker, &bad).to_string().contains("secret-value"));
+    }
+}
+
+#[test]
+fn meritz_omits_only_a_trailing_run_of_empty_ranks() {
+    let book = |asks: usize, bids: usize| {
+        let mut data = serde_json::Map::from_iter([("shrn_iscd".into(), json!("005930"))]);
+        for n in 1..=ORDER_BOOK_DEPTH {
+            let part = if n == 1 { String::new() } else { n.to_string() };
+            let (ask, bid) = (n <= asks, n <= bids);
+            data.insert(format!("askp{part}"), json!(if ask { 70_000 + n } else { 0 }));
+            data.insert(format!("askp_rsqn{n}"), json!(if ask { n } else { 0 }));
+            data.insert(format!("bidp{part}"), json!(if bid { 70_000 - n } else { 0 }));
+            data.insert(format!("bidp_rsqn{n}"), json!(if bid { n } else { 0 }));
+        }
+        json!({"rsp_cd": "0000", "data": data})
+    };
+    for (asks, bids) in [(0, 10), (10, 0), (0, 0), (3, 7)] {
+        let read = ok(Broker::Meritz, &book(asks, bids).to_string(), None);
+        assert_eq!((read.input().asks.len(), read.input().bids.len()), (asks, bids));
+    }
+    for (key, value, field, kind) in [
+        ("askp10", json!(70_010), "askp4", DecodeKind::UnverifiedEmptyLevel),
+        ("askp_rsqn10", json!(1), "askp10", DecodeKind::InvalidPrice),
+        ("askp10", json!("0"), "askp10", DecodeKind::InvalidPrice),
+        ("askp_rsqn10", json!(null), "askp_rsqn10", DecodeKind::MissingRequired),
+    ] {
+        let mut bad = book(3, 7);
+        bad["data"][key] = value;
+        let e = decode(Broker::Meritz, "005930", Venue::Krx, &bad.to_string(), Some(1)).unwrap_err();
+        assert_eq!((e.field, e.kind), (field, kind));
     }
 }

@@ -37,6 +37,10 @@ _REASONS = (
     "invalid_http_request", "real_network_disabled", "broker_wire_contract_not_verified",
     "token_rejected_by_broker", "token_response_not_received_by_transport",
     "token_expiry_timezone_not_supplied", "caller_acknowledgement_not_supplied",
+    "key_folder_unavailable", "key_folder_ambiguous", "key_account_not_selected", "key_pair_missing",
+    "key_folder_unsafe", "credentials_for_another_connection",
+    "key_file_unsafe", "key_file_unreadable", "invalid_account_ending", "invalid_key_folder",
+    "meritz_device_not_found",
     "listing_required", "listing_venue_required", "venue_not_supported", "broker_not_registered",
     "client_inherited_from_another_process",
     "db_prior_token_uncertain", "meritz_explicit_device_required", "broker_request_rejected",
@@ -61,6 +65,7 @@ _REASONS = (
     "invalid_market_options", "market_list_not_enabled", "market_more_pages_indicated",
     "invalid_minute_options", "minute_route_not_enabled",
     "broker_paper_market_closed", "order_access_not_enabled", "order_route_not_enabled",
+    "live_orders_not_acknowledged", "live_orders_opt_in_without_live_orders",
     "order_refused_by_broker", "order_answer_contradictory", "order_result_unavailable",
     "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
     "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",
@@ -131,6 +136,14 @@ _ACTIONS = {
     "native_decoder_unavailable": "check_native_install",
     "broker_paper_market_closed": "check_market_hours",
     "order_refused_by_broker": "check_order_details",
+    "key_folder_unavailable": "check_key_files",
+    "key_folder_ambiguous": "check_key_files",
+    "key_account_not_selected": "check_key_files",
+    "key_pair_missing": "check_key_files",
+    "key_folder_unsafe": "check_key_files",
+    "credentials_for_another_connection": "check_key_files",
+    "key_file_unsafe": "check_key_files",
+    "key_file_unreadable": "check_key_files",
 }
 
 

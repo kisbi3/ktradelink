@@ -47,6 +47,7 @@ wiring is where a token gets printed or a retry gets added. The spec
      `deepcopy` with a `TypeError` that names no value.
    - The library never reads credentials from the environment, files, a
      keychain or a device. The caller passes them explicitly.
+     [ADR 0040](0040-declared-broker.md) adds two calls that read key files.
    - Invalid input raises `InvalidParameter("invalid_credentials")` with no
      chained exception.
    - Each client holds its own `InMemoryCredentialProvider` and

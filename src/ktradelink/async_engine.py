@@ -135,7 +135,7 @@ class AsyncBrokerEngine:
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
         db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
-        allow_orders: bool = False,
+        allow_orders: bool = False, allow_live_orders: bool = False,
     ) -> None:
         """Local registration only. Network access remains off by default."""
         self._active_loop()
@@ -145,6 +145,7 @@ class AsyncBrokerEngine:
             db_production_key_acknowledged=db_production_key_acknowledged,
             db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
             allow_account=allow_account, allow_orders=allow_orders,
+            allow_live_orders=allow_live_orders,
         )
 
     def status(self, broker: str) -> SessionStatus:

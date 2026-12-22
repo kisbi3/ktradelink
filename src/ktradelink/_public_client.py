@@ -212,10 +212,6 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "amend_order": _ACCOUNT,
     "cancel_order": _ACCOUNT,
 }
-_ORDER_METHODS = ("create_order", "amend_order", "cancel_order")
-_PAPER_ONLY = ("fetch_balance", "fetch_positions", "fetch_open_orders", "fetch_fills",
-               *_ORDER_METHODS)
-_LIVE_ACCOUNT_READS = ("fetch_balance", "fetch_positions")  # Meritz only (ADR 0038).
 
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
@@ -262,10 +258,6 @@ def _capability(broker: str, environment: str, method: str) -> Capability:
         state, reason = UNSUPPORTED, "environment_not_documented"
     elif broker not in _METHODS[method]:
         state, reason = UNSUPPORTED, "no_reviewed_token_and_quote_route"
-    elif (method in _PAPER_ONLY and environment != "paper"
-          and not (broker == "meritz" and method in _LIVE_ACCOUNT_READS)):
-        state = UNSUPPORTED
-        reason = "live_order_not_enabled" if method in _ORDER_METHODS else "live_account_not_enabled"
     else:
         state, reason = DOCUMENTED_CANDIDATE, "publisher_documented_not_gateway_verified"
     venue = "BROKER_COMPOSITE" if method == "fetch_order_book" and broker == "toss" else "KRX"
@@ -285,7 +277,8 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 class Credentials:
     """App key and secret, supplied explicitly by the caller.
 
-    The library never reads them from the environment, files or a keychain.
+    Only ``load_credentials()`` and ``open_broker()`` read key files, when called.
+    Nothing is read from the environment or a keychain.
     ``repr``/``str`` are redacted and the object cannot be pickled or copied.
     Python memory stays introspectable: do not dump private attributes.
 
@@ -294,7 +287,7 @@ class Credentials:
     Without it a generic Python name is sent.
     """
 
-    __slots__ = ("_pair",)
+    __slots__ = ("_pair", "_declared")
 
     def __init__(self, app_key: str, app_secret: str, *,
                  meritz_mac_address: str | None = None,
@@ -309,6 +302,8 @@ class Credentials:
         if pair is None:  # raised outside the handler: no chained context
             raise InvalidParameter("invalid_credentials")
         self._pair = pair
+        # (broker, environment) when load_credentials() read the keys, else None.
+        self._declared: tuple[str, str] | None = None
 
     def __repr__(self) -> str:
         return "Credentials(<redacted>)"
@@ -535,7 +530,7 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"bidp{suffix}"] = 100 - rank
             levels[f"askp_rsqn{rank}"] = rank
             levels[f"bidp_rsqn{rank}"] = rank - 1
-        last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
+        last_price, last_size = "askp9", "askp_rsqn9"
     else:
         return False
     try:
@@ -551,11 +546,14 @@ def _book_decoder_preflight(broker: str) -> bool:
             return False
     except Exception:
         return False
-    # A valid Kiwoom suffix must shorten only the affected side. A gap on
+    # A valid empty suffix must shorten only the affected side. A gap on
     # the other side must still fail beyond the output cap.
-    if broker == "kiwoom":
+    if broker in ("kiwoom", "meritz"):
         for rank in range(2, ORDER_BOOK_DEPTH + 1):
-            levels[f"buy_{rank}th_pre_bid"] = levels[f"buy_{rank}th_pre_req"] = "0"
+            if broker == "meritz":
+                levels[f"bidp{rank}"] = levels[f"bidp_rsqn{rank}"] = 0
+            else:
+                levels[f"buy_{rank}th_pre_bid"] = levels[f"buy_{rank}th_pre_req"] = "0"
         try:
             thin = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
             if type(thin) is not OrderBook or thin != OrderBook(
@@ -921,7 +919,7 @@ class BrokerClient:
         return plan_account(self._broker, self._environment, method, cast(str | None, symbol))
 
     def fetch_balance(self) -> Balance:
-        """Cash of the Kiwoom paper or Meritz live account that issued the key.
+        """Cash of the Kiwoom or Meritz account that issued the key.
 
         Requires ``allow_account=True``. Sends at most one token request and
         one account request. Never retries.
@@ -932,7 +930,7 @@ class BrokerClient:
         return cast(Balance, self._fetch_quote(plan, end))
 
     def fetch_positions(self) -> tuple[Position, ...]:
-        """Holdings of the Kiwoom paper or Meritz live account that issued the key.
+        """Holdings of the Kiwoom or Meritz account that issued the key.
 
         Same conditions as ``fetch_balance``. An empty account gives ``()``.
         Raises ``IncompleteAccountData`` when the broker indicates more pages
@@ -945,7 +943,7 @@ class BrokerClient:
         return cast(tuple[Position, ...], self._fetch_quote(plan, end))
 
     def fetch_open_orders(self, symbol: str | None = None) -> tuple[OpenOrder, ...]:
-        """KRX orders of the paper account that are not completely filled.
+        """KRX orders of the account that are not completely filled.
 
         Same conditions as ``fetch_positions``. Pass a symbol to narrow it.
         """
@@ -955,7 +953,7 @@ class BrokerClient:
         return cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end))
 
     def fetch_fills(self, symbol: str | None = None) -> tuple[Fill, ...]:
-        """KRX fills of the paper account, in the broker's order.
+        """KRX fills of the account, in the broker's order.
 
         Same conditions as ``fetch_open_orders``. The publisher does not
         state which period the list covers.
@@ -969,9 +967,10 @@ class BrokerClient:
         self, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
     ) -> OrderReceipt:
-        """Send one KRX cash order to the Kiwoom paper account.
+        """Send one KRX cash order to the Kiwoom account that issued the key.
 
-        Requires ``allow_orders=True``. ``price`` is in whole won: required
+        Requires ``allow_orders=True``, and ``allow_live_orders=True`` for a live
+        account, where it trades with real money. ``price`` is in whole won: required
         for a limit order, refused for a market order. A receipt means
         accepted, not filled.
 
@@ -990,7 +989,7 @@ class BrokerClient:
 
     def amend_order(self, order_id: str, symbol: str, quantity: int, *,
                     price: int | Decimal) -> OrderReceipt:
-        """Change ``quantity`` shares of one open paper order to a new limit price.
+        """Change ``quantity`` shares of one open order to a new limit price.
 
         Same send rules as ``create_order``. The receipt carries a new
         ``order_id``. Use that number for the next instruction.
@@ -998,7 +997,7 @@ class BrokerClient:
         return self._send_order("amend_order", "amend", symbol, quantity, price, None, order_id)
 
     def cancel_order(self, order_id: str, symbol: str, quantity: int) -> OrderReceipt:
-        """Cancel ``quantity`` shares of one open paper order.
+        """Cancel ``quantity`` shares of one open order.
 
         Same send rules as ``create_order``. The share count is explicit.
         Take it from ``OpenOrder.remaining`` to cancel everything left.
@@ -1316,7 +1315,7 @@ class BrokerClient:
                     raise ResponseSchemaError("composite_book_mismatch", delivery=received,
                                               stage="quote")
             elif (max(len(result.bids), len(result.asks)) > depth
-                  or (plan.broker != "kiwoom" and min(len(result.bids), len(result.asks)) < depth)):
+                  or (plan.broker not in ("kiwoom", "meritz") and min(len(result.bids), len(result.asks)) < depth)):
                 raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
                                           stage="quote")
         return result
@@ -1330,7 +1329,7 @@ def connect(
     db_production_key_acknowledged: bool = False,
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
     request_budget: SharedRequestBudget | None = None, allow_account: bool = False,
-    allow_orders: bool = False,
+    allow_orders: bool = False, allow_live_orders: bool = False,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -1341,16 +1340,20 @@ def connect(
       capability is only ``documented_candidate``.
     - ``allow_account=True`` additionally enables ``fetch_balance``,
       ``fetch_positions``, ``fetch_open_orders`` and ``fetch_fills`` for a
-      Kiwoom paper account, or the first two for a Meritz live account.
+      Kiwoom account, or the first two for a Meritz live account.
     - ``allow_orders=True`` additionally enables ``create_order``,
-      ``amend_order`` and ``cancel_order``. Kiwoom paper only. It requires
+      ``amend_order`` and ``cancel_order``. Kiwoom only. It requires
       ``allow_account=True``, because an unclear outcome can only be settled
-      by reading the account. There are no live orders.
+      by reading the account.
+    - ``allow_live_orders=True`` is required in addition to send orders to a live
+      account, with real money. It is refused for ``"paper"``, so changing only
+      the environment of a paper program never sends a live order.
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
     - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
-      before network opt-in. No device information is collected by the SDK.
+      before network opt-in. This call never looks it up.
+      Only ``load_credentials()`` and ``open_broker()`` do, for Meritz.
       An optional ``meritz_client_name`` replaces the generic program name.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - Optional ``request_budget`` coordinates paced writes with other clients
@@ -1369,10 +1372,13 @@ def connect(
         raise UnsupportedCapability("broker_or_environment_not_enabled")
     if type(credentials) is not Credentials:
         raise InvalidParameter("credentials_required")
+    if credentials._declared not in (None, (broker, environment)):
+        raise InvalidParameter("credentials_for_another_connection")
     if (type(allow_network) is not bool or type(accept_unverified) is not bool
             or type(db_production_key_acknowledged) is not bool
             or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool
-            or type(allow_account) is not bool or type(allow_orders) is not bool):
+            or type(allow_account) is not bool or type(allow_orders) is not bool
+            or type(allow_live_orders) is not bool):
         raise InvalidParameter("flags_must_be_bool")
     if allow_account and (
         _capability(broker, environment, "fetch_balance").state != DOCUMENTED_CANDIDATE
@@ -1384,6 +1390,10 @@ def connect(
         raise UnsupportedCapability("order_route_not_enabled")
     if allow_orders and not allow_account:
         raise InvalidParameter("orders_require_account_access")
+    if allow_live_orders and not (allow_orders and environment == "live"):
+        raise InvalidParameter("live_orders_opt_in_without_live_orders")
+    if allow_orders and environment == "live" and not allow_live_orders:
+        raise InvalidParameter("live_orders_not_acknowledged")
     if request_budget is not None and (
         type(request_budget) is not SharedRequestBudget or not rate_limit
     ):

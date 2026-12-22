@@ -1,9 +1,8 @@
 # Meritz reads and error envelope
 
 Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
-[ticker evidence](meritz-ticker-2026-12-19.md). Five live token requests, one ticker and one
-order book were sent with the maintainer's approval. Daily bars and account reads are untested
-against the Meritz server.
+[ticker evidence](meritz-ticker-2026-12-19.md). All live requests were sent with the maintainer's
+approval. No order was sent.
 
 ## Sources
 
@@ -29,7 +28,7 @@ says the account behind an app key is a real one. The paper environment stays cl
 - An unregistered code can still answer `0000`. The publisher says to check `shrn_iscd`, so
   a missing or different echo is rejected.
 - `prpr_hour` has a time without a date and is not used as a timestamp.
-- The export does not say how an empty rank looks. A zero price is rejected, not guessed.
+- The export does not say how an empty rank looks. See [wider live quotes](#wider-live-quotes).
 
 ## First live token answers
 
@@ -116,3 +115,39 @@ From the export and `corrections.json` above. Used by
   and `5822`, documented as "no data" for other account reads, and says to judge by the data.
 - Neither account request takes an account number. The key selects the account.
 - Minutes `ohhts_kapi_005r`: a bar has `cntg_hour` (HHMMSS) and no date, so they are not enabled.
+
+## First live daily and account reads
+
+21:39 KST, SDK `85800dd73880539d7baf6c359a225265176e513c` on Windows. One token, one daily request,
+one deposit and one holdings request, all accepted. No amount or holding was recorded.
+
+- Daily: `rsp_cd` was a readable `0000`, not damaged. `tr_cont` was `1` although every requested day was
+  present, so it does not by itself mean that the requested range is incomplete.
+- Deposit and holdings: `rsp_cd` `5766`, `tr_cont` `0`. No mapped deposit field was missing. `data`
+  was an object for the deposit and a list for the holdings.
+- Not established: whether amounts equal the broker's own screen, and the format of a real
+  holding row.
+
+## Wider live quotes
+
+21:41 to 21:43 KST, same SDK. Daily bars were compared with
+[Kiwoom paper](kiwoom-paper-reads-2026-12-22.md) regular bars, both adjusted.
+
+| Instrument | Range | Days equal | Prices that differ | Days with a different volume |
+|---|---|---|---|---|
+| 005930 | 77 bars from 2026-09-01 | Yes | `low` and `close` on 12-22 only | 68 |
+| 247540 | 16 bars from 2026-12-01 | Yes | `close` on 12-22 only | 16 |
+| 069500 | 16 bars | Yes | None | 16 |
+| 005935 | 16 bars | Yes | `low` and `close` on 12-22 only | 16 |
+| 0000D0 | 16 bars | Yes | None | 2 |
+
+- Every earlier day had the regular session's four prices. Only the current day, 12-22, showed later
+  trades. So Meritz probably replaces the prices afterwards. When it does so is unknown.
+- Meritz volume was never smaller. It probably includes trades after the regular session on
+  earlier days too. The `extended` label therefore still applies.
+- One year of 005930 returned 244 bars from 2025-12-23 to 2026-12-22 in one page.
+- The last four instruments also returned a ticker, equal to the current day's bar.
+- Order books: 247540, 005935, 005930 and 000087 had ten ranks per side. 069500 and 0000D0 had 0 for all
+  prices and sizes on both sides ([ADR 0039](../decisions/0039-meritz-empty-book-ranks.md)).
+- 999999 was refused with `IGW50006` for the ticker and `IGW50002` for daily bars. These codes are not
+  treated as "no such instrument".

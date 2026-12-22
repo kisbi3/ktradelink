@@ -4,7 +4,6 @@ import datetime as clock
 import http.client
 import json
 import re
-import sys
 import time
 import traceback
 import uuid
@@ -60,9 +59,10 @@ def run(monkeypatch, tmp_path, capsys):
     pytest.importorskip("_ktradelink_native")
     calls = []
     open_rows = [MINE]
+    server = {"host": "mockapi.kiwoom.com"}
 
     def connect(host, **_options):
-        assert host == "mockapi.kiwoom.com"
+        assert host == server["host"]
         conn = MagicMock()
 
         def request(_method, _path, body=None, headers=None):
@@ -100,10 +100,7 @@ def run(monkeypatch, tmp_path, capsys):
     for account, mark in (("555501234", ""), ("555509999", "OTHER")):
         (keys / f"{account}_appkey.txt").write_text(f"{mark}GUIDEKEY\n", encoding="utf-8")
         (keys / f"{account}_secretkey.txt").write_text(f"{mark}GUIDESECRET\n", encoding="utf-8")
-    (tmp_path / "common.py").write_text(BLOCKS[0], encoding="utf-8")
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    monkeypatch.syspath_prepend(tmp_path)
-    monkeypatch.delitem(sys.modules, "common", raising=False)
     monkeypatch.setattr(http.client, "HTTPSConnection", connect)
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms",
                         lambda: int(NOW.timestamp() * 1000))
@@ -116,9 +113,9 @@ def run(monkeypatch, tmp_path, capsys):
         shown = ""
         try:
             exec(compile(source, f"guide block {index}", "exec"), {"__name__": "__main__"})
-        except SystemExit as stop:
+        except kt.InvalidParameter as stop:
             shown = "".join(traceback.format_exception(stop))
-            assert stop.args == ("키 파일을 확인하세요. 아무것도 보내지 않았습니다.",)
+            assert stop.reason.startswith("key_") or stop.reason == "invalid_account_ending"
             assert stop.__cause__ is stop.__context__ is None
         output = capsys.readouterr()
         assert not any(secret in text for secret in SECRETS
@@ -126,9 +123,9 @@ def run(monkeypatch, tmp_path, capsys):
         return output.out.splitlines(), calls, bool(shown)
 
     execute.keys = keys
+    execute.server = server
     execute.open_rows = open_rows
-    yield execute
-    sys.modules.pop("common", None)
+    return execute
 
 
 TOKEN = ("au10001", None)
@@ -169,7 +166,20 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 12
+    assert len(BLOCKS) == 13
+
+
+def test_live_balance_example_uses_only_the_live_folder_and_server(run):
+    run.server["host"] = "api.kiwoom.com"
+    assert run(12)[1:] == ([], True)
+    run.keys.rename(run.keys.with_name("kiwoom-live"))
+    output, calls, stopped = run(12)
+    assert [api for api, _symbol in calls] == ["au10001", "kt00001", "kt00018"]
+    assert len(output) == 2 and not stopped
+
+
+def test_declaring_a_broker_sends_nothing(run):
+    assert run(0) == (["kiwoom paper"], [], False)
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
@@ -182,10 +192,6 @@ def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change
         (folder / name).write_text(text, encoding="utf-8")
     if change:
         change(folder)
-    (tmp_path / "common.py").write_text(BLOCKS[0], encoding="utf-8")
-    monkeypatch.syspath_prepend(tmp_path)
-    monkeypatch.setitem(sys.modules, "common", None)  # Restored to its former state afterwards.
-    del sys.modules["common"]
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(uuid, "getnode", lambda: node)
     factory = serve(monkeypatch, *answers)
@@ -238,7 +244,7 @@ def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
 ])
 def test_meritz_example_stops_without_keys(monkeypatch, tmp_path, change):
     files = {name: text for name, text in (MERITZ | change).items() if text is not None}
-    with pytest.raises(SystemExit, match="키 파일") as stopped:
+    with pytest.raises(kt.InvalidParameter, match="key_") as stopped:
         _meritz(monkeypatch, tmp_path, files)
     assert stopped.value.__cause__ is stopped.value.__context__ is None
 
@@ -255,12 +261,12 @@ def test_meritz_example_never_reads_a_linked_key(monkeypatch, tmp_path, kind, ma
             if getattr(error, "winerror", None) != 1314:  # Symlink privilege not held.
                 raise
             pytest.skip("symlink privilege unavailable")
-    with pytest.raises(SystemExit, match="키 파일"):
+    with pytest.raises(kt.InvalidParameter, match="key_file_unsafe"):
         _meritz(monkeypatch, tmp_path, MERITZ, change=link)
 
 
 def test_meritz_example_never_sends_an_invented_device(monkeypatch, tmp_path):
-    with pytest.raises(SystemExit, match="MAC"):
+    with pytest.raises(kt.UnsupportedCapability, match="meritz_device_not_found"):
         _meritz(monkeypatch, tmp_path, MERITZ, node=1 << 40)
 
 
@@ -308,15 +314,9 @@ def _twin(keys):
         (keys / f"777701234_{kind.upper()}.TXT").write_bytes(b"OTHER")
 
 
-def _only_one_account(keys):
-    for kind in PAIR:
-        (keys / f"555509999_{kind}.txt").unlink()
-
-
 @pytest.mark.parametrize("change,ending", [
     (None, "0000"),
     (None, "x1234"),
-    (_only_one_account, ""),
     (_twin, "1234"),
     (_write("777701234_appkey.txt"), "1234"),
     (_link("appkey", Path.hardlink_to), "1234"),
@@ -329,7 +329,7 @@ def _only_one_account(keys):
     (_write("555501234_secretkey.txt", b"K" * 4097), "1234"),
     (_write("555501234_secretkey.txt", b"\xffGUIDESECRET"), "1234"),
     (lambda keys: keys.rename(keys.with_name("moved")), "1234"),
-], ids=["no-match", "not-digits", "empty-ending", "uppercase-twin", "incomplete-twin",
+], ids=["no-match", "not-digits", "uppercase-twin", "incomplete-twin",
         "hardlinked-key", "hardlinked-secret", "symlinked-key", "symlinked-secret",
         "missing-secret", "missing-key", "empty-secret", "long-secret", "undecodable-secret", "missing-folder"])
 @pytest.mark.parametrize("index", [1, 6])

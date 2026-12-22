@@ -1,0 +1,35 @@
+name: 버그 신고
+description: 기대와 다르게 동작할 때
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "**앱 키, 시크릿, 토큰, 계좌번호, MAC 주소는 적지 마세요.** 이 글은 누구나 볼 수 있습니다."
+  - type: input
+    id: broker
+    attributes:
+      label: 증권사와 환경
+      placeholder: "kiwoom, paper"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 버전
+      description: KTradeLink 커밋 또는 버전, Python 버전, 운영체제
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을 했고 어떤 결과가 나왔나요?
+      description: 오류의 stage, reason, detail 값이 있으면 함께 적어 주세요. 계좌 금액과 보유 종목은 빼 주세요.
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: 확인
+      options:
+        - label: 키, 토큰, 계좌번호 같은 개인 정보를 넣지 않았습니다.
+          required: true

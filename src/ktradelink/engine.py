@@ -175,7 +175,7 @@ class BrokerEngine:
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
         db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
-        allow_orders: bool = False,
+        allow_orders: bool = False, allow_live_orders: bool = False,
     ) -> None:
         """Register one client without sending. Duplicate registrations are rejected."""
         self._check_process()
@@ -193,6 +193,7 @@ class BrokerEngine:
                 db_production_key_acknowledged=db_production_key_acknowledged,
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
                 allow_account=allow_account, allow_orders=allow_orders,
+                allow_live_orders=allow_live_orders,
             )
             if (client.broker != broker or client.environment != self.environment
                     or client.network_enabled is not allow_network):
@@ -285,7 +286,7 @@ class BrokerEngine:
         self, broker: str, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
     ) -> OrderReceipt:
-        """Send one paper order at most once. See ``BrokerClient.create_order``."""
+        """Send one order at most once. See ``BrokerClient.create_order``."""
         return self._client(broker, "create_order").create_order(
             symbol, side, quantity, order_type=order_type, price=price,
         )

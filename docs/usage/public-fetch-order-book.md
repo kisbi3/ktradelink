@@ -53,7 +53,8 @@ ticker request cannot substitute for the native book decoder check.
   crossed or one-sided. The optional timestamp is the last update.
   Other public routes leave it unset. No retrieval time is inferred.
 - [Meritz](../brokers/meritz-reads-2026-12-22.md) needs the explicit device value and a
-  response that echoes the symbol. An empty rank is rejected.
+  response that echoes the symbol. A trailing run of zero price and zero size is omitted
+  on each side, so either side can be empty ([ADR 0039](../decisions/0039-meritz-empty-book-ranks.md)).
 - LS clients raise `UnsupportedCapability` before sending a book request. No automatic fallback or retry occurs.
 
 [Scope and evidence](../brokers/market-data-controls-2026-12-19.md) ·

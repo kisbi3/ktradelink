@@ -118,7 +118,8 @@ never logged or inserted into `Ticker.info`.
   The testbed's `A`-prefixed quote code was also replaced by the guide's bare
   six-digit code.
 - Meritz's mandatory `mac_address` header is a **requirement name only**.
-  We never call `uuid.getnode` or probe the system to collect it.
+  The planner never calls `uuid.getnode` or probes the system to collect it. Only the
+  [declared connection](../decisions/0040-declared-broker.md) looks it up, for Meritz.
 - A fake successful HTTP status does not prove the broker's API-level
   success code, KRX/NXT provenance, time zone, live rate limits or entitlement.
 - Separate future work: actual secret/provider storage, token validity and

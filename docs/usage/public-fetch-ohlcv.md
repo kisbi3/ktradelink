@@ -95,8 +95,10 @@ All bounds below are Seoul midnights. In each example `until` is exclusive.
 ## Meritz extended bars
 
 `fetch_ohlcv("005930", since=..., until=..., adjustment="adjusted", session="extended")` on a
-Meritz live client returns KRX bars that include trades after the regular session. `close` can
-differ from the official close. The default `session="regular"` raises `UnsupportedCapability`,
+Meritz live client returns KRX bars that include trades after the regular session. In
+[one comparison](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes), prices of earlier days
+equaled the regular session and only the current day's `low` and `close` differed. Volume was
+larger on most days. The default `session="regular"` raises `UnsupportedCapability`,
 so the two never mix silently. The interval, closure, `limit` and coverage rules above apply,
 with these differences:
 
@@ -104,8 +106,7 @@ with these differences:
 - Meritz names no symbol in the response, so the SDK cannot check it.
 - `limit` caps the result only. The request always covers the whole interval.
 
-See [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md). No such request has been sent
-to Meritz yet.
+See [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md).
 
 ## Reading page errors
 

@@ -3,13 +3,13 @@
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
 > experimental ticker, listing, order-book and daily candle methods based on publisher
 > documentation and tested against mocked HTTPS. Apart from a
-> [small set of Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md) and
-> [one Meritz live ticker and order book](../brokers/meritz-reads-2026-12-22.md#first-live-quotes),
+> [small set of Kiwoom reads](../brokers/kiwoom-paper-reads-2026-12-22.md) and
+> a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes),
 > gateways remain unverified. Network
-> access is disabled by default. [Kiwoom paper](guide.ko.md#12-모의-계좌-잔고) and
+> access is disabled by default. [Kiwoom](guide.ko.md#12-모의-계좌-잔고) and
 > [Meritz live](guide.ko.md#16-메리츠-일봉과-실전-잔고) balance reads and
-> [Kiwoom paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in. No live
-> order or WebSocket operations are exposed.
+> [Kiwoom paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in,
+> [Kiwoom live orders](guide.ko.md#17-키움-실전-잔고와-주문) one more. No WebSocket operations are exposed.
 
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
@@ -99,6 +99,10 @@ except ktradelink.NetworkDisabled as err:
 
 ### Opting in to network calls (your own key, your own machine)
 
+With key files in `~/.ktradelink/kiwoom-paper`, one call
+[declares the broker](../decisions/0040-declared-broker.md):
+`ktradelink.open_broker("kiwoom", "paper", account="1234")`. To pass keys yourself:
+
 ```python
 from datetime import timedelta, timezone
 import ktradelink
@@ -109,7 +113,7 @@ creds = ktradelink.Credentials("YOUR_APP_KEY", "YOUR_APP_SECRET")
 client = ktradelink.connect(
     "kis",
     environment="paper",        # "live" or "paper" (never defaulted)
-    credentials=creds,          # explicit only; never read from env/files
+    credentials=creds,          # connect() never reads env/files
     allow_network=True,         # explicit network opt-in
     accept_unverified=True,     # acknowledges documented_candidate state
     kis_expiry_timezone=timezone(timedelta(hours=9)),
