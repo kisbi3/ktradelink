@@ -332,8 +332,54 @@ def test_kiwoom_signed_book_validates_all_levels_before_limit(native, https):
     assert book.bids == (OrderBookLevel(Decimal(70000), 12),)
 
 
+def _thin_kiwoom_book(bids, asks):
+    data = payload("kiwoom")
+    for side, count in (("buy", bids), ("sel", asks)):
+        for n in range(count + 1, 11):
+            part = "fpr" if n == 1 else f"{n}th_pre"
+            data[f"{side}_{part}_bid"] = "-0.00" if n % 2 else "+0"
+            data[f"{side}_{part}_req"] = "0"
+    return data
+
+
+@pytest.mark.parametrize("bids,asks", [(0, 0), (0, 10), (4, 0), (9, 10), (2, 7)])
+@pytest.mark.parametrize("limit", [None, 1, 5, 10])
+def test_kiwoom_tail_depth_per_side(bids, asks, limit, native, https):
+    https.side_effect = [token("kiwoom"), connection(_thin_kiwoom_book(bids, asks))]
+    book = client("kiwoom", "paper").fetch_order_book("005930", limit=limit)
+    assert len(book.bids) == min(bids, limit or 10)
+    assert len(book.asks) == min(asks, limit or 10)
+    if len(book.bids) >= 2:
+        assert book.bids[1].quantity == 0
+
+
+@pytest.mark.parametrize("side", ["buy", "sel"])
+def test_kiwoom_gap_beyond_limit_rejected(side, native, https):
+    data = payload("kiwoom")
+    data[f"{side}_9th_pre_bid"] = data[f"{side}_9th_pre_req"] = "0"
+    https.side_effect = [token("kiwoom"), connection(data)]
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        client("kiwoom", "paper").fetch_order_book("005930", limit=1)
+    assert caught.value.detail == f"{side}_9th_pre_bid: UnverifiedEmptyLevel"
+
+
+def test_kiwoom_legacy_zero_rejection_is_detected_before_send(native, https, monkeypatch):
+    decode = _native.decode_order_book_candidate
+
+    def legacy(broker, symbol, venue, payload, *, limit):
+        for key, value in json.loads(payload).items():
+            if key.endswith("_bid") and not Decimal(value):
+                raise ValueError(f"{key}: UnverifiedEmptyLevel")
+        return decode(broker, symbol, venue, payload, limit=limit)
+
+    monkeypatch.setattr(_native, "decode_order_book_candidate", legacy)
+    with pytest.raises(kt.UnsupportedCapability, match="native_decoder_unavailable"):
+        client("kiwoom", "paper").fetch_order_book("005930")
+    https.assert_not_called()
+
+
 @pytest.mark.parametrize("price,quantity,kind", [
-    ("-0.00", "0", "UnverifiedEmptyLevel"), ("+00", "1", "InvalidPrice"),
+    ("+00", "1", "InvalidPrice"), ("-0.00", "1", "InvalidPrice"),
     ("+-69100", "1", "InvalidPrice"), ("--69100", "1", "InvalidPrice"),
 ])
 def test_kiwoom_invalid_book_price_beyond_limit(price, quantity, kind, native, https, caplog):

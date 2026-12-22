@@ -133,11 +133,8 @@ fn crossed_and_locked_books_are_preserved() {
 }
 
 #[test]
-fn zero_price_levels_fail_closed_and_are_never_dropped() {
-    // No publisher documents an empty-rank encoding (ADR 0003, ChatGPT review
-    // of PR #29 M1): a 0/0 level is never read as "no quote" and removed.
+fn zero_rank_tails_are_specific_to_ka10004() {
     for (broker, fixture) in BROKERS {
-        // A 0/0 tail on the ask side (ranks 3..10) is refused, not shortened.
         let (p3, _) = keys(broker, true, 3);
         let tail = edited(broker, fixture, |r| {
             for n in 3..=10 {
@@ -146,20 +143,28 @@ fn zero_price_levels_fail_closed_and_are_never_dropped() {
                 r.insert(q, native(broker, 0));
             }
         });
-        let e = err(broker, &tail);
-        assert_eq!((e.field, e.kind), (p3.as_str(), DecodeKind::UnverifiedEmptyLevel));
-        // A limit that would hide the 0/0 ranks does not make the book valid.
-        let capped = decode(broker, "005930", Venue::Krx, &tail, Some(2));
-        assert_eq!(capped.unwrap_err().kind, DecodeKind::UnverifiedEmptyLevel);
+        if broker == Broker::Kiwoom {
+            assert_eq!(ok(broker, &tail, None).input().asks.len(), 2);
+            assert_eq!(ok(broker, &tail, Some(1)).input().asks.len(), 1);
+        } else {
+            let e = err(broker, &tail);
+            assert_eq!((e.field, e.kind), (p3.as_str(), DecodeKind::UnverifiedEmptyLevel));
+            let capped = decode(broker, "005930", Venue::Krx, &tail, Some(2));
+            assert_eq!(capped.unwrap_err().kind, DecodeKind::UnverifiedEmptyLevel);
+        }
 
-        // A single 0/0 rank at the deepest bid level is refused too.
         let (p10, q10) = keys(broker, false, 10);
         let last = edited(broker, fixture, |r| {
             r.insert(p10.clone(), native(broker, 0));
             r.insert(q10, native(broker, 0));
         });
-        let e = err(broker, &last);
-        assert_eq!((e.field, e.kind), (p10.as_str(), DecodeKind::UnverifiedEmptyLevel));
+        if broker == Broker::Kiwoom {
+            let book = ok(broker, &last, None);
+            assert_eq!((book.input().bids.len(), book.input().asks.len()), (9, 10));
+        } else {
+            let e = err(broker, &last);
+            assert_eq!((e.field, e.kind), (p10.as_str(), DecodeKind::UnverifiedEmptyLevel));
+        }
 
         // Zero price with resting quantity is malformed.
         let (p1, _) = keys(broker, false, 1);
@@ -193,6 +198,32 @@ fn missing_or_null_level_fields_are_errors_not_empty_levels() {
 }
 
 #[test]
+fn ka10004_empty_sides_and_invalid_tail_fields_are_checked_before_limit() {
+    let empty = edited(Broker::Kiwoom, KIWOOM, |r| {
+        for ask in [true, false] {
+            for n in 1..=ORDER_BOOK_DEPTH {
+                let (p, q) = keys(Broker::Kiwoom, ask, n);
+                r.insert(p, json!("-00.000"));
+                r.insert(q, json!("00"));
+            }
+        }
+    });
+    let book = ok(Broker::Kiwoom, &empty, None);
+    assert!(book.input().asks.is_empty() && book.input().bids.is_empty());
+    for (key, value, kind) in [
+        ("buy_10th_pre_bid", json!("1"), DecodeKind::UnverifiedEmptyLevel),
+        ("sel_10th_pre_req", json!("1"), DecodeKind::InvalidPrice),
+        ("buy_10th_pre_bid", json!("--0"), DecodeKind::InvalidPrice),
+        ("sel_10th_pre_req", json!("-0"), DecodeKind::InvalidField),
+        ("sel_10th_pre_req", json!(null), DecodeKind::MissingRequired),
+    ] {
+        let bad = edited(Broker::Kiwoom, &empty, |r| { r.insert(key.into(), value); });
+        let e = decode(Broker::Kiwoom, "005930", Venue::Krx, &bad, Some(1)).unwrap_err();
+        assert_eq!(e.kind, kind);
+    }
+}
+
+#[test]
 fn ka10004_accepts_one_sign_at_every_rank_but_still_validates_beyond_limit() {
     let signed = edited(Broker::Kiwoom, KIWOOM, |r| {
         for (ask, sign) in [(true, "+"), (false, "-")] {
@@ -207,7 +238,6 @@ fn ka10004_accepts_one_sign_at_every_rank_but_still_validates_beyond_limit() {
     assert_eq!(book.input().bids[9].price().as_str(), "69100");
     assert_eq!(book.input().asks[9].price().as_str(), "71000");
     for (price, qty, kind) in [
-        ("-0.00", "0", DecodeKind::UnverifiedEmptyLevel),
         ("+0", "1", DecodeKind::InvalidPrice),
         ("+-69100", "1", DecodeKind::InvalidPrice),
     ] {

@@ -64,11 +64,11 @@ decoder runs.
   source sent them. Unordered or duplicate levels are errors and are never
   sorted. Crossed and locked books are kept.
 - A level with a positive price keeps its quantity, even `0`.
-- A zero price is never interpreted, because no publisher documents how an
-  empty rank is encoded. Price `0` with quantity `0` is
-  `UnverifiedEmptyLevel`; a zero price with a quantity is `InvalidPrice`.
-  Fixed-depth routes require every rank. Toss arrays may be empty and
-  reject zero prices as invalid.
+- Only ka10004 omits trailing zero-price, zero-size pairs on each side
+  ([ADR 0032](../decisions/0032-kiwoom-book-tails.md)). A side can be empty.
+  A gap before a populated rank or a zero pair on another fixed-depth
+  route is `UnverifiedEmptyLevel`. Zero price with positive size is
+  `InvalidPrice`. Toss arrays may be empty and reject zero prices.
 - Only ka10004 prices may have a leading `+` or `-` ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)).
   The decoder checks magnitudes at every rank. Missing, `null`, blank,
   malformed or wrongly typed fields fail. Quantities stay unsigned.

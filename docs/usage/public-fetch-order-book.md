@@ -34,14 +34,16 @@ ticker request cannot substitute for the native book decoder check.
 - For nonempty sides, `book.bids[0]` is the highest bid and `book.asks[0]` the lowest ask.
   Each `OrderBookLevel` has a `Decimal` price and an integer share quantity.
   A zero quantity at a positive price is preserved.
-- `limit=None` returns every rank. KIS and Kiwoom require ten per side,
+- `limit=None` returns every populated rank. KIS and Kiwoom send ten pairs per side,
   DB requires five. Toss depth varies. Cap each side locally with an integer
   from 1 through 10 (DB through 5). Invalid limits, including booleans, raise
   `InvalidParameter` before sending. `params` must be empty or omitted.
 - Kiwoom ka10004 accepts one optional leading sign on prices at all ten
   ranks per side and returns each magnitude ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)).
-  Sizes remain unsigned. Missing levels, zero prices (including signed zero)
-  and malformed prices raise `ResponseSchemaError` even beyond `limit=1`.
+  Sizes remain unsigned. A trailing run of zero price and zero size is
+  omitted independently on each side ([ADR 0032](../decisions/0032-kiwoom-book-tails.md)).
+  Either or both sides can be empty. Missing fields, gaps, zero prices with
+  positive size and malformed values raise `ResponseSchemaError` even beyond `limit=1`.
 - The symbol follows ADR 0016. KIS accepts six ASCII uppercase letters or
   digits in the planner, as do DB and Toss. Kiwoom requires six digits.
   KRX is the default. Symbol and scope are request context.

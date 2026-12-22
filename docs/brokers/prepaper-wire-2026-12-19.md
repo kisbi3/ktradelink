@@ -77,7 +77,9 @@ each mapped ka10001 and ka10004 price string after validating at most one
 leading ASCII sign. Status, API ID and symbol checks still take precedence.
 Zero `cur_prc` fails. Zero open, high or low becomes `None`. These rules
 include signed and padded decimal zeros. All twenty book prices are checked
-before truncation. Zero-price levels still fail, including a 0/0 tail.
+before truncation. Only trailing 0/0 pairs are omitted on each side
+([ADR 0032](../decisions/0032-kiwoom-book-tails.md)). Gaps and zero-price
+levels with nonzero size still fail.
 Change columns, sizes, volume and ka11081 daily bars are outside this rule.
 
 ### Follow-up for #17 and #58
