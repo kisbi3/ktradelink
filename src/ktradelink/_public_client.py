@@ -47,7 +47,7 @@ from ktradelink._daily_history import (
     plan_regular_daily,
     select_daily,
 )
-from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes, meritz_refusal_code
+from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes, refusal_detail
 from ktradelink._https_transport import (
     HttpsTransport,
     build_quote_request,
@@ -232,11 +232,15 @@ _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.LOCAL_LIMIT: RateLimitExceeded,
     TransportFailure.RATE_LIMITED: RateLimitExceeded,
     TransportFailure.SERVER: BrokerUnavailable,
-    TransportFailure.MERITZ_INVALID: AuthenticationError,
-    TransportFailure.MERITZ_EXPIRED: AuthenticationError,
-    TransportFailure.MERITZ_THROTTLED: RateLimitExceeded,
-    TransportFailure.MERITZ_REJECTED: BrokerRejected,
-    TransportFailure.MERITZ_PAGE: BrokerRejected,
+    TransportFailure.TOKEN_REJECTED: AuthenticationError,
+    TransportFailure.TOKEN_EXPIRED: AuthenticationError,
+    TransportFailure.BROKER_LIMIT: RateLimitExceeded,
+    TransportFailure.REFUSED: BrokerRejected,
+    TransportFailure.WEB_PAGE: BrokerRejected,
+    TransportFailure.CREDENTIALS: AuthenticationError,
+    TransportFailure.ENVIRONMENT: AuthenticationError,
+    TransportFailure.ADDRESS: PermissionDenied,
+    TransportFailure.PERMISSION: PermissionDenied,
     TransportFailure.NOT_ENABLED: NetworkDisabled,
     TransportFailure.EVIDENCE_MISSING: UnsupportedCapability,
     # Only close() changes this client's credentials.
@@ -427,7 +431,8 @@ def _from_credential(error: CredentialError, stage: str) -> RequestFailure:
 def _from_token(error: TokenError) -> RequestFailure:
     received = DeliveryState.RESPONSE_RECEIVED
     if error.kind is TokenFailure.BROKER_REJECTED and error.decision is not None:
-        return RequestFailure(error.decision.error_cls, error.decision.reason, "token", received)
+        return RequestFailure(error.decision.error_cls, error.decision.reason, "token", received,
+                              error.detail)
     if error.kind is TokenFailure.STALE_CREDENTIAL:
         return RequestFailure(ClientClosed, "client_closed", "token", received)
     classes: dict[TokenFailure, type[KTradeLinkError]] = {
@@ -517,7 +522,7 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"bidp{rank}"] = str(100 - rank)
             levels[f"askp_rsqn{rank}"] = str(rank)
             levels[f"bidp_rsqn{rank}"] = str(rank - 1)
-        last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
+        last_price, last_size = "askp9", "askp_rsqn9"
     elif broker == "db":
         root = {"rsp_cd": "00000", "Out": levels}
         for rank in range(1, book_depth(broker) + 1):
@@ -525,7 +530,7 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"Bidp{rank}"] = str(100 - rank)
             levels[f"AskpRsqn{rank}"] = str(rank)
             levels[f"BidpRsqn{rank}"] = str(rank - 1)
-        last_price, last_size = "Bidp5", "BidpRsqn5"
+        last_price, last_size = "Askp4", "AskpRsqn4"
     elif broker == "kiwoom":
         levels["return_code"] = 0
         root = levels
@@ -563,21 +568,22 @@ def _book_decoder_preflight(broker: str) -> bool:
         return False
     # A valid empty suffix must shorten only the affected side. A gap on
     # the other side must still fail beyond the output cap.
-    if broker in ("kiwoom", "meritz"):
-        for rank in range(2, ORDER_BOOK_DEPTH + 1):
-            if broker == "meritz":
-                levels[f"bidp{rank}"] = levels[f"bidp_rsqn{rank}"] = 0
-            else:
-                levels[f"buy_{rank}th_pre_bid"] = levels[f"buy_{rank}th_pre_req"] = "0"
-        try:
-            thin = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
-            if type(thin) is not OrderBook or thin != OrderBook(
-                "005930", "KRX", broker, expected.bids[:1], expected.asks,
-            ):
-                return False
-        except Exception:
+    price, size = {
+        "kis": ("bidp{}", "bidp_rsqn{}"), "db": ("Bidp{}", "BidpRsqn{}"),
+        "kiwoom": ("buy_{}th_pre_bid", "buy_{}th_pre_req"), "meritz": ("bidp{}", "bidp_rsqn{}"),
+    }[broker]
+    zero = 0 if broker == "meritz" else "0"
+    for rank in range(2, book_depth(broker) + 1):
+        levels[price.format(rank)] = levels[size.format(rank)] = zero
+    try:
+        thin = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
+        if type(thin) is not OrderBook or thin != OrderBook(
+            "005930", "KRX", broker, expected.bids[:1], expected.asks,
+        ):
             return False
-    levels[last_price] = levels[last_size] = 0 if broker == "meritz" else "0"
+    except Exception:
+        return False
+    levels[last_price] = levels[last_size] = zero
     try:
         decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
     except ValueError as error:
@@ -990,19 +996,31 @@ class BrokerClient:
         return replace(cast(Ticker | OrderBook, result), symbol=asked)
 
     def _find_us_listing(self, asked: str, end: int | None) -> tuple[str, str]:
-        """The broker's own symbol and exchange. Kept for 24 hours."""
+        """The broker's own symbol and exchange. Kept for 24 hours.
+
+        KIS, LS and DB do not document their answer for a wrong exchange. A refusal
+        there moves on to the next exchange, and is raised if none has the symbol.
+        """
+        refusal: BrokerRejected | None = None
         for index, (symbol, venue) in enumerate(us_lookups(self._broker, asked)):
             plan = cast(UsPlan, plan_us(self._broker, self._environment, FIND_VENUE, symbol, venue))
             if index:
                 self._wait_turn(plan, end)
             self._ensure_token(plan, end)
-            found = cast(str, self._fetch_quote(plan, end))
+            try:
+                found = cast(str, self._fetch_quote(plan, end))
+            except BrokerRejected as error:
+                if self._broker not in ("kis", "ls", "db"):
+                    raise
+                refusal, found = refusal or error, ""
             if found:
                 with self._state_lock:
                     if not self.closed:
                         self._us_listings[asked] = (
                             monotonic_ns() + 86_400_000_000_000, symbol, found)
                 return symbol, found
+        if refusal is not None:
+            raise refusal
         raise InvalidSymbol("us_symbol_not_found", stage="quote",
                             delivery=DeliveryState.RESPONSE_RECEIVED)
 
@@ -1324,8 +1342,7 @@ class BrokerClient:
         elif type(plan) is AccountPlan:
             profile = _METHODS[plan.account_method][self._broker]
         elif type(plan) is UsPlan:
-            profile = _METHODS["fetch_ticker" if plan.quote_method == FIND_VENUE
-                               else plan.quote_method][self._broker]
+            profile = _FETCH_TICKER[self._broker]
         elif type(plan) is OrderPlan:
             profile = _ACCOUNT[self._broker]
         elif type(plan) is OrderBookRequestPlan:
@@ -1351,9 +1368,8 @@ class BrokerClient:
                 status_result.reason, delivery=received, stage="quote",
                 detail=(kiwoom_refusal_codes(text)
                         if self._broker == "kiwoom" and type(plan) in (AccountPlan, OrderPlan, UsPlan)
-                        else meritz_refusal_code(parse_wire_json(text))
-                        if self._broker == "meritz"
-                        and status_result.error_cls is not ResponseSchemaError else None),
+                        else refusal_detail(self._broker, parse_wire_json(text))
+                        if status_result.error_cls is not ResponseSchemaError else None),
             )
         if type(plan) is AccountPlan and (
                 self._broker == "meritz" or plan.account_method != "fetch_balance"):
@@ -1433,8 +1449,7 @@ class BrokerClient:
                 ):
                     raise ResponseSchemaError("composite_book_mismatch", delivery=received,
                                               stage="quote")
-            elif (max(len(result.bids), len(result.asks)) > depth
-                  or (plan.broker not in ("kiwoom", "meritz") and min(len(result.bids), len(result.asks)) < depth)):
+            elif max(len(result.bids), len(result.asks)) > depth:
                 raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
                                           stage="quote")
         return result

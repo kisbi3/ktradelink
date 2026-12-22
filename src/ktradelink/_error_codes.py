@@ -1,15 +1,15 @@
-"""Pinned, broker-specific HTTP-200 quote and token body error classification.
+"""Pinned, broker-specific quote and token body error classification.
 
 Every mapping below comes from that broker's own pinned publisher evidence in
 ``docs/brokers/rate-limit-error-evidence-2026-11-05.md`` and
 ``docs/brokers/paper-environment-evidence-2026-11-05.md``. Codes are **never**
-transferred across brokers (G-E1), and upstream messages or unmapped native
-codes are **never** surfaced in public exceptions, except the short numeric
-codes of a refused Kiwoom account or order request (``kiwoom_refusal_codes``).
+transferred across brokers (G-E1). Upstream messages are **never** surfaced in
+public exceptions. Only codes in the short published forms that
+``shown_detail`` accepts can appear in ``detail`` (ADR 0044).
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ktradelink._wire_json import parse_wire_json
@@ -95,8 +95,13 @@ def kiwoom_rest_marker(message: object) -> str | None:
 _SHOWN_DETAIL = re.compile(
     r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
     r"|(?:ord_no|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
-    r"|token: (?:json|error|rsp_cd|code|access_token|token_type|expires_in)"
-    r"|rsp_cd: (?:[A-Z]{3}[0-9]{5}|[0-9]{4,5})"
+    r"|token: (?:json|error|status|rsp_cd|code|access_token|token|token_type|expires_in"
+    r"|access_token_token_expired|expires_dt)"
+    r"|(?:rsp_cd|msg_cd|error_code): (?:[A-Z]{3}[0-9]{5}|[0-9]{4,5})"
+    r"|error: (?:invalid_request|invalid_client|unsupported_grant_type|access_denied"
+    r"|invalid-request|invalid-token|expired-token|token-revoked|forbidden|rate-limit-exceeded"
+    r"|stock-not-found|unsupported-symbol|unsupported-market|market-not-supported-for-stock"
+    r"|prerequisite-required|login-user-not-found|maintenance|internal-error)"
 )
 
 
@@ -153,6 +158,78 @@ def kiwoom_refusal_codes(text: str) -> str | None:
     return detail if business is None else f"{detail} RC{business}"
 
 
+# DB: root ``rsp_cd``. Its published table lists the same codes under several HTTP
+# statuses, so the code decides (dbsec-open-api@564b5100 docs/errors_and_rate_limits.md).
+_DB_BODY_CODES: dict[str, BodyErrorDecision] = {
+    **dict.fromkeys(("IGW00102", "IGW00103", "IGW00104", "IGW00105"),
+                    BodyErrorDecision(AuthenticationError, "broker_credentials_rejected")),
+    **dict.fromkeys(("IGW00121", "IGW00122"), BodyErrorDecision(
+        AuthenticationError, "broker_token_rejected", drop_token=True)),
+    "IGW00123": BodyErrorDecision(AuthenticationError, "broker_token_expired", drop_token=True),
+    "IGW00201": BodyErrorDecision(RateLimitExceeded, "broker_rate_limit_exceeded"),
+    "IGW00303": BodyErrorDecision(PermissionDenied, "broker_ip_mismatch"),
+    "IGW40342": BodyErrorDecision(PermissionDenied, "broker_permission_denied"),
+}
+_REFUSED = BodyErrorDecision(BrokerRejected, "broker_request_rejected")
+_DB_REQUEST_CODE = re.compile("IGW40[0-9]{3}")  # The request, not the server, was at fault.
+# Toss: the OAuth ``error`` text, or ``error.code`` of its API envelope (OpenAPI 1.2.32).
+_TOSS_CODES: dict[str, BodyErrorDecision] = {
+    "invalid_client": BodyErrorDecision(AuthenticationError, "broker_credentials_rejected"),
+    # The one published example says "IP address not allowed".
+    "access_denied": BodyErrorDecision(PermissionDenied, "broker_ip_mismatch"),
+    "invalid-token": _DB_BODY_CODES["IGW00121"],
+    "token-revoked": _DB_BODY_CODES["IGW00121"],
+    "expired-token": _DB_BODY_CODES["IGW00123"],
+    "rate-limit-exceeded": _DB_BODY_CODES["IGW00201"],
+    "stock-not-found": _REFUSED,
+}
+
+
+def _toss_code(root: Mapping[str, object]) -> object:
+    error = root.get("error")
+    return error.get("code") if type(error) is dict else error
+
+
+_CODE_OF: dict[str, tuple[tuple[str, Callable[[Mapping[str, object]], object]], ...]] = {
+    "kis": (("msg_cd", lambda root: root.get("msg_cd")),
+            ("error_code", lambda root: root.get("error_code"))),
+    "ls": (("rsp_cd", lambda root: root.get("rsp_cd")),),
+    "db": (("rsp_cd", lambda root: root.get("rsp_cd")),),
+    "toss": (("error", _toss_code),),
+}
+
+
+def refusal_detail(broker: str, root: object) -> str | None:
+    """``rsp_cd: IGW00103`` for display: a short code of a known form, never a message."""
+    if broker == "meritz":
+        return meritz_refusal_code(root)
+    if type(root) is not dict:
+        return None
+    for name, read in _CODE_OF.get(broker, ()):
+        code = read(root)
+        if type(code) is str and (detail := shown_detail(f"{name}: {code}")) is not None:
+            return detail
+    return None
+
+
+def http_refusal(broker: str, root: object) -> BodyErrorDecision | None:
+    """What a non-200 answer of KIS, DB or Toss means, when its own code settles it.
+
+    LS publishes no codes for a throttle or a rejected token, so none is inferred.
+    """
+    if type(root) is not dict:
+        return None
+    if broker == "kis":
+        return kis_quote_failure(root.get("msg_cd"))
+    code = root.get("rsp_cd") if broker == "db" else _toss_code(root)
+    if type(code) is not str:
+        return None
+    if broker == "db":
+        return _DB_BODY_CODES.get(code) or (
+            _REFUSED if _DB_REQUEST_CODE.fullmatch(code) else None)
+    return _TOSS_CODES.get(code) if broker == "toss" else None
+
+
 def classify_quote_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision:
@@ -180,6 +257,10 @@ def classify_quote_body_error(
             return BodyErrorDecision(AuthenticationError, reason, drop_token=True)
         if code in ("EGW00200", "EGW00201"):
             return BodyErrorDecision(RateLimitExceeded, "broker_rate_limit_exceeded")
+    if broker == "db":
+        code = root.get("rsp_cd")
+        return _DB_BODY_CODES.get(code, _DEFAULT_REJECTION) if type(code) is str \
+            else _DEFAULT_REJECTION
     # LS has no documented REST throttle or token-invalid body code (G-E16).
     return _DEFAULT_REJECTION
 
@@ -234,4 +315,9 @@ def classify_token_body_error(
     if broker == "kis" and root.keys() <= {"rt_cd", "msg_cd", "msg1"}:
         if root.get("rt_cd") == "1" and root.get("msg_cd") == "MCA00124":
             return _KIS_BODY_CODES["MCA00124"]
+    if broker == "db" and "access_token" not in root:
+        code = root.get("rsp_cd")
+        # A rejected token means nothing on the route that issues one.
+        if type(code) is str and code in _DB_BODY_CODES and not _DB_BODY_CODES[code].drop_token:
+            return _DB_BODY_CODES[code]
     return None

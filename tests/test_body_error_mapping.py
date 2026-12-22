@@ -10,7 +10,7 @@ import pytest
 
 import ktradelink
 from ktradelink import _public_client
-from ktradelink._error_codes import classify_quote_body_error
+from ktradelink._error_codes import classify_quote_body_error, shown_detail
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -50,7 +50,7 @@ def _assert_clean_error(error: ktradelink.KTradeLinkError, expected_reason: str)
     assert error.reason == expected_reason
     assert error.stage == "quote"
     assert error.delivery is DeliveryState.RESPONSE_RECEIVED
-    assert error.detail is None
+    assert error.detail in (None, shown_detail(error.detail))  # A short code at most.
     assert error.__cause__ is None
     assert error.__context__ is None
     text = str(error)

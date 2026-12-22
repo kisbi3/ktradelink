@@ -39,6 +39,9 @@ from ktradelink._token_codec import (
     save_example_token_response,
 )
 
+# Every broker but Kiwoom gets these (ADR 0044).
+CLIENT_HEADERS = (("accept", "*/*"), ("user-agent", "python-http-client/3"))
+
 KEY = "SYNTHETIC_KEY"
 SECRET = "SYNTH+SECRET&=/%"  # characters that must be form-encoded
 
@@ -56,7 +59,7 @@ def test_token_request_is_the_documented_form_body():
     assert (req.method, req.origin, req.path, req.query) == (
         "POST", "https://openapi.ls-sec.co.kr:8080", "/oauth2/token", ()
     )
-    assert req.headers == (("content-type", "application/x-www-form-urlencoded"),)
+    assert req.headers == (("content-type", "application/x-www-form-urlencoded"), *CLIENT_HEADERS)
     assert parse_qsl(req.body.decode("ascii"), strict_parsing=True) == [
         ("grant_type", "client_credentials"),
         ("appkey", KEY),
@@ -108,7 +111,7 @@ def test_quote_request_is_bearer_only_with_t1102_headers_and_body():
         "tr_cont": "N",
         "tr_cont_key": "",
         "mac_address": "",
-        "authorization": "Bearer SYNTHETIC_TOKEN",
+        "authorization": "Bearer SYNTHETIC_TOKEN", **dict(CLIENT_HEADERS),
     }
     # LS quotes do not carry the app key/secret (unlike KIS).
     assert all(KEY not in value and SECRET not in value for _, value in req.headers)
@@ -172,19 +175,14 @@ def test_either_documented_lifetime_form_yields_a_relative_lease(
 
 
 @pytest.mark.parametrize("payload", [
-    GOOD | {"expire_in": 86400},                                      # both spellings
+    GOOD | {"expire_in": 3600},                                       # two different lifetimes
     {k: v for k, v in GOOD.items() if k != "expires_in"},             # neither
-    {k: v for k, v in GOOD.items() if k != "scope"},                  # scope missing
-    GOOD | {"scope": "login"},
     GOOD | {"token_type": "mac"},
-    {k: v for k, v in GOOD.items() if k != "token_type"},
     GOOD | {"expires_in": True},
     GOOD | {"expires_in": 86400.0},
-    GOOD | {"expires_in": "86400"},
     GOOD | {"expires_in": 0},
     GOOD | {"expires_in": -1},
     GOOD | {"expires_in": MAX_RELATIVE_LIFETIME_S + 1},
-    WITHOUT_LIFETIME | {"expire_in": 86400},    # table name with the example's type
     WITHOUT_LIFETIME | {"expire_in": "086400"},
     WITHOUT_LIFETIME | {"expire_in": "+86400"},
     WITHOUT_LIFETIME | {"expire_in": " 86400"},
@@ -195,8 +193,7 @@ def test_either_documented_lifetime_form_yields_a_relative_lease(
     WITHOUT_LIFETIME | {"expire_in": ""},
     WITHOUT_LIFETIME | {"expire_in": str(MAX_RELATIVE_LIFETIME_S + 1)},
     WITHOUT_LIFETIME | {"expire_in": None},
-    GOOD | {"expire_in": "86400"},                                  # both forms at once
-    GOOD | {"rsp_cd": "00000"},                                       # gateway envelope
+    GOOD | {"rsp_cd": "IGW00103"},                                    # refusal next to a token
     GOOD | {"error": "invalid_client"},
     GOOD | {"access_token": ""},
     GOOD | {"access_token": "A\r\nB"},

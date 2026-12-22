@@ -74,7 +74,7 @@ def test_native_function_requires_keyword_limit() -> None:
 
 
 @pytest.mark.parametrize("broker", list(FILES))
-def test_zero_pair_tail_is_only_absent_for_kiwoom(broker: str) -> None:
+def test_a_zero_pair_tail_is_empty(broker: str) -> None:
     zero = 0 if broker == "ls" else "0"
     keys = {"kis": ("bidp{}", "bidp_rsqn{}"), "ls": ("bidho{}", "bidrem{}"),
             "kiwoom": ("buy_{}th_pre_bid", "buy_{}th_pre_req")}[broker]
@@ -82,17 +82,10 @@ def test_zero_pair_tail_is_only_absent_for_kiwoom(broker: str) -> None:
     for n in (9, 10):
         book_row(broker, doc)[keys[0].format(n)] = zero
         book_row(broker, doc)[keys[1].format(n)] = zero
-    if broker == "kiwoom":
-        book = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc))
-        assert book.bids == BIDS[:8] and book.asks == ASKS
-        limited = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc), limit=2)
-        assert limited.bids == BIDS[:2] and limited.asks == ASKS[:2]
-    else:
-        with pytest.raises(ValueError) as caught:
-            decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc))
-        assert str(caught.value) == f"{keys[0].format(9)}: UnverifiedEmptyLevel"
-        with pytest.raises(ValueError, match="UnverifiedEmptyLevel"):
-            decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc), limit=2)
+    book = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc))
+    assert book.bids == BIDS[:8] and book.asks == ASKS
+    limited = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc), limit=2)
+    assert limited.bids == BIDS[:2] and limited.asks == ASKS[:2]
     book_row(broker, doc)[keys[1].format(9)] = 1 if broker == "ls" else "1"
     with pytest.raises(ValueError, match="InvalidPrice"):
         decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc))

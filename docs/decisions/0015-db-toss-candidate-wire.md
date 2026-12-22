@@ -9,6 +9,8 @@
   [2026-11-05 ledger](../brokers/live-auth-transport-gates-2026-11-05.md).
   ADR 0005–0012 stay binding. Meritz stays blocked.
 
+> Token shape: replaced by [ADR 0044](0044-first-connection-gaps.md).
+
 ## Context
 
 Until now `_SUPPORTED_CANDIDATES` was KIS, Kiwoom and LS. DB and Toss had

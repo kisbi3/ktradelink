@@ -254,13 +254,13 @@ def test_error_delivery_and_token_eviction_without_retry(
 
 
 @pytest.mark.parametrize(("broker", "detail"), [
-    ("kis", "bidp10: UnverifiedEmptyLevel"),
+    ("kis", "bidp9: UnverifiedEmptyLevel"),
     ("kiwoom", "sel_fpr_bid: InvalidPrice"),
 ])
 def test_no_silent_repair_or_truncation(broker, detail, native, https):
     data = payload(broker)
     if broker == "kis":
-        data["output1"].update(bidp10="0", bidp_rsqn10="0")
+        data["output1"].update(bidp9="0", bidp_rsqn9="0")
     else:
         data["sel_fpr_bid"] = "++70100"
     https.side_effect = [token(broker), connection(data)]
@@ -271,8 +271,11 @@ def test_no_silent_repair_or_truncation(broker, detail, native, https):
     assert caught.value.__context__ is None and https.call_count == 2
 
 
+TWO = (OrderBookLevel(Decimal(3), 0), OrderBookLevel(Decimal(4), 0))
+
+
 @pytest.mark.parametrize("change", [{"broker": "db"}, {"symbol": "000660"}, {"venue": "NXT"},
-                                    {"bids": ()}, {"asks": ()}])
+                                    {"bids": TWO[::-1]}, {"asks": TWO}])
 def test_checks_actual_result_after_successful_preflight(change, https, monkeypatch):
     monkeypatch.setattr(_public_client, "_book_decoder_preflight", lambda broker: True)
     good = OrderBook("005930", "KRX", "kis", (OrderBookLevel(Decimal(1), 0),),

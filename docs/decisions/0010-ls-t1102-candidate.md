@@ -5,6 +5,8 @@
 - Base: PR #24 (`claude/issue-17-transport-hardening`) on top of `main` `2d1f416f7e689c38ebf1ac056773a4c84a76c6da`.
 - Related: Issue #17. Supersedes the LS-specific statements in ADR 0006 ("LS onboarding/demo response is not assumed equal to `t1102`"), ADR 0007 (onboarding walkthrough path) and ADR 0008 ("LS remains an onboarding candidate"). Everything else in ADR 0005–0009 stays binding.
 
+> Token shape: replaced by [ADR 0044](0044-first-connection-gaps.md).
+
 ## Context
 
 Until now the LS planner used the onboarding `GET /stock/market-data` with

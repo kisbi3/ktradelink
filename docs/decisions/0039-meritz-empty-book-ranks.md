@@ -21,4 +21,4 @@ not been seen. The publisher does not describe either.
 - The check before the token request now includes a one-sided short book and a deep gap. An
   extension built before this change stops there with `native_decoder_unavailable`. Rebuild it.
   The native contract stays 7.
-- KIS, LS and DB keep refusing empty ranks.
+- KIS, LS and DB kept refusing empty ranks here. [ADR 0044](0044-first-connection-gaps.md) changed that.

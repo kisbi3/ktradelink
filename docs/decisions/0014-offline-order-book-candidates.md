@@ -9,6 +9,8 @@
   (Rust core and decoder candidates), ADR 0010 (LS t1102). They stay binding.
 - Evidence: [order-book ledger](../brokers/order-book-evidence-2026-11-05.md).
 
+> Empty ranks and Toss ask order: replaced by [ADR 0044](0044-first-connection-gaps.md).
+
 ## Context
 
 `ktradelink.models.OrderBook` exists (ADR 0003), and the market-data spec

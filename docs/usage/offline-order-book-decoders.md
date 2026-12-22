@@ -60,15 +60,13 @@ decoder runs.
 
 ## What the decoder guarantees
 
-- Bids are strictly descending and asks strictly ascending, exactly as the
-  source sent them. Unordered or duplicate levels are errors and are never
-  sorted. Crossed and locked books are kept.
+- Bids are strictly descending and asks strictly ascending. Toss asks sent
+  wholly highest first are turned around ([ADR 0044](../decisions/0044-first-connection-gaps.md)).
+  Other unordered or duplicate levels are errors and are never sorted. Crossed and locked books are kept.
 - A level with a positive price keeps its quantity, even `0`.
-- Only ka10004 ([ADR 0032](../decisions/0032-kiwoom-book-tails.md)) and Meritz
-  ([ADR 0039](../decisions/0039-meritz-empty-book-ranks.md)) omit trailing zero-price, zero-size
-  pairs on each side. A side can be empty.
-  A gap before a populated rank or a zero pair on another fixed-depth
-  route is `UnverifiedEmptyLevel`. Zero price with positive size is
+- Fixed-depth routes omit trailing zero-price, zero-size pairs on each side
+  ([ADR 0044](../decisions/0044-first-connection-gaps.md)). Only Kiwoom and Meritz have sent them so far.
+  A side can be empty. A gap before a populated rank is `UnverifiedEmptyLevel`. Zero price with positive size is
   `InvalidPrice`. Toss arrays may be empty and reject zero prices.
 - Only ka10004 prices may have a leading `+` or `-` ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)).
   The decoder checks magnitudes at every rank. Missing, `null`, blank,

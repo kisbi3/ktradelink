@@ -133,9 +133,8 @@ fn crossed_and_locked_books_are_preserved() {
 }
 
 #[test]
-fn zero_rank_tails_need_a_documented_exception() {
+fn a_zero_rank_tail_is_empty_and_a_gap_is_refused() {
     for (broker, fixture) in BROKERS {
-        let (p3, _) = keys(broker, true, 3);
         let tail = edited(broker, fixture, |r| {
             for n in 3..=10 {
                 let (p, q) = keys(broker, true, n);
@@ -143,14 +142,18 @@ fn zero_rank_tails_need_a_documented_exception() {
                 r.insert(q, native(broker, 0));
             }
         });
-        if broker == Broker::Kiwoom {
-            assert_eq!(ok(broker, &tail, None).input().asks.len(), 2);
-            assert_eq!(ok(broker, &tail, Some(1)).input().asks.len(), 1);
-        } else {
-            let e = err(broker, &tail);
-            assert_eq!((e.field, e.kind), (p3.as_str(), DecodeKind::UnverifiedEmptyLevel));
-            let capped = decode(broker, "005930", Venue::Krx, &tail, Some(2));
-            assert_eq!(capped.unwrap_err().kind, DecodeKind::UnverifiedEmptyLevel);
+        assert_eq!(ok(broker, &tail, None).input().asks.len(), 2);
+        assert_eq!(ok(broker, &tail, Some(1)).input().asks.len(), 1);
+
+        // A populated rank after an empty one is refused, also beyond the cap.
+        let (p9, q9) = keys(broker, true, 9);
+        let gap = edited(broker, fixture, |r| {
+            r.insert(p9.clone(), native(broker, 0));
+            r.insert(q9, native(broker, 0));
+        });
+        for limit in [None, Some(2)] {
+            let e = decode(broker, "005930", Venue::Krx, &gap, limit).unwrap_err();
+            assert_eq!((e.field, e.kind), (p9.as_str(), DecodeKind::UnverifiedEmptyLevel));
         }
 
         let (p10, q10) = keys(broker, false, 10);
@@ -158,13 +161,8 @@ fn zero_rank_tails_need_a_documented_exception() {
             r.insert(p10.clone(), native(broker, 0));
             r.insert(q10, native(broker, 0));
         });
-        if broker == Broker::Kiwoom {
-            let book = ok(broker, &last, None);
-            assert_eq!((book.input().bids.len(), book.input().asks.len()), (9, 10));
-        } else {
-            let e = err(broker, &last);
-            assert_eq!((e.field, e.kind), (p10.as_str(), DecodeKind::UnverifiedEmptyLevel));
-        }
+        let book = ok(broker, &last, None);
+        assert_eq!((book.input().bids.len(), book.input().asks.len()), (9, 10));
 
         // Zero price with resting quantity is malformed.
         let (p1, _) = keys(broker, false, 1);

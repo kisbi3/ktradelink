@@ -42,6 +42,9 @@ from ktradelink._token_codec import (
     save_example_token_response,
 )
 
+# Every broker but Kiwoom gets these (ADR 0044).
+CLIENT_HEADERS = (("accept", "*/*"), ("user-agent", "python-http-client/3"))
+
 CLIENT = "SYNTHETIC_TOSS_CLIENT"
 SECRET = "SYNTH+TOSS&SECRET=/%"  # characters that must be form-encoded
 GOOD = {"access_token": "SYNTHETIC_TOSS_TOKEN", "token_type": "Bearer", "expires_in": 86400}
@@ -110,7 +113,7 @@ def test_token_request_is_the_documented_client_credentials_form():
     assert (req.method, req.origin, req.path, req.query) == (
         "POST", "https://openapi.tossinvest.com", "/oauth2/token", ()
     )
-    assert req.headers == (("content-type", "application/x-www-form-urlencoded"),)
+    assert req.headers == (("content-type", "application/x-www-form-urlencoded"), *CLIENT_HEADERS)
     assert parse_qsl(req.body.decode("ascii"), strict_parsing=True) == [
         ("grant_type", "client_credentials"),
         ("client_id", CLIENT),
@@ -179,21 +182,17 @@ WITHOUT = {key: {k: v for k, v in GOOD.items() if k != key} for key in GOOD}
 
 
 @pytest.mark.parametrize("payload", [
-    WITHOUT["access_token"], WITHOUT["token_type"], WITHOUT["expires_in"],
-    GOOD | {"scope": "oob"},
-    GOOD | {"refresh_token": "SYNTHETIC"},
-    GOOD | {"result": {}},
+    WITHOUT["access_token"], WITHOUT["expires_in"],
     GOOD | {"error": "invalid_client"},
     GOOD | {"error_description": "SYNTHETIC"},
     GOOD | {"error_uri": "https://example.invalid"},
     {"error": "access_denied", "error_description": "IP address not allowed"},
     {"error": {"requestId": "SYNTHETIC", "code": "rate-limit-exceeded", "message": "x"}},
     {"result": GOOD},  # the BFF envelope is not used by /oauth2/token
-    GOOD | {"token_type": "bearer"},
     GOOD | {"token_type": "MAC"},
     GOOD | {"expires_in": True},
     GOOD | {"expires_in": 86400.0},
-    GOOD | {"expires_in": "86400"},
+    GOOD | {"expires_in": "086400"},
     GOOD | {"expires_in": 0},
     GOOD | {"expires_in": -1},
     GOOD | {"expires_in": MAX_RELATIVE_LIFETIME_S + 1},
@@ -452,7 +451,7 @@ def test_quote_request_is_a_bearer_get_without_an_account_header(receive_token_r
     req = build_quote_request(_plan(), identity, provider, cache, now_ms=1_000)
     assert (req.method, req.origin, req.path, req.query, req.body) == (
         "GET", "https://openapi.tossinvest.com", "/api/v1/prices", (("symbols", "005930"),), None)
-    assert req.headers == (("authorization", "Bearer SYNTHETIC_TOSS_TOKEN_1"),)
+    assert req.headers == (("authorization", "Bearer SYNTHETIC_TOSS_TOKEN_1"), *CLIENT_HEADERS)
     for change in (
         {"query": (("symbols", "005930,000660"),)},
         {"query": (("symbols", "005930"), ("client_id", CLIENT))},
@@ -507,7 +506,7 @@ def test_token_then_quote_end_to_end_through_the_existing_decoder(
     assert conn.request.call_args.args == ("GET", "/api/v1/prices?symbols=005930")
     assert conn.request.call_args.kwargs["body"] is None
     assert conn.request.call_args.kwargs["headers"] == {
-        "authorization": "Bearer SYNTHETIC_TOSS_TOKEN_1"}
+        "authorization": "Bearer SYNTHETIC_TOSS_TOKEN_1", **dict(CLIENT_HEADERS)}
     ticker = decode_offline_quote_response(_plan(), http_status=response.status,
                                            json_text=response.json_text)
     assert (ticker.symbol, ticker.venue, ticker.broker) == ("005930", "KRX", "toss")

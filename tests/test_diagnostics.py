@@ -184,13 +184,13 @@ ERROR_BODY = json.dumps({
 }).encode()
 
 
-def test_diagnostics_are_off_by_default_and_the_error_body_is_not_read(monkeypatch):
+def test_diagnostics_are_off_by_default_and_an_unknown_code_is_not_shown(monkeypatch):
     conn = _serve_error(monkeypatch, 500, ERROR_BODY)
     with pytest.raises(TransportError) as caught:
         HttpsTransport(network_enabled=True).send(_quote_request())
     assert caught.value.kind is TransportFailure.SERVER
-    assert caught.value.diagnostic is None
-    conn.getresponse.return_value.read.assert_not_called()
+    assert caught.value.diagnostic is None and caught.value.detail is None
+    conn.getresponse.return_value.read.assert_called_once()  # Bounded, for a published code (ADR 0044).
 
 
 @pytest.mark.parametrize("status,kind", [(500, TransportFailure.SERVER),
