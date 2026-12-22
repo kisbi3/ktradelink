@@ -115,7 +115,7 @@ undocumented for this combination.
 
 ## Not established
 
-- No order API has been called on any gateway. A paper test needs its own
+- No KRX order API has been called on any gateway. A paper test needs its own
   authorization after the merge.
 - Whether a refused order can still answer HTTP 200 with a number, what an order
   timeout looks like, and which codes a refusal uses are unknown.

@@ -8,8 +8,8 @@ safety review before order routing. The independent review of this change has to
 
 [Kiwoom-REST-API specification](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json),
 read 2026-12-22. Every API below names the paper origin `https://mockapi.kiwoom.com`. None takes an account number.
-The four reads were [answered by the paper server](../brokers/kiwoom-us-reads-2026-12-22.md#account-reads) on
-2026-12-23. **No order API has been called on a gateway.**
+The [reads](../brokers/kiwoom-us-reads-2026-12-22.md#account-reads) and all four
+[orders](../brokers/kiwoom-us-reads-2026-12-22.md#orders) worked on the paper server on 2026-12-23, with one share of one symbol.
 
 | Method with `venue=` | API | Request |
 | --- | --- | --- |
@@ -52,9 +52,8 @@ outcomes, no retry, and a request that the transport rebuilds and compares. Thes
 
 ## Not established
 
-- Whether the paper server accepts US orders, and how a paper account gets dollars.
-- The rows of the four reads. Their fields come from the specification only.
-- Whether an amendment gets a new order number, as on KRX. The receipt holds the number that the broker returned.
-- The time zone of `ord_time`, and when the broker's trading day starts and ends.
+- Partial fills, and rows for several positions.
+- What a refusal or an order outside the regular session looks like.
+- The time zone of `ord_time`. The observed values fit Korean time. When the broker's trading day starts and ends is unknown.
 - Whether a refusal uses the same codes as a KRX order. Unknown codes give `order_refused_by_broker`.
 - Live orders, market and conditional types, reserved orders, day-time trading and other brokers are out of scope.
