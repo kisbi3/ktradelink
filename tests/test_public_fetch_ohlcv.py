@@ -137,6 +137,31 @@ def test_inherited_client_refuses_even_a_closed_market_window(https, monkeypatch
     https.assert_not_called()
 
 
+@pytest.mark.parametrize("index", [0, 1])
+def test_daily_saturated_volume_cannot_hide_beyond_cap(index, https, native):
+    data = page("20261102", "20261103")
+    data["result_list"][index]["trde_qty"] = "4294967295"
+    https.side_effect = [token(), connection(data)]
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        client().fetch_ohlcv(**QUERY, limit=1)
+    assert caught.value.reason == "quote_rejected_by_decoder"
+    assert caught.value.detail == "trde_qty: SaturatedVolume"
+    assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert https.call_count == 2
+
+
+def test_legacy_daily_volume_stops_before_send(https, native, monkeypatch):
+    decode = _native.decode_kiwoom_regular_daily_candidate
+
+    def legacy(symbol, venue, adjustment, payload):
+        return decode(symbol, venue, adjustment, payload.replace("4294967295", "0"))
+
+    monkeypatch.setattr(_native, "decode_kiwoom_regular_daily_candidate", legacy)
+    with pytest.raises(kt.UnsupportedCapability, match="native_decoder_unavailable"):
+        client().fetch_ohlcv(**QUERY)
+    https.assert_not_called()
+
+
 @pytest.mark.parametrize("mode", ["missing", "wrong_type", "ignores_symbol", "loses_precision"])
 def test_unusable_native_seam_fails_before_any_send(mode, https, monkeypatch):
     from decimal import Decimal

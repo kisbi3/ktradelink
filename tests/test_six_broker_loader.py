@@ -5,6 +5,19 @@ from types import ModuleType
 import pytest
 
 from ktradelink import _native
+from ktradelink.models import Ticker
+
+
+def test_legacy_kiwoom_marker_is_not_an_offline_volume(monkeypatch):
+    module = ModuleType("fake_native")
+    module.CONTRACT_VERSION = _native._CONTRACT_VERSION
+    module._decode_ticker_candidate = lambda broker, *args: Ticker(
+        "005930", "KRX", broker, None, volume=4_294_967_295,
+    )
+    monkeypatch.setattr(_native, "import_module", lambda name: module)
+    with pytest.raises(_native.NativeCoreUnavailable, match="volume decoder"):
+        _native.decode_ticker_candidate("kiwoom", "005930", "KRX", "{}")
+    assert _native.decode_ticker_candidate("kis", "005930", "KRX", "{}").volume == 4_294_967_295
 
 
 def test_offline_candidate_missing_extension_fails_explicitly(monkeypatch) -> None:

@@ -102,7 +102,8 @@ is **required** (ADR 0010, ADR 0015).
    `ktradelink_core::Price::parse`, and finally Python `Decimal`, never
    `f64`. Only ka10001 mapped prices allow one leading sign in this decoder.
    Use their magnitudes and reject zero `cur_prc`.
-5. `None` means absent/null or a zero ka10001 open, high or low. Empty
+5. `None` means absent/null, a zero ka10001 open, high or low, or a
+   [saturated ka10001 volume](../decisions/0033-kiwoom-volume-saturation.md). Empty
    strings, negative quantities, floating-point quantities and malformed data fail.
    A reported zero volume stays zero. No price or quantity alone establishes
    that trading has halted.

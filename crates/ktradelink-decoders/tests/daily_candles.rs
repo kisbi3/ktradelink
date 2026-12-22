@@ -29,6 +29,20 @@ const DB_PAYLOAD: &str = r#"{
 }"#;
 
 #[test]
+fn only_kiwoom_daily_volume_rejects_the_saturation_marker() {
+    let page = KIWOOM_PAYLOAD.replace("1200", "4294967295");
+    let error = decode_daily_candles_candidate(
+        Broker::Kiwoom, "005930", Venue::Krx, Adjustment::Adjusted, &page,
+    ).unwrap_err();
+    assert_eq!(error.to_string(), "trde_qty: SaturatedVolume");
+    let page = LS_PAYLOAD.replace("5000", "4294967295");
+    let bars = decode_daily_candles_candidate(
+        Broker::Ls, "005930", Venue::Krx, Adjustment::Raw, &page,
+    ).unwrap();
+    assert_eq!(bars[1].input().volume, Some(4_294_967_295));
+}
+
+#[test]
 fn kiwoom_daily_candles_decode_and_sort_ascending() {
     let bars = decode_daily_candles_candidate(
         Broker::Kiwoom, "005930", Venue::Krx, Adjustment::Adjusted, KIWOOM_PAYLOAD,

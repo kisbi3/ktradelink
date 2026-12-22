@@ -25,6 +25,18 @@ fn ka11081_binds_adjusted_krx_and_preserves_zero_volume_and_precision() {
 }
 
 #[test]
+fn ka11081_saturated_volume_rejects_the_whole_page() {
+    let page = PAGE.replace(r#""trde_qty":"1""#, r#""trde_qty":"004294967295""#);
+    let error = decode("005930", Venue::Krx, Adjustment::Adjusted, &page).unwrap_err();
+    assert_eq!(error.to_string(), "trde_qty: SaturatedVolume");
+    for value in [4_294_967_294_u64, 4_294_967_296] {
+        let valid = page.replace("004294967295", &value.to_string());
+        let bars = decode("005930", Venue::Krx, Adjustment::Adjusted, &valid).unwrap();
+        assert_eq!(bars[1].input().volume, Some(value));
+    }
+}
+
+#[test]
 fn ka11081_does_not_inherit_ka10001_signed_prices() {
     for sign in ["+", "-"] {
         let payload = PAGE.replace("11.0100", &format!("{sign}11.0100"));

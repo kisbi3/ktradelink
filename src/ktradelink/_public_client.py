@@ -109,8 +109,9 @@ _FETCH_TICKER = {
         "rt_cd", "0", '{"rt_cd":"0","output":{"stck_prpr":"72000","acml_vol":"0"}}'),
     "kiwoom": _FetchTickerProfile(
         "return_code", 0,
-        '{"return_code":0,"stk_cd":"005930","cur_prc":"-72000","trde_qty":"0",'
+        '{"return_code":0,"stk_cd":"005930","cur_prc":"-72000","trde_qty":"4294967295",'
         '"open_pric":"-0","high_pric":"+72100","low_pric":"-71900"}',
+        preflight_volume=None,
         negative_preflight='{"return_code":0,"stk_cd":"005930","cur_prc":"0"}'),
     "ls": _FetchTickerProfile(
         "rsp_cd", "00000",
@@ -477,7 +478,17 @@ def _daily_decoder_preflight() -> bool:
     try:
         decode("000660", "KRX", "adjusted", json.dumps(root))
     except ValueError as error:
-        return str(error) == "stk_cd: AmbiguousSymbol"
+        if str(error) != "stk_cd: AmbiguousSymbol":
+            return False
+    except Exception:
+        return False
+    else:
+        return False
+    row["trde_qty"] = "4294967295"
+    try:
+        decode("005930", "KRX", "adjusted", json.dumps(root))
+    except ValueError as error:
+        return str(error) == "trde_qty: SaturatedVolume"
     except Exception:
         return False
     return False

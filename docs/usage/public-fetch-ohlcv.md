@@ -46,6 +46,12 @@ with kt.connect(
 
 ## What the call means
 
+- Kiwoom ka11081 requires volume. A [saturation marker](../decisions/0033-kiwoom-volume-saturation.md)
+  of `4294967295` in any row rejects the page, even beyond `limit`.
+  `ResponseSchemaError` reports `quote_rejected_by_decoder` with detail
+  `trde_qty: SaturatedVolume`. Zero volume is valid. Rebuild the native
+  extension before the preflight.
+
 - Use six ASCII digits. Supply `since` and `until` as integer UTC milliseconds.
   The half-open range includes a bar when its Seoul midnight timestamp is
   at least `since` and strictly below `until`. An interval without a midnight

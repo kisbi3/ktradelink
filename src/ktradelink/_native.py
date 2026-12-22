@@ -7,6 +7,7 @@ from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
 _CONTRACT_VERSION = 7  # Kiwoom quote price magnitudes and ticker zeros (ADR 0031).
+_KIWOOM_SATURATED = 4_294_967_295
 
 
 class NativeCoreUnavailable(ImportError):
@@ -34,6 +35,13 @@ def core_version() -> str:
     if not isinstance(value, str) or not value:
         raise NativeCoreUnavailable("Native CORE_VERSION must be a nonempty string.")
     return value
+
+
+def _check_kiwoom_volume(volume: int | None) -> None:
+    # Offline callers bypass the public preflight. Refuse an older contract-7
+    # extension that returned the sentinel as actual volume (ADR 0033).
+    if volume == _KIWOOM_SATURATED:
+        raise NativeCoreUnavailable("Incompatible Kiwoom volume decoder; rebuild bindings/python.")
 
 
 def build_ticker(
@@ -68,6 +76,8 @@ def decode_ticker_candidate(broker: str, symbol: str, venue: str, payload: str) 
     result = _load_native()._decode_ticker_candidate(broker, symbol, venue, payload)
     if not isinstance(result, Ticker):
         raise RuntimeError("Native decoder returned an incompatible model type.")
+    if broker == "kiwoom":
+        _check_kiwoom_volume(result.volume)
     return result
 
 
@@ -97,6 +107,8 @@ def decode_kiwoom_regular_daily_candidate(
     )
     if type(result) is not tuple or not all(type(item) is Candle for item in result):
         raise RuntimeError("Native decoder returned an incompatible model type.")
+    for bar in result:
+        _check_kiwoom_volume(bar.volume)
     return result
 
 
@@ -113,4 +125,7 @@ def decode_daily_candles_candidate(
     )
     if type(result) is not tuple or not all(isinstance(item, Candle) for item in result):
         raise RuntimeError("Native decoder returned an incompatible model type.")
+    if broker == "kiwoom":
+        for bar in result:
+            _check_kiwoom_volume(bar.volume)
     return result

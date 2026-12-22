@@ -59,6 +59,22 @@ fn missing_optional_and_invalid_present_field_are_not_confused() {
 }
 
 #[test]
+fn ka10001_volume_saturation_is_unknown_only_at_the_marker() {
+    for raw in [r#""4294967295""#, r#""0004294967295""#, "4294967295"] {
+        let payload = format!(r#"{{"cur_prc":"4294967295","trde_qty":{raw}}}"#);
+        let ticker = offline("kiwoom", &payload);
+        assert_eq!(ticker.input().volume, None);
+        assert_eq!(ticker.input().prices.last.as_ref().unwrap().as_str(), "4294967295");
+    }
+    for value in [0, 4_294_967_294, 4_294_967_296, u64::MAX] {
+        let payload = format!(r#"{{"cur_prc":"1","trde_qty":"{value}"}}"#);
+        assert_eq!(offline("kiwoom", &payload).input().volume, Some(value));
+    }
+    let kis = offline("kis", r#"{"output":{"stck_prpr":"1","acml_vol":"4294967295"}}"#);
+    assert_eq!(kis.input().volume, Some(4_294_967_295));
+}
+
+#[test]
 fn ka10001_uses_price_magnitudes_and_treats_optional_zero_as_absent() {
     let ticker = offline("kiwoom", r#"{"cur_prc":"-0072000.0100","open_pric":"+71000","high_pric":"-73000","low_pric":"+0.01","trde_qty":"0"}"#);
     let prices = &ticker.input().prices;
