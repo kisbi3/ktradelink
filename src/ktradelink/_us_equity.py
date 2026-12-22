@@ -1,19 +1,22 @@
-"""US equity quotes from Kiwoom and Meritz (ADR 0042).
+"""US equity quotes from six brokers (ADR 0042, ADR 0043).
 
 Kiwoom: usa20100, usa20101 and usa06012. Meritz: ohhts_6000_001r,
-ohhts_6000_002r and ohhts_6001_003r, asked for real-time prices.
+ohhts_6000_002r and ohhts_6001_003r, asked for real-time prices. Requests and
+answer blocks of the other four are in ``_us_sources``.
 
 The caller names the exchange, or ``venue="US"`` finds it first: Kiwoom answers
-usa10098, and Meritz is asked for the ticker on each exchange in turn. Prices
-are US dollars and are never converted.
+usa10098, Toss its stock lookup, and the others are asked on each exchange in
+turn. Prices are US dollars and are never converted.
 """
 
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
+from ktradelink import _us_sources
 from ktradelink._account import (
     _meritz_number,
     _meritz_whole,
@@ -23,6 +26,7 @@ from ktradelink._account import (
     _whole,
 )
 from ktradelink._daily_history import DailyContinuation, daily_bounds
+from ktradelink._meritz_daily import extended_continuation
 from ktradelink._request_plan import QuotePlanUnavailable, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState, IncompleteMarketData, ResponseSchemaError
@@ -34,8 +38,8 @@ BOOK_DEPTH = 10
 _EXCHANGES = {
     "kiwoom": {"NASDAQ": "ND", "NYSE": "NY", "AMEX": "NA"},
     "meritz": {"NASDAQ": "OQ", "NYSE": "NY", "AMEX": "AX"},
+    **_us_sources.EXCHANGES,
 }
-US_BROKERS = tuple(_EXCHANGES)
 ANY_US = "US"
 FIND_VENUE = "find_us_venue"
 _MERITZ_LEAD_DAYS = 14  # Longer than a holiday week, so an earlier bar always exists.
@@ -55,25 +59,55 @@ _TICKER_FIELDS = {  # last, open, high, low, previous close, volume, currency
     "kiwoom": ("cur_prc", "open_pric", "high_pric", "low_pric", "base_close_pric", "acc_trde_qty",
                "curr_unit"),
     "meritz": ("prpr", "oprc", "hprc", "lprc", "prdy_clpr", "acml_vol", "crnc_code"),
+    # None: not published. DB's Sdpr is a base price, not a proven previous close.
+    "kis": ("last", "open", "high", "low", "base", "tvol", None),
+    "ls": ("price", "open", "high", "low", None, "volume", "currency"),
+    "db": ("Prpr", "Oprc", "Hprc", "Lprc", None, "AcmlVol", None),
+    "toss": ("lastPrice", None, None, None, None, None, "currency"),
 }
 _BAR_FIELDS = {  # rows, date, open, high, low, close, volume
     "kiwoom": ("result_list", "dt", "open_pric", "high_pric", "low_pric", "cur_prc", "acc_trde_qty"),
     "meritz": ("data", "date", "oprc", "hprc", "lprc", "prpr", "acml_vol"),
+    "kis": ("rows", "xymd", "open", "high", "low", "clos", "tvol"),
+    "ls": ("rows", "date", "open", "high", "low", "close", "volume"),
+    "db": ("rows", "Date", "Oprc", "Hprc", "Lprc", "Prpr", "AcmlVol"),
+    "toss": ("rows", "timestamp", "openPrice", "highPrice", "lowPrice", "closePrice", "volume"),
 }
 _BOOK_FIELDS = {  # ask price, ask size, bid price, bid size
     "kiwoom": ("sel_{}bid", "sel_{}bid_req", "buy_{}bid", "buy_{}bid_req"),
     "meritz": ("askp{}", "askp_rsqn{}", "bidp{}", "bidp_rsqn{}"),
+    # KIS documents rank 1 by name. Its stream names ten, so later ranks are read if sent.
+    "kis": ("pask{}", "vask{}", "pbid{}", "vbid{}"),
+    "ls": ("offerho{}", "offerrem{}", "bidho{}", "bidrem{}"),
+    "db": ("Askp{}", "AskpRsqn{}", "Bidp{}", "BidpRsqn{}"),
 }
 # Library bound, not a publisher rule. Kiwoom's own codes include BRKb, ABR-D,
 # AAC.UN and ALL_pb, so case matters and is never changed.
 _SYMBOL = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
 _SERIES = re.compile("([A-Z]+)(?:[.]([A-Z])|-([A-Z]?))")
+_PLAIN = re.compile("[A-Z]+")
+_KIS_CLASS = re.compile("[A-Z]+[.][A-Z]+")
 _DATE = re.compile("[0-9]{8}")
-assert all(set(codes) == US_VENUES for codes in _EXCHANGES.values())
+assert all(set(codes) - {ANY_US} == US_VENUES for codes in _EXCHANGES.values())
 
 
 def is_us_symbol(symbol: object) -> bool:
     return type(symbol) is str and _SYMBOL.fullmatch(symbol) is not None
+
+
+def us_documented(broker: str, environment: str, quote_method: str) -> bool:
+    return _us_sources.documented(broker, environment, quote_method)
+
+
+def us_spelling_known(broker: str, symbol: str, venue: str) -> bool:
+    """Whether the broker's spelling of this symbol is published.
+
+    LS, DB and Toss show plain tickers only. KIS writes ``BRK.B`` as ``BRK/B``,
+    but also ``ABR-D`` as ``ABR/D``, so a dash could name another security.
+    """
+    if broker in ("kiwoom", "meritz") or _PLAIN.fullmatch(symbol):
+        return True
+    return broker == "kis" and (venue != ANY_US or _KIS_CLASS.fullmatch(symbol) is not None)
 
 
 def us_lookups(broker: str, symbol: str) -> tuple[tuple[str, str], ...]:
@@ -82,10 +116,15 @@ def us_lookups(broker: str, symbol: str) -> tuple[tuple[str, str], ...]:
     Kiwoom answers for all exchanges at once. It writes ``BRK.B`` as ``BRKb`` and
     ``ALL-B`` as ``ALL_pb``, but keeps some codes such as ``BH.A`` and ``ABR-D``,
     so the given spelling always goes first.
-    Meritz has no such lookup and is asked on each exchange.
+    Toss answers with the market. LS knows two exchange codes. The others have
+    no such lookup and are asked on each exchange.
     """
+    if broker == "toss":
+        return ((symbol, ANY_US),)
     if broker != "kiwoom":
-        return tuple((symbol, venue) for venue in ("NASDAQ", "NYSE", "AMEX"))
+        sent = symbol.replace(".", "/") if broker == "kis" else symbol
+        venues = ("NASDAQ", ANY_US) if broker == "ls" else ("NASDAQ", "NYSE", "AMEX")
+        return tuple((sent, venue) for venue in venues)
     found = _SERIES.fullmatch(symbol)
     if found is None:
         return ((symbol, ANY_US),)
@@ -120,8 +159,9 @@ def plan_us(
 ) -> UsPlan | None:
     """Return None when a valid daily interval contains no New York midnight."""
     if (broker not in _EXCHANGES or quote_method not in _ROUTES or not is_us_symbol(symbol)
-            or venue not in ({ANY_US} if quote_method == FIND_VENUE and broker == "kiwoom"
-                             else US_VENUES)):
+            or venue not in ({ANY_US} if quote_method == FIND_VENUE and broker in ("kiwoom", "toss")
+                             else _EXCHANGES[broker])
+            or not _us_sources.documented(broker, environment, quote_method)):
         raise QuotePlanUnavailable("US equity route unavailable")
     first = last = None
     if quote_method == "fetch_ohlcv":
@@ -147,6 +187,10 @@ def plan_us(
             query += [("mod_stpr_cls_code", "0"), ("from", start.strftime("%Y%m%d")),
                       ("to", last.strftime("%Y%m%d"))]
         return UsPlan(*common, _MERITZ_ROUTES[quote_method], (), None, "GET", tuple(query))
+    if broker in _us_sources.EXCHANGES:
+        method, path, headers, pairs, text = _us_sources.request(
+            broker, environment, quote_method, symbol, venue, first, last)
+        return UsPlan(*common, path, headers, text, method, pairs)
     api_id, path = _ROUTES[quote_method]
     body = {"stk_cd": symbol}
     if quote_method != FIND_VENUE:
@@ -163,31 +207,54 @@ def plan_us(
     )
 
 
-def _amount(plan: UsPlan, row: dict, field: str) -> Decimal | None:
-    """Kiwoom signs a price with its direction. Meritz does not."""
-    if plan.broker == "meritz":
-        return _meritz_number(row, field)
-    return _number(row, field, price=True)
+def _amount(plan: UsPlan, row: dict, field: str | None) -> Decimal | None:
+    """Kiwoom signs a price with its direction. The others do not."""
+    if field is None:
+        return None
+    if plan.broker == "kiwoom":
+        return _number(row, field, price=True)
+    value = row.get(field)
+    if plan.broker == "ls" and type(value) is float:
+        # The LS table says Number and its examples send text. Up to 15 digits survive a float.
+        text = repr(value)
+        if len(text) > 16:
+            raise ValueError(f"{field}: InvalidNumber")
+        return _number({field: text}, field)
+    return _meritz_number(row, field)
 
 
-def _count(plan: UsPlan, row: dict, field: str) -> int | None:
-    return _meritz_whole(row, field) if plan.broker == "meritz" else _whole(row, field)
+def _count(plan: UsPlan, row: dict, field: str | None) -> int | None:
+    if field is None:
+        return None
+    if plan.broker == "kiwoom":
+        return _whole(row, field)
+    value = row.get(field)
+    if plan.broker == "toss" and type(value) is str:  # Typed as a decimal, also for a volume.
+        whole, point, rest = value.partition(".")
+        if point and rest and not rest.strip("0"):
+            return _whole({field: whole}, field)
+    return _meritz_whole(row, field)
 
 
 def _price(plan: UsPlan, row: dict, field: str) -> Decimal:
     price = _amount(plan, row, field)
     if price is None:
         raise ValueError(f"{field}: MissingField")
-    if not price and plan.broker == "meritz":
-        # The publisher answers an unknown symbol with a success code and zeros.
+    if not price and plan.broker != "kiwoom":
+        # Meritz answers an unknown symbol with a success code and zeros.
         raise ValueError(f"{field}: ZeroPrice")
     return price
 
 
+def _dollars(row: dict, field: str) -> None:
+    if _need_text(row, field) != "USD":
+        raise ValueError(f"{field}: UnexpectedCurrency")
+
+
 def _ticker(plan: UsPlan, root: dict) -> Ticker:
     last, start, high, low, previous, volume, currency = _TICKER_FIELDS[plan.broker]
-    if _need_text(root, currency) != "USD":
-        raise ValueError(f"{currency}: UnexpectedCurrency")
+    if currency is not None:
+        _dollars(root, currency)
     return Ticker(
         plan.symbol, plan.venue, plan.broker, _price(plan, root, last),
         open=_amount(plan, root, start), high=_amount(plan, root, high),
@@ -211,6 +278,29 @@ def _side(plan: UsPlan, root: dict, price_field: str, size_field: str) -> tuple[
     return tuple(levels)
 
 
+def _toss_side(plan: UsPlan, root: dict, field: str) -> tuple[OrderBookLevel, ...]:
+    levels = []
+    for row in _rows(root, field):
+        price, quantity = _amount(plan, row, "price"), _count(plan, row, "volume")
+        if not price or quantity is None:
+            raise ValueError(f"{field}: IncompleteLevel")
+        levels.append(OrderBookLevel(price, quantity))
+    # The schema puts the lowest ask first, the publisher's own examples the highest.
+    # Only a whole reversed side is turned around. OrderBook refuses any other order.
+    if field == "asks" and len(levels) > 1 and levels[0].price > levels[-1].price:
+        levels.reverse()
+    return tuple(levels)
+
+
+def _toss_book(plan: UsPlan, root: dict) -> OrderBook:
+    """The document gives no depth, so every level is kept unless a limit was asked."""
+    _dollars(root, "currency")
+    bids, asks = _toss_side(plan, root, "bids"), _toss_side(plan, root, "asks")
+    book = OrderBook(plan.symbol, plan.venue, plan.broker, bids=bids, asks=asks)
+    return book if plan.limit is None else OrderBook(
+        plan.symbol, plan.venue, plan.broker, bids=bids[:plan.limit], asks=asks[:plan.limit])
+
+
 def _book(plan: UsPlan, root: dict) -> OrderBook:
     ask, ask_size, bid, bid_size = _BOOK_FIELDS[plan.broker]
     if ask.format(1) not in root or bid.format(1) not in root:
@@ -223,9 +313,27 @@ def _book(plan: UsPlan, root: dict) -> OrderBook:
                      bids=book.bids[:plan.limit], asks=book.asks[:plan.limit])
 
 
+def _toss_day(row: dict) -> str:
+    """The trading day, sent as its local midnight. Any other instant is refused."""
+    text, day = _need_text(row, "timestamp"), None
+    try:
+        day = datetime.fromisoformat(text)
+    except ValueError:
+        pass
+    if day is not None and day.tzinfo is not None:
+        local = day.astimezone(ZoneInfo("America/New_York"))
+        if not (local.hour or local.minute or local.second or local.microsecond):
+            return local.strftime("%Y%m%d")
+    raise ValueError("timestamp: InvalidTimestamp")
+
+
 def _bar(plan: UsPlan, row: dict) -> Candle:
     _, day, start, high, low, close, volume = _BAR_FIELDS[plan.broker]
-    text = _need_text(row, day)
+    if plan.broker == "toss":
+        _dollars(row, "currency")
+        text = _toss_day(row)
+    else:
+        text = _need_text(row, day)
     label = f"{text[:4]}-{text[4:6]}-{text[6:]}"
     try:
         anchor = _session_anchor(label, plan.venue) if _DATE.fullmatch(text) else None
@@ -268,7 +376,11 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
-    if plan.quote_method == FIND_VENUE:
+    if plan.broker in _us_sources.EXCHANGES:
+        if plan.quote_method == FIND_VENUE:
+            return _us_sources.found(plan.broker, plan.symbol, plan.venue, root)
+        root = _us_sources.unwrap(plan.broker, plan.quote_method, plan.symbol, plan.venue, root)
+    elif plan.quote_method == FIND_VENUE:
         return _venue(plan, root)
     if plan.quote_method == "fetch_ohlcv":
         rows, day, *_ = _BAR_FIELDS[plan.broker]
@@ -285,9 +397,31 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
         if plan.quote_method == "fetch_ticker" and _need_text(root, "iscd") != plan.symbol:
             raise ValueError("iscd: SymbolMismatch")
         _price(plan, root, "prpr")
-    elif _need_text(root, "stex_tp") != _EXCHANGES["kiwoom"][plan.venue]:
+    elif plan.broker == "kiwoom" and _need_text(root, "stex_tp") != _EXCHANGES["kiwoom"][plan.venue]:
         raise ValueError("stex_tp: ExchangeMismatch")
+    if plan.broker == "kis" and "curr" in root:  # The plain price has no currency.
+        _dollars(root, "curr")
+    if plan.broker == "toss" and plan.quote_method == "fetch_order_book":
+        return _toss_book(plan, root)
     return _ticker(plan, root) if plan.quote_method == "fetch_ticker" else _book(plan, root)
+
+
+def us_continuation(plan: UsPlan, text: str, header: DailyContinuation) -> DailyContinuation:
+    """Whether an older page may exist. KIS, LS and DB pages do not prove that none does."""
+    if plan.broker == "kiwoom":
+        return header
+    if plan.broker == "db" and header is DailyContinuation.MORE:
+        # DB does not say which end of the interval such a page leaves out.
+        raise IncompleteMarketData("daily_more_pages_indicated",
+                                   delivery=DeliveryState.RESPONSE_RECEIVED, stage="quote")
+    if plan.broker == "meritz":
+        return extended_continuation(text)
+    if plan.broker == "toss":
+        root = parse_wire_json(text)
+        page = root.get("result") if type(root) is dict else None
+        if type(page) is dict and page.get("nextBefore", "") is None:
+            return DailyContinuation.NONE
+    return DailyContinuation.MORE
 
 
 def select_us_daily(
@@ -304,11 +438,13 @@ def select_us_daily(
     if page and page[-1].timestamp >= plan.until_ms:
         raise ResponseSchemaError("daily_page_dates_invalid", delivery=received, stage="quote")
     # Meritz answers a wrong exchange or symbol with a success code and no rows.
-    if not page and plan.broker == "meritz":
+    if not page and plan.broker != "kiwoom":
         raise IncompleteMarketData("daily_coverage_unproven", delivery=received, stage="quote")
     # An older page can only be ruled out once this one reaches past the start.
     if continuation is DailyContinuation.MORE and (
             not page or page[0].timestamp > plan.since_ms):
-        raise IncompleteMarketData("daily_more_pages_indicated", delivery=received, stage="quote")
+        raise IncompleteMarketData(
+            "daily_coverage_unproven" if plan.broker in ("kis", "ls", "db")
+            else "daily_more_pages_indicated", delivery=received, stage="quote")
     bars = tuple(bar for bar in page if bar.timestamp >= plan.since_ms)
     return bars if plan.limit is None else bars[:plan.limit]

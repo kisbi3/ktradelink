@@ -18,6 +18,12 @@ def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str
         return "order", 334  # An order must not be refused because a quote was just read.
     if broker == "kiwoom" and path.startswith("/api/us/"):
         return ("us_chart" if path.endswith("/chart") else "us_quote"), 1_200
+    if broker == "ls" and path == "/overseas-stock/chart":
+        return "us_chart", 1_000
+    if broker == "db" and path.startswith("/api/v1/quote/overseas-stock/"):
+        return ("us_chart", 250) if "/chart/" in path else ("us_quote", 500)
+    if broker == "toss" and path in ("/api/v1/stocks", "/api/v1/candles"):
+        return ("stock", 200) if path.endswith("/stocks") else ("chart", 50)
     if broker == "db" and path == "/api/v1/quote/kr-stock/inquiry/orderbook":
         return "hoga", 334
     if broker == "kis" and environment == "paper":
@@ -63,7 +69,8 @@ class SharedRequestBudget:
 
         context = get_context("spawn")
         extra_groups: dict[str, tuple[str, ...]] = {
-            "db": ("hoga",), "toss": ("stocks",), "kiwoom": ("order", "us_quote", "us_chart")}
+            "db": ("hoga", "us_quote", "us_chart"), "toss": ("stocks", "stock", "chart"),
+            "ls": ("us_chart",), "kiwoom": ("order", "us_quote", "us_chart")}
         self._slots = {
             (broker, environment, group): (context.Lock(), context.RawValue("q", 0))
             for broker in _QUOTE_MS

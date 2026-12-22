@@ -92,7 +92,9 @@ Kiwoom's three paper listings (12,779 codes, read twice, last at 23:34 KST) agai
 - **Missing at KIS, Meritz and Kiwoom:** all 75 NYSE and American warrants and rights, about 300 of 349 Nasdaq warrants and
   100 of 101 Nasdaq rights.
 
-## Rules for later brokers
+## Rules for the other four brokers
+
+Applied in [ADR 0043](../decisions/0043-us-quotes-four-brokers.md).
 
 - Look the exchange up at the broker that is asked. Never reuse another broker's answer.
 - KIS: replace `.` and `-` with `/`, but only for a code spelled as in Meritz's list. The slash does not say what kind of

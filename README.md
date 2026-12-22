@@ -30,7 +30,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 | 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |
 | LS | 현재가 | 아직 |
 
-표는 국내 주식 기준입니다. **미국 주식**은 키움과 메리츠에서 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)만 됩니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했습니다.
+표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)만 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다.
 
 실시간 시세(WebSocket)는 없습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 

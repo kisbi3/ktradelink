@@ -139,11 +139,14 @@ def test_arguments_are_checked_before_the_lookup(https):
     https.assert_not_called()
 
 
-@pytest.mark.parametrize("broker,options", [("ls", {}), ("toss", {})])
-def test_other_brokers_refuse_us(broker, options, https):
+@pytest.mark.parametrize("broker", ["ls", "toss"])
+@pytest.mark.parametrize("symbol", ["BRK.B", "ABR-D", "BRK/B", "BRKb"])
+@pytest.mark.parametrize("venue", ["US", "NYSE"])
+def test_an_unpublished_spelling_is_never_guessed(broker, symbol, venue, https):
     client = kt.connect(broker, environment="live", credentials=kt.Credentials("k", "s"),
-                        allow_network=True, accept_unverified=True, **options)
-    assert kiwoom.failure(client.fetch_ticker, "NVDA", venue="US").reason == "venue_not_supported"
+                        allow_network=True, accept_unverified=True)
+    error = kiwoom.failure(client.fetch_ticker, symbol, venue=venue)
+    assert (type(error), error.reason) == (kt.InvalidSymbol, "us_symbol_spelling_unverified")
     https.assert_not_called()
 
 

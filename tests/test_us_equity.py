@@ -4,7 +4,7 @@ import asyncio
 import http.client
 import json
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
@@ -193,14 +193,14 @@ def test_invalid_requests_send_nothing(call, cls, reason, https):
     assert diagnose(error).code in (reason, None)
 
 
-@pytest.mark.parametrize("broker,options", [
-    ("ls", {}), ("toss", {}),
-])
-def test_other_brokers_have_no_us_route(broker, options, https):
+@pytest.mark.parametrize("broker", ["kis", "ls", "db", "toss", "kiwoom", "meritz"])
+def test_no_broker_sends_a_us_request_without_network_consent(broker, https):
+    options = {"kis_expiry_timezone": timezone(timedelta(hours=9))} if broker == "kis" else {}
     session = kt.connect(broker, environment="live", credentials=kt.Credentials(KEY, SECRET), **options)
     for call in (session.fetch_ticker, session.fetch_order_book):
-        assert failure(call, "NVDA", venue="NASDAQ").reason == "venue_not_supported"
-    assert failure(daily, session).reason == "venue_not_supported"
+        assert type(failure(call, "NVDA", venue="NASDAQ")) is kt.NetworkDisabled
+    assert type(failure(daily, session)) is kt.NetworkDisabled
+    https.assert_not_called()
 
 
 def test_a_refusal_names_its_code_and_a_wrong_response_id_fails(https):

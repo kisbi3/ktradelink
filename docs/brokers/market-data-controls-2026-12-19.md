@@ -15,6 +15,9 @@ quota, entitlement or gateway acceptance.
 | Toss | 67 ms for MARKET_DATA | 200 ms | Client × group ceilings 15/s and 5/s. Limits can change. |
 | Meritz | blocked | blocked | No enabled public connection. |
 
+US routes of KIS, LS, DB and Toss, added on 2026-12-22, are in
+[their own record](us-quotes-four-brokers-2026-12-22.md#published-limits-and-local-pace).
+
 **KIS correction, 2026-12-19 KST.** The publisher helper sleeps 50/500 ms.
 The [portal record K27](paper-environment-evidence-2026-11-05.md#L229-L243)
 cites a newer policy than the older 20/2 figures, dated 2026-04-20 in the

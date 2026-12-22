@@ -102,7 +102,8 @@ class InvalidSymbol(KTradeLinkError):
     native prefixes or suffixes (``A005930``, ``005930_NX``) are rejected. A
     well-formed alphanumeric symbol for a broker without evidence of such
     codes raises ``UnsupportedCapability`` instead. US symbols have their own
-    rule, and ``us_symbol_not_found`` means the broker lists no such symbol.
+    rule. ``us_symbol_not_found`` means the broker lists no such symbol, and
+    ``us_symbol_spelling_unverified`` that its spelling there is not published.
     """
 
 

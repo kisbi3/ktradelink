@@ -11,12 +11,14 @@ _SENSITIVE_KEY_FRAGMENTS = (
     "credential", "cookie", "apikey", "appkey", "acnt", "acct", "seckey",
 )
 US_VENUES = frozenset({"NASDAQ", "NYSE", "AMEX"})
-_VENUES = frozenset({"KRX", "NXT", "BROKER_COMPOSITE"}) | US_VENUES
+# "US" is a US exchange that the broker did not name, such as LS's code for NYSE and AMEX.
+US_LABELS = US_VENUES | {"US"}
+_VENUES = frozenset({"KRX", "NXT", "BROKER_COMPOSITE"}) | US_LABELS
 
 
 def venue_currency(venue: str) -> str:
     """Every other venue in this package is Korean."""
-    return "USD" if venue in US_VENUES else "KRW"
+    return "USD" if venue in US_LABELS else "KRW"
 
 
 def validate_provenance(

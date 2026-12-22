@@ -55,6 +55,6 @@ for US stocks, first on Kiwoom, which has a paper server, and then on Meritz.
 
 ## Not included
 
-US balances, orders, minute bars, listings, streaming, pagination and other brokers. Their symbol rules
-are recorded for later in the symbol evidence. `capabilities()`
+US balances, orders, minute bars, listings, streaming and pagination. The other four brokers follow in
+[ADR 0043](0043-us-quotes-four-brokers.md). `capabilities()`
 lists one venue per method, so it does not show the US venues. Kiwoom's live server was not tested.

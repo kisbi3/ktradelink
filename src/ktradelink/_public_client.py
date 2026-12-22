@@ -94,13 +94,15 @@ from ktradelink._us_equity import (
     ANY_US,
     BOOK_DEPTH,
     FIND_VENUE,
-    US_BROKERS,
     UsPlan,
     decode_us,
     is_us_symbol,
     plan_us,
     select_us_daily,
+    us_continuation,
+    us_documented,
     us_lookups,
+    us_spelling_known,
 )
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
@@ -286,7 +288,7 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 
     Anything not listed is unsupported. Toss books are composite only.
     One row per method and environment describes Korean venues. US tickers,
-    order books and daily bars (ADR 0042) have no row of their own.
+    order books and daily bars (ADR 0042, 0043) have no row of their own.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -812,10 +814,12 @@ class BrokerClient:
                      params: Mapping[str, object] | None = None) -> Ticker:
         """Current quote for one six-character KRX stock code, as a ``Ticker``.
 
-        Kiwoom and Meritz also read US shares in dollars: ``fetch_ticker("NVDA", venue="US")``.
+        US shares are read in dollars: ``fetch_ticker("NVDA", venue="US")``.
         The first call for a symbol then finds its exchange with up to three
-        more requests and remembers it for 24 hours. ``BRK.B`` works on both.
+        more requests and remembers it for 24 hours. ``BRK.B`` works on Kiwoom,
+        Meritz and KIS. LS, DB and Toss take plain tickers only.
         ``"NASDAQ"``, ``"NYSE"`` and ``"AMEX"`` send symbol and exchange as given.
+        US reads were checked with a server at Kiwoom and Meritz only.
 
         Sends at most one token request (only when no reusable token is
         cached) and one quote request. Never retries. ``params`` must be
@@ -841,7 +845,7 @@ class BrokerClient:
 
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
-        Kiwoom and Meritz also read ten US ranks with ``venue="US"`` or an exchange.
+        US books take ``venue="US"`` or an exchange. KIS has none on paper.
         """
         if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
             if limit is not None and (type(limit) is not int or not 1 <= limit <= BOOK_DEPTH):
@@ -881,12 +885,12 @@ class BrokerClient:
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
 
-        Kiwoom and Meritz also read US shares with ``venue="US"`` or an exchange.
+        Every broker reads US shares with ``venue="US"`` or an exchange.
         Labels are then New York midnight, only ``session="extended"`` is
         accepted, and missing days are not detected: there is no US calendar.
         """
         if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
-            if self._broker in US_BROKERS and (timeframe, adjustment, session) != (
+            if (timeframe, adjustment, session) != (
                     "1d", "adjusted", "extended"):
                 raise UnsupportedCapability("daily_route_not_enabled")
             return cast(tuple[Candle, ...], self._us_quote(
@@ -958,12 +962,14 @@ class BrokerClient:
     def _us_quote(self, method: str, symbol: object, venue: str, params: object,
                   **window: int | None) -> object:
         end = self._deadline()
-        if self._broker not in US_BROKERS:
+        if not us_documented(self._broker, self._environment, method):
             raise UnsupportedCapability("venue_not_supported")
         if not is_us_symbol(symbol):
             raise InvalidSymbol("invalid_us_symbol")
         _check_params(params)
         asked = cast(str, symbol)
+        if not us_spelling_known(self._broker, asked, venue):
+            raise InvalidSymbol("us_symbol_spelling_unverified")
         try:
             # With "US" the exchange is not known yet. Any one checks the arguments.
             plan = plan_us(self._broker, self._environment, method, asked,
@@ -978,11 +984,16 @@ class BrokerClient:
             self._require_open()
             return ()
         self._require_network()
-        if venue == ANY_US:
+        # Toss takes no exchange, so a named one is compared with its stock lookup.
+        if venue == ANY_US or self._broker == "toss":
             with self._state_lock:
                 expires, *known = self._us_listings.get(asked, (0,))
             looked_up = monotonic_ns() >= expires
             sent, exchange = self._find_us_listing(asked, end) if looked_up else known
+            if venue not in (ANY_US, exchange):
+                raise InvalidSymbol("us_symbol_not_found", stage="quote",
+                                    delivery=DeliveryState.RESPONSE_RECEIVED if looked_up
+                                    else DeliveryState.NOT_SENT)
             plan = cast(UsPlan, plan_us(self._broker, self._environment, method, sent, exchange,
                                         **window))
             if looked_up:  # A repeated call keeps the usual local_rate_limit answer.
@@ -1354,9 +1365,12 @@ class BrokerClient:
             # US daily bars carry no symbol, so only the request ID binds them. An
             # exchange lookup checks its own rows.
             symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) or (
-                type(plan) is UsPlan and plan.quote_method in ("fetch_ohlcv", FIND_VENUE)
+                type(plan) is UsPlan and (
+                    self._broker == "kis" or plan.quote_method in ("fetch_ohlcv", FIND_VENUE))
             ) else plan.symbol,
-            order_book=type(plan) is OrderBookRequestPlan,
+            order_book=type(plan) is OrderBookRequestPlan or (
+                type(plan) is UsPlan and self._broker == "toss"
+                and plan.quote_method in ("fetch_order_book", "fetch_ohlcv")),
         )
         if status_result is not None:
             if status_result.drop_token:
@@ -1430,8 +1444,7 @@ class BrokerClient:
             return cast(tuple[Market, ...], result)
         if type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv":
             return select_us_daily(plan, cast(tuple[Candle, ...], result),
-                                   extended_continuation(text) if self._broker == "meritz"
-                                   else response.daily_continuation)
+                                   us_continuation(plan, text, response.daily_continuation))
         if type(plan) in (AccountPlan, MinutePlan, OrderPlan, UsPlan):
             return result
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker

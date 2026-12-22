@@ -7,7 +7,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from ktradelink.models._validation import (
-    US_VENUES,
+    US_LABELS,
     InfoScalar,
     freeze_info,
     validate_integer,
@@ -36,7 +36,7 @@ def _session_day(session_date: str) -> dt.date:
 def _session_anchor(session_date: str, venue: str = "KRX") -> int:
     """Return the exchange's local midnight label as integer UTC milliseconds."""
     day = _session_day(session_date)
-    zone = "America/New_York" if venue in US_VENUES else "Asia/Seoul"
+    zone = "America/New_York" if venue in US_LABELS else "Asia/Seoul"
     midnight = dt.datetime.combine(day, dt.time.min, tzinfo=ZoneInfo(zone))
     delta = midnight.astimezone(dt.UTC) - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
     return delta // dt.timedelta(milliseconds=1)
@@ -89,7 +89,7 @@ class Candle:
             raise ValueError("timestamp must match session_date's local midnight anchor")
         for name in ("open", "high", "low", "close"):
             validate_price(name, getattr(self, name), nullable=False)
-        if self.venue not in US_VENUES and not (
+        if self.venue not in US_LABELS and not (
                 self.low <= self.open <= self.high and self.low <= self.close <= self.high):
             raise ValueError("OHLC must satisfy low <= open/close <= high")
         validate_integer("volume", self.volume)
