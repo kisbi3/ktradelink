@@ -8,6 +8,7 @@ import sys
 import warnings
 from datetime import timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Never
 
 import ktradelink as kt
@@ -34,10 +35,18 @@ _CI_MARKERS = (
     "CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "CIRCLECI", "BUILDKITE",
     "TF_BUILD", "TRAVIS", "BITBUCKET_BUILD_NUMBER", "TEAMCITY_VERSION", "CODEBUILD_BUILD_ID",
 )
+_PROJECT = Path(__file__).resolve().parents[1]
+# The names Kiwoom gives its downloads: <account>_appkey.txt and <account>_secretkey.txt.
+_KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt")
+_KEY_FILE_MAX_BYTES = 1024
 
 
 class _UsageError(ValueError):
     pass
+
+
+class _KeyFileError(Exception):
+    """Carries a fixed reason only, never a path, file name or account number."""
 
 
 class _Parser(argparse.ArgumentParser):
@@ -56,7 +65,9 @@ def _offset(text: str) -> timezone:
     return timezone(timedelta(minutes=minutes))
 
 
-def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool, bool]:
+def _options(
+    argv: list[str] | None,
+) -> tuple[str, bool, timezone | None, bool, bool, str | None]:
     parser = _Parser(prog="paper_smoke.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("--broker", choices=tuple(_ORIGINS), action="append", required=True)
     parser.add_argument("--book", action="count", default=0,
@@ -67,18 +78,24 @@ def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool, 
                         help="with --send-paper, print decoded prices to compare with the broker's screen")
     parser.add_argument("--kis-expiry-offset", action="append", default=[], metavar="±HH:MM",
                         help="operator-confirmed UTC offset for KIS token expiry")
+    parser.add_argument("--key-dir", action="append", default=[], metavar="FOLDER",
+                        help="with --send-paper, read Kiwoom's downloaded key files from this "
+                             "folder outside the project instead of prompting for the keys")
     args = parser.parse_args(argv)
     if (len(args.broker) != 1 or args.send_paper > 1 or args.book > 1
             or args.show_price > 1 or (args.show_price and not args.send_paper)
-            or len(args.kis_expiry_offset) > 1):
+            or len(args.kis_expiry_offset) > 1 or len(args.key_dir) > 1):
         raise _UsageError
     broker = args.broker[0]
+    if args.key_dir and (broker != "kiwoom" or not args.send_paper or not args.key_dir[0].strip()):
+        raise _UsageError
     zone = _offset(args.kis_expiry_offset[0]) if args.kis_expiry_offset else None
     if (broker == "kiwoom" and zone is not None) or (
         broker == "kis" and args.send_paper and zone is None
     ):
         raise _UsageError
-    return broker, bool(args.send_paper), zone, bool(args.book), bool(args.show_price)
+    return (broker, bool(args.send_paper), zone, bool(args.book), bool(args.show_price),
+            args.key_dir[0] if args.key_dir else None)
 
 
 def _route_ready(broker: str, book: bool) -> bool:
@@ -133,11 +150,59 @@ def _interactive() -> bool:
     )
 
 
-def _credentials() -> kt.Credentials:
+def _hidden(prompt: str) -> str:
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
-        key = getpass.getpass("Paper app key (hidden): ")
-        secret = getpass.getpass("Paper app secret (hidden): ")
+        return getpass.getpass(prompt)
+
+
+def _read_key(path: Path) -> str:
+    with path.open("rb") as stream:
+        raw = stream.read(_KEY_FILE_MAX_BYTES + 1)
+    text = raw.decode("utf-8-sig").strip()
+    if len(raw) > _KEY_FILE_MAX_BYTES or not re.fullmatch(r"[!-~]+", text):
+        raise ValueError
+    return text
+
+
+def _file_credentials(directory: str) -> kt.Credentials:
+    """Read one complete key pair from a folder the operator named."""
+    try:
+        folder = Path(directory).expanduser().resolve(strict=True)
+        inside = any(parent.samefile(_PROJECT) for parent in (folder, *folder.parents))
+        names = [] if inside else [entry.name for entry in folder.iterdir()]
+    except (OSError, RuntimeError, ValueError):
+        raise _KeyFileError("key_dir_unavailable") from None
+    if inside:  # One `git add` away from being published.
+        raise _KeyFileError("key_dir_inside_project")
+    found: dict[str, set[str]] = {"appkey": set(), "secretkey": set()}
+    for name in names:
+        if match := _KEY_FILE.fullmatch(name):
+            found[match[2]].add(match[1])
+    accounts = found["appkey"]
+    if not accounts or accounts != found["secretkey"]:
+        raise _KeyFileError("key_pair_missing")
+    print(f"key_files accounts={len(accounts)}")
+    if len(accounts) > 1:
+        # Hidden, so the account number stays out of the terminal's scrollback.
+        answer = _hidden("Last digits of the account to use (hidden): ").strip()
+        if not re.fullmatch(r"[0-9]+", answer):
+            raise _KeyFileError("key_account_not_selected")
+        accounts = {name for name in accounts if name.replace("-", "").endswith(answer)}
+        if len(accounts) != 1:
+            raise _KeyFileError("key_account_not_selected")
+    account = next(iter(accounts))
+    try:
+        key = _read_key(folder / f"{account}_appkey.txt")
+        secret = _read_key(folder / f"{account}_secretkey.txt")
+    except (OSError, ValueError):
+        raise _KeyFileError("key_file_unreadable") from None
+    return kt.Credentials(key, secret)
+
+
+def _credentials() -> kt.Credentials:
+    key = _hidden("Paper app key (hidden): ")
+    secret = _hidden("Paper app secret (hidden): ")
     if key != key.strip() or secret != secret.strip():
         raise _UsageError
     return kt.Credentials(key, secret)
@@ -168,7 +233,7 @@ def _prices(client: kt.BrokerClient, credentials: kt.Credentials,
 
 
 def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
-         status: PaperStatus) -> int:
+         key_dir: str | None, status: PaperStatus) -> int:
     if send and not _interactive():
         print("blocked interactive_terminal_required_outside_ci")
         return 2
@@ -190,7 +255,7 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
     if input(f"Type {phrase} to confirm: ") != phrase:
         print("blocked confirmation_required")
         return 2
-    credentials = _credentials()
+    credentials = _credentials() if key_dir is None else _file_credentials(key_dir)
     if not _route_ready(broker, book):
         print("blocked paper_route_mismatch")
         return 1
@@ -233,6 +298,9 @@ def main(argv: list[str] | None = None) -> int:
         return _run(*_options(argv), status)
     except _UsageError:
         print("Invalid input. See --help. Never put credentials in arguments.")
+        return 2
+    except _KeyFileError as error:
+        print(f"blocked {error}")
         return 2
     except (EOFError, getpass.GetPassWarning):
         print("blocked secure_input_unavailable")

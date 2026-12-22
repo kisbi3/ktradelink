@@ -82,13 +82,42 @@ python tools/paper_smoke.py --broker kiwoom --book
    호가는 `READ PAPER BOOK kis 005930` 또는 `READ PAPER BOOK kiwoom 005930`입니다.
    화면의 문구를 정확히 입력합니다. 그 뒤 숨김 프롬프트에 모의투자 앱 키와 시크릿을 각각
    입력합니다. 숨김 입력을 제공할 수 없으면 중단합니다. 명령행, 환경변수,
-   프로젝트 파일, 채팅이나 이슈에 인증 정보를 넣지 마세요.
+   프로젝트 파일, 채팅이나 이슈에 인증 정보를 넣지 마세요. 키움은 아래처럼
+   내려받은 키 파일을 읽게 할 수도 있습니다.
 
 키움 모의 호가 조회를 승인한 경우의 명령입니다. 계좌번호 입력은 없습니다.
 
 ```bash
 python tools/paper_smoke.py --broker kiwoom --book --send-paper
 ```
+
+### 키움 키 파일 읽기
+
+`--key-dir`에 폴더를 지정하면 숨김 프롬프트 대신 키움에서 내려받은 파일을
+읽습니다. 키움과 `--send-paper`에만 쓸 수 있고, 별도 승인과 확인 문구는
+그대로 필요합니다. SDK 자체는 파일에서 키를 읽지 않습니다.
+
+```bash
+python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir ~/.ktradelink/kiwoom-paper
+```
+
+- 파일 이름은 `계좌번호_appkey.txt`와 `계좌번호_secretkey.txt`를 유지하세요.
+  계좌마다 두 파일이 모두 있어야 합니다.
+- **모의투자 키만 넣은 폴더를 사용하세요.** 도구는 실전 키를 구분하지 못합니다.
+- 계좌가 여러 개면 사용할 계좌번호의 끝자리를 숨김 입력으로 받습니다. 한 계좌로
+  좁혀지지 않으면 중단합니다. 한 번에 한 계좌만 조회합니다.
+- 확인 문구를 입력하기 전에는 폴더를 열지 않습니다. 계좌 수만 출력하고 경로,
+  파일 이름, 계좌번호, 키는 출력하지 않습니다.
+- 프로젝트 폴더 안의 경로는 거부합니다. 키 파일은 암호화되지 않으므로 본인
+  계정만 읽을 수 있고 클라우드에 동기화되지 않는 위치에 두세요.
+
+| 차단 결과 | 확인할 것 |
+| --- | --- |
+| `key_dir_unavailable` | 폴더 경로와 읽기 권한 |
+| `key_dir_inside_project` | 키 폴더를 프로젝트 밖으로 이동 |
+| `key_pair_missing` | 파일 이름과 계좌별 두 파일의 유무 |
+| `key_account_not_selected` | 한 계좌만 가리키는 끝자리 숫자 |
+| `key_file_unreadable` | 키 한 줄만 있는 1KB 이하의 UTF-8 텍스트인지 여부 |
 
 SDK는 한 클라이언트의 요청 간격을 제한하고 인증과 시세 조회에 10초의
 공통 제한시간을 적용합니다. 다른 프로세스의 사용량은 알 수 없습니다.
@@ -108,7 +137,7 @@ SDK는 한 클라이언트의 요청 간격을 제한하고 인증과 시세 조
 | 종료 코드 0, `passed`와 `book_contract=ok` | 호가 모델의 증권사·요청 종목·시장과 양쪽 깊이 확인 |
 | 종료 코드 0, `passed`와 `ticker_contract=ok` | SDK가 반환한 Ticker의 증권사·종목·요청 시장과 양수 Decimal 가격을 확인 |
 | 종료 코드 1 | 경로·디코더 검사, 호출 또는 응답 검증 실패, 혹은 실행 중단 |
-| 종료 코드 2 | 잘못된 옵션, 대화형 입력 조건 불충족 또는 확인 문구 불일치 |
+| 종료 코드 2 | 잘못된 옵션, 대화형 입력 조건 불충족, 확인 문구 불일치 또는 키 파일 문제 |
 
 실패한 요청의 응답을 받으면 이 도구에만 `http=500`처럼 HTTP 상태가 표시됩니다.
 응답 최상위의 `msg_cd`, `return_code`, `error_code` 중 해당 증권사에서
@@ -155,7 +184,8 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price
 현재가는 `price last=... open=... high=... low=...`, 호가는
 `price best_bid=... best_ask=...` 형식입니다. 응답에 없거나 0인 시가·고가·저가는
 `none`으로 표시합니다. 표시할 값이 앱 키, 시크릿이나 토큰과 겹치면 가격을 모두
-숨기고 `price hidden=credential_overlap`을 출력합니다.
+숨기고 `price hidden=credential_overlap`을 출력합니다. 여덟 글자 이상인 가격은 이 값들의
+일부와 같기만 해도 숨깁니다.
 
 1. 증권사 앱이나 HTS에서 `005930`의 **KRX** 시세 화면을 먼저 열어 둡니다.
    통합 시세나 NXT 시세는 다를 수 있습니다.

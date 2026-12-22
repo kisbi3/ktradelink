@@ -71,6 +71,9 @@ def test_default_checks_only_local_plan_and_decoder(runner, broker, capsys):
     _SEND + ["--yes"], _SEND + ["--send-paper"], _SEND + ["--broker", "kis"],
     _SEND + ["--symbol", "000660"], _SEND + ["--kis-expiry-offset=+00:00"],
     ["--broker", "kiwoom", "--show-price"], _SEND + ["--show-price", "--show-price"],
+    ["--broker", "kiwoom", "--key-dir", _MARKER], _SEND + ["--key-dir", ""], _SEND + ["--key-dir"],
+    _SEND + ["--key-dir", _MARKER, "--key-dir", _MARKER],
+    _KIS + ["--kis-expiry-offset=+09:00", "--key-dir", _MARKER],
     ["--broker", "kiwoom", "--send-p"], _KIS, _KIS + ["--kis-expiry-offset=" + _MARKER],
     _KIS + ["--kis-expiry-offset=+14:01"], _KIS + ["--kis-expiry-offset=-12:01"],
     _KIS + ["--kis-expiry-offset=+00:60"], _KIS + ["--kis-expiry-offset=+９:００"],
@@ -573,3 +576,154 @@ def test_kis_smoke_rejects_outdated_or_unreviewed_ticker_shape(runner, capsys, d
     assert runner.main([*_KIS, "--kis-expiry-offset=+00:00"]) == 1
     assert "paper_route_mismatch" in _output(capsys)
     _not_prompted(runner)
+
+
+_ACCOUNT, _OTHER = "5551230001", "5551230002"
+
+
+def _key_files(folder, *accounts):
+    for account in accounts:
+        (folder / f"{account}_appkey.txt").write_bytes(f"KEY-{account}\n".encode())
+        (folder / f"{account}_secretkey.txt").write_bytes(f"SECRET-{account}\r\n".encode())
+    return [*_SEND, "--key-dir", str(folder)]
+
+
+def _used(runner):
+    pair = runner.kt.connect.call_args.kwargs["credentials"]._pair
+    return pair.client_key, pair.client_secret
+
+
+def _key_output(capsys, folder):
+    output = _output(capsys)
+    for value in (_ACCOUNT, _OTHER, "KEY-", "SECRET-", str(folder), folder.name):
+        assert value not in output
+    return output
+
+
+def test_key_dir_reads_the_only_pair_without_prompting(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    (tmp_path / "notes.txt").write_text("ignored")
+    assert runner.main(args) == 0
+    output = _key_output(capsys, tmp_path)
+    assert "key_files accounts=1" in output and "ticker_contract=ok" in output
+    runner.getpass.getpass.assert_not_called()
+    assert _used(runner) == (f"KEY-{_ACCOUNT}", f"SECRET-{_ACCOUNT}")
+    runner.kt.connect.return_value.fetch_ticker.assert_called_once()
+
+
+@pytest.mark.parametrize("answer", ["2", " 0002 ", _OTHER])
+def test_key_dir_selects_an_account_by_hidden_ending(runner, tmp_path, answer, capsys):
+    args = _key_files(tmp_path, _ACCOUNT, _OTHER)
+    runner.getpass.getpass.side_effect = [answer]
+    assert runner.main(args) == 0
+    assert "key_files accounts=2" in _key_output(capsys, tmp_path)
+    assert _used(runner) == (f"KEY-{_OTHER}", f"SECRET-{_OTHER}")
+
+
+@pytest.mark.parametrize("answer", ["", "9", "555", "*", "-", _MARKER, "\uff12"])
+def test_key_dir_never_guesses_an_account(runner, tmp_path, answer, capsys):
+    args = _key_files(tmp_path, _ACCOUNT, _OTHER)
+    runner.getpass.getpass.side_effect = [answer]
+    assert runner.main(args) == 2
+    assert "blocked key_account_not_selected" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def test_key_dir_rejects_an_ambiguous_ending(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, "1110001", "2220001")
+    runner.getpass.getpass.side_effect = ["0001"]
+    assert runner.main(args) == 2
+    assert "blocked key_account_not_selected" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def test_key_dir_accepts_hyphenated_names_and_a_bom(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, "5551-0001", "5551-0002")
+    (tmp_path / "5551-0002_appkey.txt").write_bytes(b"\xef\xbb\xbfKEY-BOM\r\n")
+    runner.getpass.getpass.side_effect = ["10002"]
+    assert runner.main(args) == 0
+    assert "5551" not in _key_output(capsys, tmp_path)
+    assert _used(runner) == ("KEY-BOM", "SECRET-5551-0002")
+
+
+@pytest.mark.parametrize("case", ["empty", "no_secret", "no_key", "one_unpaired", "plain_names"])
+def test_key_dir_needs_complete_pairs(runner, tmp_path, case, capsys):
+    args = [*_SEND, "--key-dir", str(tmp_path)]
+    if case == "plain_names":
+        (tmp_path / "appkey.txt").write_text("K")
+        (tmp_path / "secretkey.txt").write_text("S")
+    elif case != "empty":
+        _key_files(tmp_path, _ACCOUNT, *([_OTHER] if case == "one_unpaired" else []))
+        kind = "appkey" if case == "no_key" else "secretkey"
+        (tmp_path / f"{_ACCOUNT}_{kind}.txt").unlink()
+    assert runner.main(args) == 2
+    assert "blocked key_pair_missing" in _key_output(capsys, tmp_path)
+    runner.getpass.getpass.assert_not_called()
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["appkey", "secretkey"])
+@pytest.mark.parametrize("content", [
+    b"", b" \r\n", b"KEY-A\nKEY-B", b"KEY A", b"\xff\xfeK\x00", "KEY-\uac00".encode(), b"K" * 1025, None,
+])
+def test_key_dir_rejects_unusable_files(runner, tmp_path, kind, content, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    path = tmp_path / f"{_ACCOUNT}_{kind}.txt"
+    path.unlink()
+    if content is None:
+        path.mkdir()
+    else:
+        path.write_bytes(content)
+    assert runner.main(args) == 2
+    assert "blocked key_file_unreadable" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["missing", "file", "nul"])
+def test_key_dir_must_be_a_readable_folder(runner, tmp_path, case, capsys):
+    (tmp_path / "file").write_text("x")
+    folder = "bad\0path" if case == "nul" else str(tmp_path / case)
+    assert runner.main([*_SEND, "--key-dir", folder]) == 2
+    assert "blocked key_dir_unavailable" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["root", "nested", "link"])
+def test_key_dir_inside_the_project_is_refused(runner, tmp_path, case, monkeypatch, capsys):
+    project = tmp_path / "project"
+    nested = project / "keys"
+    nested.mkdir(parents=True)
+    _key_files(project, _ACCOUNT)
+    _key_files(nested, _ACCOUNT)
+    monkeypatch.setattr(runner, "_PROJECT", project)
+    folder = {"root": project, "nested": nested, "link": tmp_path / "link"}[case]
+    if case == "link":
+        try:
+            folder.symlink_to(nested, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+    assert runner.main([*_SEND, "--key-dir", str(folder)]) == 2
+    assert "blocked key_dir_inside_project" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def test_project_root_is_this_repository(runner):
+    assert runner._PROJECT == _TOOL.parents[1]
+
+
+@pytest.mark.parametrize("case", ["confirmation", "ci", "redirect", "native"])
+def test_key_dir_is_untouched_until_every_guard_passes(runner, tmp_path, case, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    runner._file_credentials = Mock(side_effect=AssertionError("read too early"))
+    if case == "confirmation":
+        runner.input.return_value = "yes"
+    elif case == "ci":
+        runner.os.environ["CI"] = ""
+    elif case == "redirect":
+        runner.sys.stdout = SimpleNamespace(isatty=lambda: False)
+    else:
+        runner._decoder_preflight.return_value = False
+    assert runner.main(args) == (1 if case == "native" else 2)
+    _key_output(capsys, tmp_path)
+    runner._file_credentials.assert_not_called()
+    runner.kt.connect.assert_not_called()
