@@ -30,6 +30,8 @@ pub enum DecodeKind {
     MissingRequired,
     InvalidField,
     InvalidPrice,
+    /// A required Kiwoom daily volume is the publisher's saturation marker.
+    SaturatedVolume,
     SourceStatus,
     AmbiguousSymbol,
     OversizedInput,
@@ -226,6 +228,11 @@ fn kiwoom_ticker_price(
     }
 }
 
+/// ADR 0033. A sentinel, not an upper bound on valid quantities.
+fn kiwoom_volume(value: u64) -> Option<u64> {
+    (value != u64::from(u32::MAX)).then_some(value)
+}
+
 fn volume(record: &Map<String, Value>, key: &'static str) -> Result<Option<u64>, DecodeError> {
     let value = match record.get(key) {
         None | Some(Value::Null) => return Ok(None),
@@ -390,7 +397,7 @@ pub fn decode_ticker_candidate(
             prices.open = kiwoom_ticker_price(root, "open_pric", false)?;
             prices.high = kiwoom_ticker_price(root, "high_pric", false)?;
             prices.low = kiwoom_ticker_price(root, "low_pric", false)?;
-            qty = volume(root, "trde_qty")?;
+            qty = volume(root, "trde_qty")?.and_then(kiwoom_volume);
         }
         Broker::Ls => {
             // LS t1102 REST (API guide retrieved 2026-11-05): root rsp_cd and

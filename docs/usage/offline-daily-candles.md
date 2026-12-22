@@ -70,6 +70,8 @@ sorts by date and rejects duplicate dates and invalid OHLC data. A supplied
 LS summary must be an object and its `shcode`, if present, must match.
 Seoul midnight on `1970-01-02` is the earliest nonnegative session anchor.
 The SDK preserves zero volume and leaves absent DB volume as `None`.
+For Kiwoom ka10081, a [saturated volume](../decisions/0033-kiwoom-volume-saturation.md)
+of `4294967295` rejects the whole page as `trde_qty: SaturatedVolume`.
 
 [Publisher evidence and recheck](../brokers/candle-evidence-2026-11-05.md)
 · [Value model](value-models.md)

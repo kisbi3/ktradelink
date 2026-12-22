@@ -963,6 +963,40 @@ def test_ticker_id_must_identify_the_request(broker, header, echo, clock, monkey
     assert_clean(caught.value)
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("4294967295", None), ("0004294967295", None), (4294967295, None),
+    ("0", 0), ("4294967294", 4294967294), ("4294967296", 4294967296),
+])
+def test_kiwoom_saturated_volume_preserves_quote(raw, expected, clock, monkeypatch, native):
+    quote = connection(data=quote_body("kiwoom", trde_qty=raw))
+    factory = serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
+    ticker = client("kiwoom", "paper").fetch_ticker("005930")
+    assert ticker.last == 72000 and ticker.volume == expected
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("failure", ["reports_marker", "drops_all_volumes"])
+def test_legacy_ticker_volume_stops_before_send(failure, native, monkeypatch, no_network):
+    from dataclasses import replace
+
+    from ktradelink import _native
+
+    decode = _native.decode_ticker_candidate
+
+    def legacy(broker, symbol, venue, payload):
+        ticker = decode(broker, symbol, venue, payload)
+        if failure == "drops_all_volumes":
+            return replace(ticker, volume=None)
+        if json.loads(payload).get("trde_qty") == "4294967295":
+            return replace(ticker, volume=4294967295)
+        return ticker
+
+    monkeypatch.setattr(_native, "decode_ticker_candidate", legacy)
+    with pytest.raises(ktradelink.UnsupportedCapability, match="native_decoder_unavailable"):
+        client("kiwoom", "paper").fetch_ticker("005930")
+    no_network.assert_not_called()
+
+
 @pytest.mark.parametrize("sign", ["+", "-"])
 def test_kiwoom_prices_use_magnitudes(sign, clock, monkeypatch, native):
     quote = connection(data=quote_body(

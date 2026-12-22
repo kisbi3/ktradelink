@@ -32,6 +32,19 @@ def _sample_candle(broker: str = "db", symbol: str = "005930") -> Candle:
     )
 
 
+def test_stale_native_cannot_publish_kiwoom_saturation_offline(monkeypatch):
+    bar = replace(_sample_candle("kiwoom"), volume=4_294_967_295)
+    module = ModuleType("_ktradelink_native")
+    module.CONTRACT_VERSION = _native._CONTRACT_VERSION
+    module._decode_daily_candles_candidate = lambda *args: (bar,)
+    module._decode_kiwoom_regular_daily_candidate = lambda *args: (bar,)
+    monkeypatch.setitem(sys.modules, "_ktradelink_native", module)
+    with pytest.raises(_native.NativeCoreUnavailable, match="volume decoder"):
+        _native.decode_daily_candles_candidate("kiwoom", "005930", "KRX", "adjusted", "{}")
+    with pytest.raises(_native.NativeCoreUnavailable, match="volume decoder"):
+        _native.decode_kiwoom_regular_daily_candidate("005930", "KRX", "adjusted", "{}")
+
+
 def test_loader_rejects_old_contract_version_2(monkeypatch):
     module = ModuleType("_ktradelink_native")
     module.CONTRACT_VERSION = 2  # pre-candle contract

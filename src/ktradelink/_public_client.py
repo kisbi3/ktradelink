@@ -17,7 +17,7 @@ import json
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timezone
 from decimal import Decimal
 from os import getpid
@@ -351,9 +351,15 @@ def _decoder_preflight(broker: str) -> bool:
                 and ticker.last == Decimal("72000")
                 and ticker.volume == profile.preflight_volume):
             return False
-        if broker == "kiwoom" and (ticker.open is not None
-                                    or ticker.high != 72100 or ticker.low != 71900):
-            return False
+        if broker == "kiwoom":
+            if ticker.open is not None or ticker.high != 72100 or ticker.low != 71900:
+                return False
+            # Distinguish a real zero from saturation and from dropping all volume.
+            saturated = json.loads(profile.preflight)
+            saturated["trde_qty"] = "4294967295"
+            probe = decode_ticker_candidate(broker, "005930", "KRX", json.dumps(saturated))
+            if type(probe) is not Ticker or probe != replace(ticker, volume=None):
+                return False
     except Exception:
         return False
     if profile.negative_preflight is not None:
@@ -487,7 +493,17 @@ def _daily_decoder_preflight() -> bool:
     try:
         decode("000660", "KRX", "adjusted", json.dumps(root))
     except ValueError as error:
-        return str(error) == "stk_cd: AmbiguousSymbol"
+        if str(error) != "stk_cd: AmbiguousSymbol":
+            return False
+    except Exception:
+        return False
+    else:
+        return False
+    row["trde_qty"] = "4294967295"
+    try:
+        decode("005930", "KRX", "adjusted", json.dumps(root))
+    except ValueError as error:
+        return str(error) == "trde_qty: SaturatedVolume"
     except Exception:
         return False
     return False

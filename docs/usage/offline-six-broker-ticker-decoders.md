@@ -64,6 +64,8 @@ broker sent it.
   leading sign on its four mapped prices and returns the magnitude
   ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)). A zero `cur_prc` fails and zero open,
   high or low becomes `None`, including signed zero.
+- Kiwoom `trde_qty` equal to `4294967295` becomes `volume=None`
+  ([ADR 0033](../decisions/0033-kiwoom-volume-saturation.md)). Zero remains valid.
 - Broker output fields and wrappers are **not interchangeable**. DB `Sdpr`
   is never assigned to `previous_close`.
 - Toss `result` is a *list*: select the exact symbol, reject duplicates or
