@@ -21,7 +21,7 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.
 
-> [통합 엔진 사용법](docs/usage/broker-engine.ko.md) · [모의투자 신청과 시세 조회](docs/usage/paper-smoke.md) · [연결 전 진단과 성능 측정](docs/usage/prepaper.ko.md) · [Usage hub](docs/usage/README.md)
+> **[처음이라면: 한국어 사용 가이드](docs/usage/guide.ko.md)** · [통합 엔진 사용법](docs/usage/broker-engine.ko.md) · [모의투자 신청과 시세 조회](docs/usage/paper-smoke.md) · [연결 전 진단과 성능 측정](docs/usage/prepaper.ko.md) · [Usage hub](docs/usage/README.md)
 
 Use `from ktradelink.engine import BrokerEngine` for multiple brokers in one
 explicit environment. Each broker has its own session and opt-in. An explicit

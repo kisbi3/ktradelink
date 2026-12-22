@@ -11,6 +11,9 @@
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
 
+**[한국어 사용 가이드](guide.ko.md)** walks through installation, keys, quotes,
+daily candles, errors and known data limits with Kiwoom paper examples.
+
 [한국어 설치·점검 가이드](preflight.ko.md) includes runnable examples for
 `ktradelink.catalog.MarketCatalog` and `ktradelink.diagnostics.diagnose`.
 For time limits across authentication and data reads see

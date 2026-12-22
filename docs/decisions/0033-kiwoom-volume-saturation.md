@@ -8,7 +8,9 @@ The [Kiwoom plugin](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf
 documents the unsigned 32-bit maximum as a saturation marker. Its note
 includes observations for ka10081 and ka10032. Applying it to ka10001
 and ka11081 is an inference. A true volume equal to the marker cannot be
-distinguished from an overflow. Broker responses remain unverified.
+distinguished from an overflow. A [paper read](../brokers/kiwoom-paper-reads-2026-12-22.md)
+later found the marker in 108 older ka11081 rows of one instrument, while
+recent rows and ka10001 carried larger volumes.
 
 ## Decision
 
