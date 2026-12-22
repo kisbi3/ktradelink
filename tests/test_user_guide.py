@@ -30,12 +30,17 @@ from tests.test_us_equity import book as us_book
 from tests.test_us_equity_meritz import BAR as MERITZ_US_BAR
 from tests.test_us_equity_meritz import DATA as MERITZ_US
 from tests.test_us_equity_meritz import book as meritz_us_book
+from tests.test_us_orders import ACCEPTED as US_ACCEPTED
+from tests.test_us_orders import CASH as US_CASH
+from tests.test_us_orders import ROW as US_ROW
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
                     re.MULTILINE | re.DOTALL)
 MINE = {**OPEN, "stk_cd": "A005930", "ord_qty": "1", "oso_qty": "1",
         "ord_pric": "+000070000"}
+US_MINE = {**US_ROW, "stk_cd": "NVDA", "ord_qty": "000000000001", "cntr_qty": "0",
+           "ord_remnq": "000000000001", "ord_uv": "94.2900"}
 KST = clock.timezone(clock.timedelta(hours=9))
 NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
 SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
@@ -64,7 +69,7 @@ def _daily(base):
 def run(monkeypatch, tmp_path, capsys):
     pytest.importorskip("_ktradelink_native")
     calls = []
-    open_rows = [MINE]
+    open_rows, us_rows = [MINE], [US_MINE]
     server = {"host": "mockapi.kiwoom.com"}
 
     def connect(host, **_options):
@@ -92,6 +97,10 @@ def run(monkeypatch, tmp_path, capsys):
                 "usa20100": lambda: US_QUOTE,
                 "usa20101": us_book,
                 "usa06012": lambda: us_bars("20261218", "20261217"),
+                "ust21110": lambda: {**OK, "result_list": [US_CASH]},
+                "ust20000": lambda: US_ACCEPTED,
+                "ust20003": lambda: US_ACCEPTED,
+                "ust21050": lambda: {**OK, "result_list": us_rows},
                 "kt10000": lambda: {**OK, "ord_no": OPEN["ord_no"]},
                 "kt10003": lambda: CHANGED,
                 "ka10075": lambda: {**OK, "oso": open_rows},
@@ -134,7 +143,7 @@ def run(monkeypatch, tmp_path, capsys):
 
     execute.keys = keys
     execute.server = server
-    execute.open_rows = open_rows
+    execute.open_rows, execute.us_rows = open_rows, us_rows
     return execute
 
 
@@ -176,7 +185,7 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 14
+    assert len(BLOCKS) == 15
 
 
 def test_live_balance_example_uses_only_the_live_folder_and_server(run):
@@ -197,6 +206,27 @@ def test_us_example(run):
     assert not stopped
     assert output == ["201.4700 USD", "101.5000 99.2500", "2026-12-17 201.3612 431663", "2026-12-18 201.3612 431663"]
     assert calls == [TOKEN, ("usa10098", "NVDA"), ("usa20100", "NVDA"), ("usa20101", "NVDA"), ("usa06012", "NVDA")]
+
+
+US_ORDER = [TOKEN, ("ust21110", None), ("usa10098", "NVDA"), ("usa20101", "NVDA"), ("ust20000", "NVDA"),
+            ("ust21050", "")]
+
+
+def test_us_order_example_cancels_its_own_order_once(run):
+    output, calls, stopped = run(14)
+    assert not stopped and calls == [*US_ORDER, ("ust20003", "NVDA")]
+    assert output == ["주문가능 1200.11 USD", "접수 000000282", "취소 접수"]
+
+
+@pytest.mark.parametrize("rows", [
+    [], [US_MINE, US_MINE], *([{**US_MINE, **change}] for change in (
+        {"stk_cd": "KO"}, {"slby_tp": "1"}, {"ord_qty": "2"}, {"ord_uv": "94.3"}, {"ord_remnq": "0"},
+        {"ord_no": "000000283"}))])
+def test_us_order_example_never_cancels_on_doubt(run, rows):
+    run.us_rows[:] = rows
+    output, calls, stopped = run(14)
+    assert not stopped and calls == US_ORDER
+    assert output[-1] == "미체결 내용을 증권사 화면에서 확인하세요."
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}

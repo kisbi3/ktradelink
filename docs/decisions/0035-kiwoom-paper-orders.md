@@ -125,7 +125,8 @@ undocumented for this combination.
   idempotency keys are out of scope. Kiwoom documents no client order number, so the
   SDK cannot detect a duplicate that the caller sends.
 
-[ADR 0041](0041-kiwoom-live-account-and-orders.md) later enabled the same orders for live accounts.
+[ADR 0041](0041-kiwoom-live-account-and-orders.md) later enabled the same orders for live accounts,
+and [ADR 0045](0045-kiwoom-us-paper-orders.md) added US limit orders for the paper account.
 
 The offline descriptions from [ADR 0029](0029-offline-account-and-order-interfaces.md) in `ktradelink.orders` are unchanged
 and are not connected to this sender.

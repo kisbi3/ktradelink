@@ -17,7 +17,8 @@ def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str
     if broker == "kiwoom" and path == "/api/dostk/ordr":
         return "order", 334  # An order must not be refused because a quote was just read.
     if broker == "kiwoom" and path.startswith("/api/us/"):
-        return ("us_chart" if path.endswith("/chart") else "us_quote"), 1_200
+        return {"/api/us/chart": "us_chart", "/api/us/acnt": "us_account",
+                "/api/us/ordr": "us_order"}.get(path, "us_quote"), 1_200
     if broker == "ls" and path == "/overseas-stock/chart":
         return "us_chart", 1_000
     if broker == "db" and path.startswith("/api/v1/quote/overseas-stock/"):
@@ -70,7 +71,7 @@ class SharedRequestBudget:
         context = get_context("spawn")
         extra_groups: dict[str, tuple[str, ...]] = {
             "db": ("hoga", "us_quote", "us_chart"), "toss": ("stocks", "stock", "chart"),
-            "ls": ("us_chart",), "kiwoom": ("order", "us_quote", "us_chart")}
+            "ls": ("us_chart",), "kiwoom": ("order", "us_quote", "us_chart", "us_account", "us_order")}
         self._slots = {
             (broker, environment, group): (context.Lock(), context.RawValue("q", 0))
             for broker in _QUOTE_MS

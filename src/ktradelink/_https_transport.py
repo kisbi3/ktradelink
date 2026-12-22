@@ -247,7 +247,7 @@ class WireRequest:
                 elif type(self.source) is AccountPlan:
                     canonical = plan_account(
                         self.source.broker, self.source.environment, self.source.account_method,
-                        self.source.symbol,
+                        self.source.symbol, venue=self.source.venue,
                     )
                 elif type(self.source) is MinutePlan:
                     canonical = plan_minutes(
@@ -266,7 +266,7 @@ class WireRequest:
                         self.source.broker, self.source.environment, self.source.action,
                         self.source.symbol, quantity=self.source.quantity,
                         price=self.source.price, order_type=self.source.order_type,
-                        order_id=self.source.order_id,
+                        order_id=self.source.order_id, venue=self.source.venue,
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
@@ -1137,7 +1137,8 @@ class HttpsTransport:
                         elif type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan, UsPlan):
                             daily_continuation = continuation_hint(
                                 response.getheader("cont-yn"), response.getheader("next-key"),
-                                spaces=type(request.source) is UsPlan,
+                                spaces=type(request.source) is UsPlan
+                                or type(request.source) is AccountPlan and request.source.venue != "KRX",
                             )
                         response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
                         # Never for an order: a page does not prove that it was refused.

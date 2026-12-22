@@ -64,8 +64,10 @@ from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
     ORDER_ID,
+    US_ORDER_ID,
     OrderPlan,
     decode_receipt,
+    dollars,
     names_an_order,
     plan_order,
     whole_won,
@@ -986,10 +988,7 @@ class BrokerClient:
         self._require_network()
         # Toss takes no exchange, so a named one is compared with its stock lookup.
         if venue == ANY_US or self._broker == "toss":
-            with self._state_lock:
-                expires, *known = self._us_listings.get(asked, (0,))
-            looked_up = monotonic_ns() >= expires
-            sent, exchange = self._find_us_listing(asked, end) if looked_up else known
+            sent, exchange, looked_up = self._us_listing(asked, end)
             if venue not in (ANY_US, exchange):
                 raise InvalidSymbol("us_symbol_not_found", stage="quote",
                                     delivery=DeliveryState.RESPONSE_RECEIVED if looked_up
@@ -1005,6 +1004,14 @@ class BrokerClient:
         if isinstance(result, tuple):
             return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle, ...], result))
         return replace(cast(Ticker | OrderBook, result), symbol=asked)
+
+    def _us_listing(self, asked: str, end: int | None) -> tuple[str, str, bool]:
+        """The broker's symbol and exchange, and whether a request was needed for them."""
+        with self._state_lock:
+            expires, *known = self._us_listings.get(asked, (0,))
+        looked_up = monotonic_ns() >= expires
+        sent, exchange = self._find_us_listing(asked, end) if looked_up else known
+        return cast(str, sent), cast(str, exchange), looked_up
 
     def _find_us_listing(self, asked: str, end: int | None) -> tuple[str, str]:
         """The broker's own symbol and exchange. Kept for 24 hours.
@@ -1035,7 +1042,7 @@ class BrokerClient:
         raise InvalidSymbol("us_symbol_not_found", stage="quote",
                             delivery=DeliveryState.RESPONSE_RECEIVED)
 
-    def _wait_turn(self, plan: UsPlan, end: int | None) -> None:
+    def _wait_turn(self, plan: UsPlan | OrderPlan, end: int | None) -> None:
         """Space the requests of one call. A slot still taken is refused by the next check."""
         stop = monotonic_ns() + 2_000_000_000
         while not self._transport.allows(plan, "quote") and monotonic_ns() < stop:
@@ -1043,64 +1050,85 @@ class BrokerClient:
             self._check_deadline(end, "quote", DeliveryState.NOT_SENT)
             sleep(0.01)
 
-    def _account_plan(self, method: str, symbol: object = None) -> AccountPlan:
+    def _account_plan(self, method: str, symbol: object = None,
+                      venue: object = "KRX") -> AccountPlan:
         if _capability(self._broker, self._environment, method).state != DOCUMENTED_CANDIDATE:
             raise UnsupportedCapability("account_route_not_enabled")
         if not self._account:
             raise UnsupportedCapability("account_access_not_enabled")
+        if venue == ANY_US:
+            self._require_us_account()
+            if symbol is not None:
+                raise InvalidParameter("us_account_read_takes_no_symbol")
+        else:
+            _check_venue(venue)
         if symbol is not None:
             _check_symbol(symbol, self._broker)
         self._require_network()
-        return plan_account(self._broker, self._environment, method, cast(str | None, symbol))
+        return plan_account(self._broker, self._environment, method, cast(str | None, symbol),
+                            venue=cast(str, venue))
 
-    def fetch_balance(self) -> Balance:
+    def _require_us_account(self) -> None:
+        if self._broker != "kiwoom":
+            raise UnsupportedCapability("venue_not_supported")
+        if self._environment != "paper":
+            raise UnsupportedCapability("us_account_and_orders_paper_only")
+
+    def fetch_balance(self, *, venue: str = "KRX") -> Balance:
         """Cash of the Kiwoom or Meritz account that issued the key.
 
         Requires ``allow_account=True``. Sends at most one token request and
-        one account request. Never retries.
+        one account request. Never retries. ``venue="US"`` reads the dollars of
+        a Kiwoom paper account.
         """
         end = self._deadline()
-        plan = self._account_plan("fetch_balance")
+        plan = self._account_plan("fetch_balance", venue=venue)
         self._ensure_token(plan, end)
         return cast(Balance, self._fetch_quote(plan, end))
 
-    def fetch_positions(self) -> tuple[Position, ...]:
+    def fetch_positions(self, *, venue: str = "KRX") -> tuple[Position, ...]:
         """Holdings of the Kiwoom or Meritz account that issued the key.
 
         Same conditions as ``fetch_balance``. An empty account gives ``()``.
         Raises ``IncompleteAccountData`` when the broker indicates more pages
         and never returns part of the holdings. Meritz also lists overseas
         shares. Those rows are left out, because their prices are not in KRW.
+        ``venue="US"`` reads the US shares of a Kiwoom paper account.
         """
         end = self._deadline()
-        plan = self._account_plan("fetch_positions")
+        plan = self._account_plan("fetch_positions", venue=venue)
         self._ensure_token(plan, end)
         return cast(tuple[Position, ...], self._fetch_quote(plan, end))
 
-    def fetch_open_orders(self, symbol: str | None = None) -> tuple[OpenOrder, ...]:
+    def fetch_open_orders(self, symbol: str | None = None, *,
+                          venue: str = "KRX") -> tuple[OpenOrder, ...]:
         """KRX orders of the account that are not completely filled.
 
         Same conditions as ``fetch_positions``. Pass a symbol to narrow it.
+        ``venue="US"`` takes no symbol and lists the orders of the broker's
+        current day. Kiwoom does not say when that day ends.
         """
         end = self._deadline()
-        plan = self._account_plan("fetch_open_orders", symbol)
+        plan = self._account_plan("fetch_open_orders", symbol, venue)
         self._ensure_token(plan, end)
         return cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end))
 
-    def fetch_fills(self, symbol: str | None = None) -> tuple[Fill, ...]:
+    def fetch_fills(self, symbol: str | None = None, *,
+                    venue: str = "KRX") -> tuple[Fill, ...]:
         """KRX fills of the account, in the broker's order.
 
         Same conditions as ``fetch_open_orders``. The publisher does not
-        state which period the list covers.
+        state which period the list covers. ``venue="US"`` takes no symbol.
         """
         end = self._deadline()
-        plan = self._account_plan("fetch_fills", symbol)
+        plan = self._account_plan("fetch_fills", symbol, venue)
         self._ensure_token(plan, end)
         return cast(tuple[Fill, ...], self._fetch_quote(plan, end))
 
     def create_order(
         self, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
+        venue: str = "KRX",
     ) -> OrderReceipt:
         """Send one KRX cash order to the Kiwoom account that issued the key.
 
@@ -1113,6 +1141,10 @@ class BrokerClient:
         does not prove acceptance or refusal, ``OrderOutcomeUnknown`` is
         raised: check ``fetch_open_orders`` and ``fetch_fills`` before
         sending anything again. Interrupting the call leaves the same doubt.
+
+        ``venue="US"`` or a named US exchange sends a limit order in dollars,
+        with up to four decimals, to a Kiwoom paper account only. ``"US"`` may
+        first ask for the exchange. If that fails, no order was sent.
         """
         if type(side) is not str or side not in ("buy", "sell"):
             raise InvalidParameter("invalid_order_side")
@@ -1120,32 +1152,82 @@ class BrokerClient:
             raise InvalidParameter("explicit_order_type_required")
         if order_type == "market" and price is not None:
             raise InvalidParameter("unexpected_order_price")
-        return self._send_order("create_order", side, symbol, quantity, price, order_type, None)
+        return self._send_order("create_order", side, symbol, quantity, price, order_type, None, venue)
 
-    def amend_order(self, order_id: str, symbol: str, quantity: int, *,
-                    price: int | Decimal) -> OrderReceipt:
+    def amend_order(self, order_id: str, symbol: str, quantity: int | None = None, *,
+                    price: int | Decimal, venue: str = "KRX") -> OrderReceipt:
         """Change ``quantity`` shares of one open order to a new limit price.
 
         Same send rules as ``create_order``. The receipt carries a new
         ``order_id``. Use that number for the next instruction.
+        KRX needs ``quantity``. A US order refuses it, because Kiwoom takes no
+        count there.
         """
-        return self._send_order("amend_order", "amend", symbol, quantity, price, None, order_id)
+        return self._send_order("amend_order", "amend", symbol, quantity, price, None, order_id, venue)
 
-    def cancel_order(self, order_id: str, symbol: str, quantity: int) -> OrderReceipt:
+    def cancel_order(self, order_id: str, symbol: str, quantity: int | None = None, *,
+                     venue: str = "KRX") -> OrderReceipt:
         """Cancel ``quantity`` shares of one open order.
 
         Same send rules as ``create_order``. The share count is explicit.
         Take it from ``OpenOrder.remaining`` to cancel everything left.
+        A US order refuses a count, because Kiwoom takes none there.
         """
-        return self._send_order("cancel_order", "cancel", symbol, quantity, None, None, order_id)
+        return self._send_order("cancel_order", "cancel", symbol, quantity, None, None, order_id, venue)
+
+    def _us_order_plan(self, action: str, symbol: object, quantity: object, price: object,
+                       order_type: str | None, order_id: object, venue: str,
+                       end: int | None) -> OrderPlan:
+        self._require_us_account()
+        if not is_us_symbol(symbol):
+            raise InvalidSymbol("invalid_us_symbol")
+        if order_type == "market":
+            raise UnsupportedCapability("us_orders_are_limit_only")
+        if order_type is None:
+            if quantity is not None:
+                raise InvalidParameter("us_order_change_takes_no_share_count")
+            if type(order_id) is not str or not US_ORDER_ID.fullmatch(order_id):
+                raise InvalidParameter("invalid_order_id")
+        elif type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT:
+            raise InvalidParameter("explicit_share_count_required")
+        if action != "cancel" and dollars(price) is None:
+            raise InvalidParameter("positive_dollar_price_required")
+        self._require_network()
+        sent, exchange, looked_up = cast(str, symbol), venue, False
+        if venue == ANY_US:
+            failure: RequestFailure | None = None
+            try:
+                sent, exchange, looked_up = self._us_listing(sent, end)
+            except KTradeLinkError as error:
+                # The lookup may have been answered or not. The order was not sent.
+                failure = RequestFailure(type(error), error.reason,
+                                         "token" if error.stage == "token" else "order",
+                                         error.delivery if error.stage == "token"
+                                         else DeliveryState.NOT_SENT, error.detail)
+            if failure is not None:
+                raise failure.exception()
+        plan = plan_order(self._broker, self._environment, action, sent,
+                          quantity=cast(int | None, quantity), price=cast(int | Decimal | None, price),
+                          order_type=order_type, order_id=cast(str | None, order_id),
+                          venue=exchange)
+        if looked_up:
+            self._wait_turn(plan, end)
+        return plan
 
     def _send_order(self, method: str, action: str, symbol: object, quantity: object,
-                    price: object, order_type: str | None, order_id: object) -> OrderReceipt:
+                    price: object, order_type: str | None, order_id: object,
+                    venue: object) -> OrderReceipt:
         end = self._deadline()
         if _capability(self._broker, self._environment, method).state != DOCUMENTED_CANDIDATE:
             raise UnsupportedCapability("order_route_not_enabled")
         if not self._orders:
             raise UnsupportedCapability("order_access_not_enabled")
+        if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
+            plan = self._us_order_plan(action, symbol, quantity, price, order_type, order_id, venue,
+                                       end)
+            receipt = self._write_order(plan, end)
+            return replace(receipt, symbol=cast(str, symbol))
+        _check_venue(venue)
         _check_symbol(symbol, self._broker)
         if type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT:
             raise InvalidParameter("explicit_share_count_required")
@@ -1160,6 +1242,9 @@ class BrokerClient:
         plan = plan_order(self._broker, self._environment, action, cast(str, symbol),
                           quantity=quantity, price=won, order_type=order_type,
                           order_id=cast(str | None, order_id))
+        return self._write_order(plan, end)
+
+    def _write_order(self, plan: OrderPlan, end: int | None) -> OrderReceipt:
         # A failure here is a token or pacing one: no part of the order was written.
         self._ensure_token(plan, end)
         try:

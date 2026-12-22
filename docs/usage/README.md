@@ -8,7 +8,7 @@
 > gateways remain unverified. Network
 > access is disabled by default. [Kiwoom](guide.ko.md#12-모의-계좌-잔고) and
 > [Meritz live](guide.ko.md#16-메리츠-일봉과-실전-잔고) balance reads and
-> [Kiwoom paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in,
+> [Kiwoom paper orders](guide.ko.md#14-모의-주문), [US ones](guide.ko.md#미국-모의-주문과-잔고) included, each need a separate opt-in,
 > [Kiwoom live orders](guide.ko.md#17-키움-실전-잔고와-주문) one more. No WebSocket operations are exposed.
 
 This page is the single entry point for using KTradeLink and finding every

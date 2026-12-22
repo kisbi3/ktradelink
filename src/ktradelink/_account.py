@@ -1,5 +1,5 @@
-"""Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035) and Meritz
-live account reads (ADR 0038).
+"""Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035), Meritz
+live account reads (ADR 0038) and US reads of a Kiwoom paper account (ADR 0045).
 
 The token selects the account. No account number is sent, read or returned,
 although each ka10075 row contains one.
@@ -23,6 +23,12 @@ _REQUESTS = {
     "fetch_open_orders": ("ka10075", {"all_stk_tp": "0", "trde_tp": "0", "stk_cd": "", "stex_tp": "1"}),
     "fetch_fills": ("ka10076", {"stk_cd": "", "qry_tp": "0", "sell_tp": "0", "ord_no": "",
                                 "stex_tp": "1"}),
+}
+_US_REQUESTS: dict[str, tuple[str, dict[str, str]]] = {
+    "fetch_balance": ("ust21110", {}),
+    "fetch_positions": ("ust21070", {"stex_tp": "", "stk_cd": ""}),
+    "fetch_open_orders": ("ust21050", {"ord_dt": "", "slby_tp": "0", "stex_tp": "", "stk_cd": ""}),
+    "fetch_fills": ("ust21510", {"slby_tp": "0", "stex_tp": "", "stk_cd": ""}),
 }
 _MERITZ_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "fetch_balance": ("/accounts/v1/me/deposit", ()),
@@ -49,10 +55,22 @@ class AccountPlan:
     method: str = "POST"
     path: str = "/api/dostk/acnt"
     query: tuple[tuple[str, str], ...] = ()
+    venue: str = "KRX"
 
 
 def plan_account(broker: str, environment: str, account_method: str,
-                 symbol: str | None = None) -> AccountPlan:
+                 symbol: str | None = None, *, venue: str = "KRX") -> AccountPlan:
+    if venue != "KRX":
+        if ((broker, environment, venue) != ("kiwoom", "paper", "US") or symbol is not None
+                or type(account_method) is not str or account_method not in _US_REQUESTS):
+            raise QuotePlanUnavailable("account route not enabled")
+        api_id, body = _US_REQUESTS[account_method]
+        return AccountPlan(
+            broker, environment, account_method, None, _origin(broker, environment),
+            (("content-type", "application/json;charset=UTF-8"), ("api-id", api_id),
+             ("cont-yn", "N"), ("next-key", "")),
+            json.dumps(body, separators=(",", ":")), path="/api/us/acnt", venue=venue,
+        )
     if (broker, environment) == ("meritz", "live"):
         if type(account_method) is not str or account_method not in _MERITZ_REQUESTS:
             raise QuotePlanUnavailable("account route not enabled")
@@ -264,6 +282,71 @@ def _fill(plan: AccountPlan, row: dict) -> Fill:
     )
 
 
+def _us_rows(root: dict) -> list[dict]:
+    """The publisher's table says ``result_list``, two of its examples ``result_lsit``."""
+    names = [name for name in ("result_list", "result_lsit") if name in root]
+    if len(names) > 1:
+        raise ValueError("result_list: DuplicateField")
+    return _rows(root, names[0] if names else "result_list")
+
+
+def _us_identity(plan: AccountPlan, row: dict) -> tuple[
+    str, str, str, str | None, str, str, str | None, Literal["buy", "sell"] | None,
+    str | None, str | None, str | None,
+]:
+    number, code, side = _order_id(row, "ord_no"), _need_text(row, "stk_cd"), _text(row, "slby_tp")
+    if number is None:
+        raise ValueError("ord_no: MissingField")
+    sides: dict[str | None, Literal["buy", "sell"]] = {"1": "sell", "2": "buy"}
+    return (plan.broker, plan.environment, number, _order_id(row, "orig_ord_no"), code, code,
+            _text(row, "frgn_stk_nm"), sides.get(side), _text(row, "slby_tp_nm"),
+            _text(row, "frgn_trde_nm"), _text(row, "ord_stat"))
+
+
+def _decode_us(plan: AccountPlan, root: dict) -> AccountResult:
+    rows = _us_rows(root)
+    if plan.account_method == "fetch_balance":
+        cash = [row for row in rows if _need_text(row, "crnc_code") == "USD"]
+        deposit = _number(cash[0], "fc_entra") if len(cash) == 1 else None
+        if deposit is None:
+            raise ValueError("fc_entra: MissingField")
+        return Balance(
+            plan.broker, plan.environment, deposit, None, None,
+            orderable_amount=_number(cash[0], "fc_ord_alowa"),
+            withdrawable_amount=_number(cash[0], "fc_pymn_alowa"), currency="USD",
+        )
+    if any(_need_text(row, "crnc_code") != "USD" for row in rows):
+        raise ValueError("crnc_code: InvalidValue")
+    if plan.account_method == "fetch_positions":
+        return tuple(Position(
+            plan.broker, plan.environment, code := _need_text(row, "stk_cd"), code,
+            _text(row, "frgn_stk_nm"), _need_whole(row, "poss_qty"), _whole(row, "sell_alowq"),
+            average_price=_number(row, "frgn_stk_book_uv"), last=_number(row, "now_pric"),
+            value=_number(row, "evlt_amt"), profit=_number(row, "pl_amt"),
+            profit_rate=_number(row, "pl_rt"), currency="USD",
+        ) for row in rows)
+    if plan.account_method == "fetch_open_orders":
+        return tuple(OpenOrder(
+            *_us_identity(plan, row), quantity=_whole(row, "ord_qty"),
+            remaining=_need_whole(row, "ord_remnq"), price=_number(row, "ord_uv"),
+            time=_text(row, "ord_time"), currency="USD",
+        ) for row in rows)
+    fills = []
+    for row in rows:
+        # This list also has orders without any fill.
+        if (quantity := _need_whole(row, "cntr_qty")) == 0:
+            continue
+        price = _number(row, "cntr_uv")
+        if price is None:
+            raise ValueError("cntr_uv: MissingField")
+        fills.append(Fill(
+            *_us_identity(plan, row), price=price, quantity=quantity,
+            order_quantity=_whole(row, "ord_qty"), remaining=_whole(row, "ord_remnq"),
+            commission=None, tax=None, order_time=_text(row, "ord_time"), currency="USD",
+        ))
+    return tuple(fills)
+
+
 def decode_account(plan: AccountPlan, text: str) -> AccountResult:
     """Raise ValueError with a static ``"<field>: <Kind>"`` text, never a value."""
     root = parse_wire_json(text)
@@ -271,6 +354,8 @@ def decode_account(plan: AccountPlan, text: str) -> AccountResult:
         raise ValueError("root: InvalidEnvelope")
     if plan.broker == "meritz":
         return _decode_meritz(plan, root)
+    if plan.venue != "KRX":
+        return _decode_us(plan, root)
     if plan.account_method == "fetch_positions":
         return tuple(_position(plan, row) for row in _rows(root, "acnt_evlt_remn_indv_tot"))
     if plan.account_method == "fetch_open_orders":
