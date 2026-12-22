@@ -95,7 +95,9 @@ def test_reject_untrusted_meritz_token_shapes(monkeypatch, change):
 
 @pytest.mark.parametrize("change,drop", [
     ({}, "scope"), ({}, "token_type"), ({"scope": "oob"}, None), ({"token_type": "bearer"}, None),
-    ({"rsp_cd": "0000", "rsp_msg": "", "extra": [1]}, "scope"), ({"access_token": "A" * 1500}, None),
+    ({"rsp_cd": "0000", "rsp_msg": "", "extra": [1]}, "scope"), ({"rsp_cd": None}, None),
+    ({"rsp_cd": ""}, None), *(({"code": code}, None) for code in (None, 0, 200, "0", "200", "0000")),
+    ({"access_token": "A" * 1500}, None),
 ])
 def test_only_the_token_and_its_lifetime_are_needed(monkeypatch, change, drop):
     ident, provider, cache = setup_wire()

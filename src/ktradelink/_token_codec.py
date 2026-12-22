@@ -22,7 +22,7 @@ from ktradelink._credential_runtime import (
 from ktradelink._error_codes import (
     BodyErrorDecision,
     classify_token_body_error,
-    meritz_refusal_code,
+    shown_detail,
 )
 from ktradelink._https_transport import (
     MAX_RESPONSE_BYTES,
@@ -141,11 +141,21 @@ def _ls_lifetime_seconds(field: str, value: object) -> int:
 def _meritz_token(payload: dict[str, object]) -> tuple[str, int]:
     """Token and lifetime, the two fields the publisher's own client reads.
 
-    Its documents disagree on ``scope`` and the first live answer was not the
-    four documented keys, so other keys are ignored. No lifetime is guessed.
+    Its documents disagree on ``scope``, so harmless extra keys are ignored. A
+    status that is not a success refuses the token next to it, as the common
+    specification (``rsp_cd``) and the publisher's OAuth check (``code``) do.
+    The damaged-code exception is for quotes only. No lifetime is guessed.
     """
-    field = "access_token"
+    field = "rsp_cd"
     try:
+        if payload.get(field) not in (None, "", "0000"):
+            raise ValueError("gateway refusal")
+        field = "code"
+        status = payload.get(field)
+        if type(status) not in (type(None), int, str) or str(status or "") not in (
+                "", "0", "200", "0000"):
+            raise ValueError("gateway refusal")
+        field = "access_token"
         access = _header_safe_token(payload[field])
         if not 1 <= len(access) <= 8192:
             raise ValueError("invalid token length")
@@ -161,7 +171,8 @@ def _meritz_token(payload: dict[str, object]) -> tuple[str, int]:
             seconds = int(seconds)
         return access, _json_int_seconds(seconds, MAX_RELATIVE_LIFETIME_S)
     except (ValueError, KeyError):
-        detail = meritz_refusal_code(payload) or f"token: {field}"
+        code = shown_detail(f"rsp_cd: {payload[field]}") if field == "rsp_cd" else None
+        detail = code or f"token: {field}"
     raise TokenError(TokenFailure.INVALID_RESPONSE, detail=detail)
 
 

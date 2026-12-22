@@ -35,13 +35,17 @@ says the account behind an app key is a real one. The paper environment stays cl
 
 On 2026-12-22 at 19:21 KST one token request reached Meritz. It answered HTTP 200, and the
 decoder refused the body as `token_response_invalid_or_unverified`. The body was not kept, so
-the exact difference is unknown. No quote was sent and nothing was retried.
+the exact cause is unknown. No quote was sent and nothing was retried.
 
-The decoder had required exactly the four fields of the REST export. The common specification
+One possible cause: the decoder required exactly the four fields of the REST export. The common specification
 lists only `access_token`, `token_type` and `expires_in`, and the publisher's client reads only
 `access_token` and `expires_in`. The decoder now needs those two, refuses a `token_type` other
-than bearer and ignores the rest. A refusal names the field in `detail`, such as
+than bearer and ignores harmless extra fields. A refusal names the field in `detail`, such as
 `token: expires_in`, never its value.
+
+The common specification treats a readable `rsp_cd` outside its success codes as an error, and
+the publisher's [OAuth check](https://github.com/meritz-securities/open-api-codegen-mcp/blob/d5898adf5d08dce46c36e45d89ef88a7fef6fc61/meritz_codegen/python.py#L241-L262)
+does the same for `code`. A token next to such a status is refused and not cached.
 
 ## Damaged success code
 

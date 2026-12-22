@@ -127,27 +127,25 @@ def _read_files(app_path, secret_path):
     return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
 
 
-def _read_pair(ending):
+def read_keys(folder, ending=""):
     """끝자리가 맞는 계좌가 정확히 하나이고 파일 한 쌍이 온전할 때만 읽습니다."""
     accounts = {}
-    for path in FOLDER.iterdir():
-        if match := KEY_FILE.fullmatch(path.name):
-            accounts.setdefault(match[1], []).append((match[2].lower(), path))
-    found = [files for account, files in accounts.items()
-             if account.replace("-", "").endswith(ending)]
-    if not re.fullmatch(r"[0-9]+", ending) or len(found) != 1:
-        return None
-    if sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
-        return None
-    return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
+    try:
+        for path in folder.iterdir():
+            if match := KEY_FILE.fullmatch(path.name):
+                accounts.setdefault(match[1], []).append((match[2].lower(), path))
+        found = [files for account, files in accounts.items()
+                 if account.replace("-", "").endswith(ending)]
+        if len(found) != 1 or sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
+            return None
+        return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
+    except (OSError, ValueError):
+        return None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
 
 
 def load_credentials(ending):
     """계좌번호 끝자리로 키를 고릅니다. 조금이라도 애매하면 멈춥니다."""
-    try:
-        keys = _read_pair(ending)
-    except (OSError, ValueError):
-        keys = None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
+    keys = read_keys(FOLDER, ending) if re.fullmatch(r"[0-9]+", ending) else None
     if keys is None:
         raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
     return kt.Credentials(*keys)
@@ -523,6 +521,7 @@ KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요
 
 메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 예제가 Python 표준 기능으로 찾아
 넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로 전송되고 화면에는 나오지 않습니다.
+키 파일은 4장의 `common.py`로 읽으므로 같은 폴더에 두고 실행하세요.
 
 ```python
 import time
@@ -530,6 +529,7 @@ import uuid
 from pathlib import Path
 
 import ktradelink as kt
+from common import read_keys
 from ktradelink.engine import BrokerEngine
 
 FOLDER = Path.home() / ".ktradelink" / "meritz-live"
@@ -541,24 +541,13 @@ def this_pc():
     return None if node >> 40 & 1 else f"{node:012X}"
 
 
-def load_meritz(mac):
-    """같은 계좌의 App Key와 App Secret이 정확히 한 쌍일 때만 읽습니다."""
-    try:
-        (app,), (secret,) = (list(FOLDER.glob(f"*_{kind}.txt")) for kind in ("appkey", "secretkey"))
-        if app.name.rsplit("_", 1)[0] != secret.name.rsplit("_", 1)[0]:
-            return None
-        keys = [path.read_text(encoding="utf-8-sig").strip() for path in (app, secret)]
-        return kt.Credentials(*keys, meritz_mac_address=mac)
-    except (OSError, ValueError, kt.InvalidParameter):
-        return None
-
-
 mac = this_pc()
 if mac is None:
     raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
-credentials = load_meritz(mac)
-if credentials is None:
+keys = read_keys(FOLDER)    # 계좌가 정확히 하나일 때만 읽습니다.
+if keys is None:
     raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
+credentials = kt.Credentials(*keys, meritz_mac_address=mac)
 
 with BrokerEngine(environment="live") as engine:
     engine.add_broker("meritz", credentials=credentials,

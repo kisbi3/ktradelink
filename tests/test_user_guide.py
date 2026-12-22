@@ -172,11 +172,17 @@ def test_guide_has_only_the_tested_examples():
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
 
 
-def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16)):
+def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change=None):
     folder = tmp_path / ".ktradelink/meritz-live"
     folder.mkdir(parents=True)
     for name, text in files.items():
         (folder / name).write_text(text, encoding="utf-8")
+    if change:
+        change(folder)
+    (tmp_path / "common.py").write_text(BLOCKS[0], encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setitem(sys.modules, "common", None)  # Restored to its former state afterwards.
+    del sys.modules["common"]
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(uuid, "getnode", lambda: node)
     factory = serve(monkeypatch, *answers)
@@ -207,12 +213,30 @@ def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
     {"555501234_appkey.txt": None}, {"555501234_secretkey.txt": None}, {"555501234_appkey.txt": ""},
     {"555509999_appkey.txt": "OTHER"}, {"555509999_secretkey.txt": "OTHER"},
     {"555501234_secretkey.txt": None, "555509999_secretkey.txt": "OTHER"},
+    *({**dict.fromkeys(MERITZ), f"{name}_appkey.txt": "K", f"{name}_secretkey.txt": "S"}
+      for name in ("", "backup", "-", "live1234")),
 ])
 def test_meritz_example_stops_without_keys(monkeypatch, tmp_path, change):
     files = {name: text for name, text in (MERITZ | change).items() if text is not None}
     with pytest.raises(SystemExit, match="키 파일") as stopped:
         _meritz(monkeypatch, tmp_path, files)
     assert stopped.value.__cause__ is stopped.value.__context__ is None
+
+
+@pytest.mark.parametrize("make", [Path.hardlink_to, Path.symlink_to])
+@pytest.mark.parametrize("kind", ["appkey", "secretkey"])
+def test_meritz_example_never_reads_a_linked_key(monkeypatch, tmp_path, kind, make):
+    def link(folder):
+        target, other = folder / f"555501234_{kind}.txt", tmp_path / "other.txt"
+        target.replace(other)
+        try:
+            make(target, other)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:  # Symlink privilege not held.
+                raise
+            pytest.skip("symlink privilege unavailable")
+    with pytest.raises(SystemExit, match="키 파일"):
+        _meritz(monkeypatch, tmp_path, MERITZ, change=link)
 
 
 def test_meritz_example_never_sends_an_invented_device(monkeypatch, tmp_path):
