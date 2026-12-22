@@ -535,19 +535,19 @@ def _redactions(request: WireRequest) -> tuple[str, ...]:
     return tuple(secrets)
 
 
-def _paper_diagnostic(status: PaperStatus, request: WireRequest, response: http.client.HTTPResponse,
-                      http: int, body: bytes | None) -> None:
+def _paper_native_code(request: WireRequest, response: http.client.HTTPResponse,
+                       http: int, body: bytes | None) -> str | None:
     """Use the normal 200 body once. Only the opt-in tool reads a failed response."""
-    status.stage, status.http, status.native = request.purpose, http, None
     try:
         secrets = _redactions(request)
         if secrets:
             if http != 200:
                 body = read_bounded_body(response, MAX_RESPONSE_BYTES)
             if body is not None:
-                status.native = paper_code(request.source.broker, body, secrets)
+                return paper_code(request.source.broker, body, secrets)
     except Exception:
         pass  # Optional inspection cannot reclassify a failure.
+    return None
 
 
 def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
@@ -646,12 +646,20 @@ class _Attempt:
     def _unauthorized(self) -> bool:
         return self._receipt.rejected_request is not None
 
-    def received(self, request: WireRequest, failure: TransportFailure | None) -> None:
+    def received(self, request: WireRequest, failure: TransportFailure | None,
+                 paper: PaperStatus | None = None, http: int | None = None) -> None:
         with self._lock:
             if self._cancelled:
                 return
+            if paper is not None:
+                paper.stage, paper.http, paper.native = request.purpose, http, None
             self._receipt.received(request, failure)
             self._state = DeliveryState.RESPONSE_RECEIVED
+
+    def publish_code(self, paper: PaperStatus, code: str) -> None:
+        with self._lock:
+            if not self._cancelled and self.remaining():
+                paper.native = code
 
     def _run(self, sender: "HttpsTransport", request: WireRequest) -> None:
         # An interrupted Thread.start() may have launched a worker. Exactly
@@ -927,6 +935,7 @@ class HttpsTransport:
             sequence = scope.claim(key)
 
         response_status: int | None = None
+        paper = None
         response_body: bytes | None = None
         before_write_ms: int | None = None
         before_write_ns: int | None = None
@@ -998,7 +1007,15 @@ class HttpsTransport:
                         failure = TransportFailure.RESPONSE
                     else:
                         failure = http_failure(response_status)
-                        observer.received(request, failure)
+                        if (request.source.environment == "paper" and request.source.broker in ("kis", "kiwoom")
+                                and failure is not TransportFailure.RESPONSE):
+                            paper = self._paper_status
+                        if attempt is not None:
+                            attempt.received(request, failure, paper, response_status)
+                        else:
+                            if paper is not None:
+                                paper.stage, paper.http, paper.native = request.purpose, response_status, None
+                            receipt.received(request, failure)
                         if (failure is TransportFailure.SERVER and response_status == 500
                                 and request.source.broker == "meritz"):
                             failure = _meritz_failure(response)
@@ -1035,10 +1052,14 @@ class HttpsTransport:
                         failure = TransportFailure.OVERSIZED
                     except Exception:
                         failure = TransportFailure.READ
-                if (self._paper_status is not None and request.source.environment == "paper"
-                        and request.source.broker in ("kis", "kiwoom")
-                        and type(response_status) is int and 100 <= response_status <= 599):
-                    _paper_diagnostic(self._paper_status, request, response, response_status, response_body)
+                if (paper is not None and response_status is not None
+                        and (attempt is None or not attempt.expired())):
+                    code = _paper_native_code(request, response, response_status, response_body)
+                    if code is not None:
+                        if attempt is None:
+                            paper.native = code
+                        else:
+                            attempt.publish_code(paper, code)
             finally:
                 # Finish socket cleanup before releasing the shared token slot.
                 scope.close()
