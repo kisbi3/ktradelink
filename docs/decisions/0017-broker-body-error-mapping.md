@@ -59,16 +59,22 @@ through HTTP 429/401/403 alone:
 
 2. **Fail closed on everything else.** Missing, wrong-typed or unmapped
    codes fall back to `BrokerRejected("quote_status_not_success")` with
-   `drop_token=False`. Free-text message fields (`msg1`, `return_msg`,
-   `rsp_msg`) are never parsed (including Kiwoom's `return_code: 3` with
-   `"[8005:…]"` prose) and never exposed in any exception attribute.
+   `drop_token=False`. One narrow exception applies to Kiwoom quote responses
+   ([#17 F4](https://github.com/kisbi3/ktradelink/issues/17#issuecomment-7933395521),
+   2026-12-22). For integer `return_code=3` only, the first REST marker in
+   a string `return_msg` must be exactly `[8005:` to select the existing
+   8005 rejection. See the pinned [client](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/client.py#L84-L87)
+   and [marker syntax](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L8-L26).
+   Only ASCII digits in a three-to-five-digit bracketed code are considered.
+   Bare numbers, WebSocket `CODE=`, other wrapped codes and other fields
+   do not qualify. No upstream message is copied into any exception.
 3. **In-body token drop with zero retries (G-E3, G-E5).** When a mapped
    body error has `drop_token=True` (KIS `EGW00123`, Kiwoom
-   `8005`/`8031`/`8103`), `BrokerClient._decode` revokes that exact
+   `8005` (including the wrapper above), `8031` or `8103`), `BrokerClient._decode` revokes that exact
    `request.bearer_lease` via `_drop_token` and raises `AuthenticationError`
    immediately. It **never** re-issues a token or retries the rejected
-   quote inside the same call. Only a subsequent caller-initiated
-   `fetch_ticker()` will request a fresh token.
+   quote inside the same call. Only a subsequent caller-initiated read
+   can request a fresh token.
 4. **Delivery semantics unchanged (G-E8).** Every HTTP-200 body error
    carries `delivery=DeliveryState.RESPONSE_RECEIVED` and `stage="quote"`.
    No public exception class implies that a non-idempotent resend is safe.

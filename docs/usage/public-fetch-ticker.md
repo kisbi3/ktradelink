@@ -126,8 +126,11 @@ Other HTTP classes use the generic HTTP meaning of the status. Under
 Kiwoom HTTP-200 body codes also map to `RateLimitExceeded`,
 `AuthenticationError` and `UnsupportedCapability` (unmapped codes and LS stay
 `BrokerRejected`). A quote 401 or a pinned in-body token rejection (KIS
-`EGW00123`; Kiwoom `8005`, `8031`, `8103`) drops the token that was used so
-the next call requests a new one, without retrying automatically.
+`EGW00123`, Kiwoom `8005`, `8031`, `8103`) drops only the token used by that
+request. Kiwoom integer `return_code=3` with `[8005:` as the first REST
+marker in `return_msg` has the same effect as direct `8005`. This also
+applies to order-book and daily reads. A later explicit read can request
+a new token. There is no automatic retry.
 
 **Check `delivery` before you call again.** `NOT_SENT` means nothing reached
 the broker. `RESPONSE_RECEIVED` means the broker answered. `UNKNOWN` means the

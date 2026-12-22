@@ -7,6 +7,7 @@ transferred across brokers (G-E1), and upstream messages or unmapped native
 codes are **never** surfaced in public exceptions.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -68,6 +69,10 @@ def kis_quote_failure(code: object) -> BodyErrorDecision | None:
     return _KIS_BODY_CODES.get(code) if type(code) is str else None
 
 
+# W3/W4, ADR 0017: the first REST marker only. WebSocket CODE= is out of scope.
+_KIWOOM_REST_MARKER = re.compile(r"\[([0-9]{3,5}):")
+
+
 def classify_quote_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision:
@@ -82,6 +87,11 @@ def classify_quote_body_error(
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is int:  # excludes bool
+            message = root.get("return_msg")
+            if code == 3 and type(message) is str:
+                marker = _KIWOOM_REST_MARKER.search(message)
+                if marker is not None and marker[1] == "8005":
+                    return _KIWOOM_BODY_CODES[8005]
             return _KIWOOM_BODY_CODES.get(code, _DEFAULT_REJECTION)
         return _DEFAULT_REJECTION
     if broker == "meritz" and root.keys() <= {"rsp_cd", "rsp_msg"}:

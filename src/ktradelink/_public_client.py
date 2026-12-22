@@ -924,7 +924,7 @@ class BrokerClient:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            symbol=plan.symbol if isinstance(plan, (QuoteRequestPlan, OrderBookRequestPlan)) else None,
+            symbol=None if isinstance(plan, MarketPlan) else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan,
         )
         if status_result is not None:
