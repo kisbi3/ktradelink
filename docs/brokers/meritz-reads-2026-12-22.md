@@ -1,8 +1,9 @@
 # Meritz order book and error envelope
 
 Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
-[ticker evidence](meritz-ticker-2026-12-19.md). Public documents only. No token or
-quote request has been sent to Meritz, so everything here is untested against its server.
+[ticker evidence](meritz-ticker-2026-12-19.md). One live token
+request has been sent with the maintainer's approval, and no quote request. The quote rules
+below are untested against the Meritz server.
 
 ## Sources
 
@@ -29,6 +30,18 @@ says the account behind an app key is a real one. The paper environment stays cl
   a missing or different echo is rejected.
 - `prpr_hour` has a time without a date and is not used as a timestamp.
 - The export does not say how an empty rank looks. A zero price is rejected, not guessed.
+
+## First live token answer
+
+On 2026-12-22 at 19:21 KST one token request reached Meritz. It answered HTTP 200, and the
+decoder refused the body as `token_response_invalid_or_unverified`. The body was not kept, so
+the exact difference is unknown. No quote was sent and nothing was retried.
+
+The decoder had required exactly the four fields of the REST export. The common specification
+lists only `access_token`, `token_type` and `expires_in`, and the publisher's client reads only
+`access_token` and `expires_in`. The decoder now needs those two, refuses a `token_type` other
+than bearer and ignores the rest. A refusal names the field in `detail`, such as
+`token: expires_in`, never its value.
 
 ## Damaged success code
 

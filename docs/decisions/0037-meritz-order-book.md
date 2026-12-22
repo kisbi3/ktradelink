@@ -18,6 +18,9 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 - Put the short `rsp_cd` in `detail`, also for HTTP 400, 401 and 403. Without it a first connection cannot be diagnosed.
   The messages are still discarded, because they could repeat request data.
 
+- Take only the token and its lifetime from the token answer, as the publisher's client does.
+  The first live answer was refused by the former exact-field rule. A refusal names the field.
+
 ## Not included
 
 Accounts, orders, candles and WebSocket. Meritz has no paper environment, so any of these
@@ -25,5 +28,6 @@ would first run against a real account and needs its own decision.
 
 ## Unverified
 
-No request has reached Meritz. Token issue, device check, empty ranks, the venue of the
-returned book and the behavior outside trading hours are unknown.
+One token request has reached Meritz, and no quote. Whether the token is accepted,
+the device check, empty ranks, the venue of the returned book and the behavior outside
+trading hours are unknown.

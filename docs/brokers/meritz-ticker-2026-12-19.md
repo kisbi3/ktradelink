@@ -22,8 +22,9 @@ The portal is authoritative. No immutable revision was visible on the
 
 - Form POST to `/oauth2/token` with grant type `client_credentials`,
   `client_id`, `client_secret` and scope `login`. Require an attested HTTP 200
-  with exactly `access_token`, `token_type` equal to `Bearer`, `scope` equal to
-  `login` and `expires_in`. The schema describes decimal digits in a string.
+  with `access_token` and `expires_in`. A `token_type` other than bearer is refused.
+  Other fields are ignored since the [first live answer](meritz-reads-2026-12-22.md#first-live-token-answer).
+  The schema describes decimal digits in a string.
   Its example uses an integer. Accept both forms with a 1–604800 second local
   bound, rejecting signs, fractional values, padding and leading zeros. Count
   from the send clock. No assumed expiry. A broker could return extra fields

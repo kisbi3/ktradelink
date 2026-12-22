@@ -260,6 +260,25 @@ def test_only_published_code_forms_are_shown(monkeypatch, ready, code, shown, de
     assert failed.value.detail == shown
 
 
+@pytest.mark.parametrize("answer,shown", [
+    ({}, "token: access_token"), (TOKEN | {"access_token": MESSAGE + " "}, "token: access_token"),
+    (TOKEN | {"token_type": MESSAGE}, "token: token_type"),
+    (TOKEN | {"expires_in": MESSAGE}, "token: expires_in"),
+    ({"access_token": MESSAGE}, "token: expires_in"), ([MESSAGE], "token: json"),
+    ({"error": MESSAGE}, "token: error"),
+    ({"rsp_cd": "EGW00103", "rsp_msg": MESSAGE}, "rsp_cd: EGW00103"),
+    ({"rsp_cd": MESSAGE, MESSAGE: MESSAGE}, "token: access_token"),
+])
+@pytest.mark.parametrize("deadline", [None, 5000])
+def test_refused_token_names_the_field_only(monkeypatch, ready, answer, shown, deadline):
+    factory = serve(monkeypatch, connection(data=body(answer)))
+    with pytest.raises(kt.ResponseSchemaError, match="token_response_invalid") as failed:
+        client(deadline_ms=deadline).fetch_ticker("005930")
+    clean(failed.value)
+    assert (failed.value.stage, failed.value.detail) == ("token", shown)
+    assert factory.call_count == 1
+
+
 def test_paper_stays_closed():
     with pytest.raises(kt.UnsupportedCapability):
         kt.connect("meritz", environment="paper", credentials=credentials(), allow_network=True,
