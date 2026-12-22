@@ -307,7 +307,10 @@ def _decode_us(plan: AccountPlan, root: dict) -> AccountResult:
     rows = _us_rows(root)
     if plan.account_method == "fetch_balance":
         cash = [row for row in rows if _need_text(row, "crnc_code") == "USD"]
-        deposit = _number(cash[0], "fc_entra") if len(cash) == 1 else None
+        if len(cash) != 1:
+            # The paper server lists no currency at all for some accounts. Never read that as zero.
+            raise ValueError("crnc_code: DuplicateField" if cash else "result_list: NoDollarRow")
+        deposit = _number(cash[0], "fc_entra")
         if deposit is None:
             raise ValueError("fc_entra: MissingField")
         return Balance(

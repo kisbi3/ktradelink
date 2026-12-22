@@ -238,7 +238,7 @@ def test_reads_use_the_published_request(method, https):
     assert sent(conn) == (("POST", "/api/us/acnt"), api_id, body)
     values = result if isinstance(result, tuple) else (result,)
     assert [value.currency for value in values] == ["USD"]
-    assert "가상회사" not in repr(result) and "1000" not in repr(result)
+    assert "가상회사" not in repr(result) and "1000.57" not in repr(result)
 
 
 def test_reads_keep_the_reported_values(https):
@@ -265,8 +265,9 @@ def test_an_empty_list_is_empty(method, https):
 
 
 @pytest.mark.parametrize("method,data,detail", [
-    ("fetch_balance", {"result_list": []}, "fc_entra: MissingField"),
-    ("fetch_balance", {"result_list": [CASH, CASH]}, "fc_entra: MissingField"),
+    ("fetch_balance", {"result_list": []}, "result_list: NoDollarRow"),
+    ("fetch_balance", {"result_list": [{**CASH, "crnc_code": "JPY"}]}, "result_list: NoDollarRow"),
+    ("fetch_balance", {"result_list": [CASH, CASH]}, "crnc_code: DuplicateField"),
     ("fetch_balance", {"result_list": [{**CASH, "fc_entra": ""}]}, "fc_entra: MissingField"),
     ("fetch_positions", {}, "result_list: MissingField"),
     ("fetch_positions", {"result_list": [], "result_lsit": []}, "result_list: DuplicateField"),

@@ -2,7 +2,7 @@
 
 Authorized market-data reads for [ADR 0042](../decisions/0042-us-quotes.md). One paper account,
 origin `https://mockapi.kiwoom.com`, Windows, before and just after the New York open. Prices, account details, keys
-and raw responses were not recorded. There was no account read and no order.
+and raw responses were not recorded. There was no order. The account reads came later and have their own section.
 
 | Time (KST) | SDK commit | Requests | Purpose |
 | --- | --- | ---: | --- |
@@ -43,6 +43,16 @@ equal in open, high, low, close and volume. SPY was NYSE here and AMEX at Meritz
   the number of weekdays without Labor Day and Thanksgiving.
 - All closed days in those two ranges equaled [Meritz's bars](meritz-us-reads-2026-12-22.md).
 - KO over 400 days stopped with `daily_more_pages_indicated`, as designed. The 23:33 run gave the same results.
+
+## Account reads
+
+On 2026-12-23 from 01:11 to 01:18 KST, during the New York session, at `c8076b8f86bfee3d71f93f99e07c3b427f72a33d`, with
+order sending off. One paper account.
+
+- ust21070, ust21050 and ust21510 were answered and decoded.
+- ust21110 was answered with `return_code` 0 and an empty `result_list`, so there was no USD row. The SDK now names this
+  `result_list: NoDollarRow` instead of a missing field. It is not reported as zero.
+- One of the token or balance requests got no answer within 5 s. The same read succeeded a minute later.
 
 ## Not checked
 

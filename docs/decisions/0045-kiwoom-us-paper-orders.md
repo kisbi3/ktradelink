@@ -8,7 +8,8 @@ safety review before order routing. The independent review of this change has to
 
 [Kiwoom-REST-API specification](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json),
 read 2026-12-22. Every API below names the paper origin `https://mockapi.kiwoom.com`. None takes an account number.
-**None has been called on a gateway.**
+The four reads were [answered by the paper server](../brokers/kiwoom-us-reads-2026-12-22.md#account-reads) on
+2026-12-23. **No order API has been called on a gateway.**
 
 | Method with `venue=` | API | Request |
 | --- | --- | --- |
@@ -42,6 +43,7 @@ outcomes, no retry, and a request that the transport rebuilds and compares. Thes
 - **Receipts** keep the caller's symbol and name the exchange that was sent.
 - **Reads take `venue="US"` only and no symbol.** Rows carry the broker's own code, such as `BRKb`, and `currency="USD"`.
   A row in another currency rejects the whole list. The balance is the single USD row, and the other currencies are not returned.
+  Without a USD row the error detail is `result_list: NoDollarRow`. The publisher does not say that this means zero.
 - **Fills** leave out rows with zero filled shares, because ust21510 lists all orders of the day.
 - **`result_lsit`.** The specification's table says `result_list`, and the ust21510 example `result_lsit`. Either is read. Both
   at once is an error.
@@ -50,7 +52,8 @@ outcomes, no retry, and a request that the transport rebuilds and compares. Thes
 
 ## Not established
 
-- Whether the paper server accepts US orders, and whether a paper account holds dollars.
+- Whether the paper server accepts US orders, and how a paper account gets dollars.
+- The rows of the four reads. Their fields come from the specification only.
 - Whether an amendment gets a new order number, as on KRX. The receipt holds the number that the broker returned.
 - The time zone of `ord_time`, and when the broker's trading day starts and ends.
 - Whether a refusal uses the same codes as a KRX order. Unknown codes give `order_refused_by_broker`.
