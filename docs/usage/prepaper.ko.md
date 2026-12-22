@@ -142,7 +142,7 @@ DB 중복 발급 검사에는 복제 시점까지 관찰한 이력이 남는다.
 | `verify_delivery_before_retry` | 전송 여부가 불분명하다. 재시도 전에 처리 여부를 확인한다. |
 | `check_registered_ip`, `check_environment` | 등록 IP와 모의투자 전용 자격증명·환경을 점검한다. |
 | `check_token_contract` | 한국투자 절대 만료 시각의 기준 시간대를 확인한다. 유효 기간도 주어지면 더 이른 한도를 적용한다. |
-| `review_failure` | `quote_rejected_by_decoder`라면 필드와 오류 종류를 확인한다. 키움 현재가와 호가가 0이면 거부한다. 시가·고가·저가의 0은 `None`이다. |
+| `review_failure` | `quote_rejected_by_decoder`라면 필드와 오류 종류를 확인한다. 키움 현재가 0은 거부하고 시가·고가·저가의 0은 `None`이다. 호가는 [끝에 연속된 0/0 단계만 제외](../decisions/0032-kiwoom-book-tails.md)한다. |
 | `check_request_budget` | 같은 그룹의 요청 간격과 다른 프로세스의 사용 여부를 점검한다. |
 
 [한국투자·키움 공식 자료와 미확인 항목](../brokers/prepaper-wire-2026-12-19.md)

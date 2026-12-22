@@ -166,24 +166,26 @@ fn level_quantity(row: &Row, key: &'static str, wire: Wire) -> Result<u64, Decod
 
 /// Reads all documented levels of one side, best first.
 ///
-/// No publisher documents how an empty rank is encoded, so a zero price is
-/// never interpreted (ADR 0003: placeholders are resolved with evidence, not
-/// silently dropped). Zero price with zero quantity is `UnverifiedEmptyLevel`;
-/// zero price with a nonzero quantity is `InvalidPrice`. Missing, null, blank
-/// or wrongly typed fields always fail. A positive price with zero quantity is
-/// a real level and is kept.
+/// Only ka10004 allows a contiguous 0/0 suffix (ADR 0032). Keep parsing
+/// after its first empty rank so a gap or malformed tail cannot be hidden.
 fn side(row: &Row, layout: &Side, wire: Wire) -> Result<Vec<BookLevel>, DecodeError> {
     let mut levels = Vec::with_capacity(layout.len());
+    let mut first_empty = None;
     for &(price_key, quantity_key) in layout {
         let price = level_price(row, price_key, wire)?;
         let quantity = level_quantity(row, quantity_key, wire)?;
         if price.is_zero() {
-            let kind = if quantity == 0 {
-                DecodeKind::UnverifiedEmptyLevel
-            } else {
-                DecodeKind::InvalidPrice
-            };
-            return Err(error(price_key, kind));
+            if quantity != 0 {
+                return Err(error(price_key, DecodeKind::InvalidPrice));
+            }
+            if wire != Wire::KiwoomText {
+                return Err(error(price_key, DecodeKind::UnverifiedEmptyLevel));
+            }
+            first_empty.get_or_insert(price_key);
+            continue;
+        }
+        if let Some(key) = first_empty {
+            return Err(error(key, DecodeKind::UnverifiedEmptyLevel));
         }
         levels.push(BookLevel::new(price, quantity, price_key)?);
     }

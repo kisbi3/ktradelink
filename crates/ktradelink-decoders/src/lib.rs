@@ -40,8 +40,7 @@ pub enum DecodeKind {
     InvalidLimit,
     /// A requested per-side depth beyond the publisher-documented depth.
     DepthExceeded,
-    /// A zero-price, zero-quantity book level. No publisher documents what it
-    /// means, so it is neither dropped nor turned into a level (ADR 0003).
+    /// A zero pair with no established empty-rank rule, or a gap before a live rank.
     UnverifiedEmptyLevel,
 }
 

@@ -73,7 +73,7 @@ Not documented / unverified:
 - **The field table does not explain the sign.** [ADR 0031](../decisions/0031-kiwoom-quote-prices.md)
   accepts one optional leading `+` or `-` on each ka10004 price and uses the
   magnitude, based on [publisher examples and the maintainer decision](prepaper-wire-2026-12-19.md).
-  Signed zero follows the existing zero-price rejection rule.
+  Signed zero follows the same empty-rank rule as unsigned zero.
 - The response has **no symbol echo** (`stk_cd` is not a response field).
 - `bid_req_base_tm` is named "호가잔량기준시간" but described as `YYYYMMDD`;
   contradictory, so `timestamp=None`.
@@ -113,11 +113,10 @@ Not documented / unverified:
 - **Every documented level field is required.** Missing, `null`, blank,
   exponent, float or wrongly typed values fail. Signs are permitted only
   on the Kiwoom prices above.
-- **Empty rank:** no source documents one, so a zero price is never
-  interpreted (ADR 0003). A rank whose price **and** quantity are zero is
-  `UnverifiedEmptyLevel`; a zero price with non-zero quantity is
-  `InvalidPrice`. Neither is dropped or turned into a level, whatever
-  `limit` is.
+- **Empty rank**. [ADR 0032](../decisions/0032-kiwoom-book-tails.md) uses
+  the ka10004 example and plugin to infer trailing 0/0 pairs on either
+  side. KIS and LS keep rejecting 0/0. All three reject price zero with
+  nonzero size, interior gaps and malformed tails even beyond `limit`.
   Nothing is synthesized, sorted, merged or deduplicated.
 - **Zero quantity at a quoted price is kept** (the LS t8450 example shows
   such levels).
