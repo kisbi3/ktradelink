@@ -616,7 +616,7 @@ kt.open_broker("kiwoom", "live", account="1234",
 
 ## 18. 미국 주식 시세
 
-키움과 메리츠에서 미국 주식의 **현재가, 10호가, 일봉**을 읽습니다. 거래소 이름을 `venue`에 넣는 것만 다릅니다.
+키움과 메리츠에서 미국 주식의 **현재가, 10호가, 일봉**을 읽습니다. 국내 주식과 다른 점은 `venue="US"`를 넣는 것입니다.
 미국 주식의 잔고, 주문, 분봉, 종목 목록은 아직 없습니다.
 
 ```python
@@ -634,33 +634,39 @@ def midnight(days_ago):
 
 
 with kt.open_broker("kiwoom", "paper", account="1234") as broker:
-    ticker = broker.fetch_ticker("NVDA", venue="NASDAQ")
+    ticker = broker.fetch_ticker("NVDA", venue="US")
     print(ticker.last, ticker.currency)          # 달러(USD)
 
     time.sleep(1.3)
-    book = broker.fetch_order_book("NVDA", venue="NASDAQ", limit=5)
+    book = broker.fetch_order_book("NVDA", venue="US", limit=5)
     if book.asks and book.bids:
         print(book.asks[0].price, book.bids[0].price)
 
     candles = broker.fetch_ohlcv(
-        "NVDA", "1d", since=midnight(14), until=midnight(0), venue="NASDAQ",
+        "NVDA", "1d", since=midnight(14), until=midnight(0), venue="US",
         adjustment="adjusted", session="extended",
     )
     for candle in candles:
         print(candle.session_date, candle.close, candle.volume)
 ```
 
-메리츠는 `kt.open_broker("meritz", "live")`로 바꾸면 같은 코드로 됩니다. **다만 거래소와 종목 코드는 증권사의
-표기를 따라야 합니다.** KTradeLink는 이 값을 바꾸거나 고치지 않습니다.
+메리츠는 `kt.open_broker("meritz", "live")`로 바꾸면 **나머지 코드는 그대로** 됩니다.
 
-| 종목 | 키움 | 메리츠 |
-|---|---|---|
-| 엔비디아 | `NVDA`, `"NASDAQ"` | `NVDA`, `"NASDAQ"` |
-| SPY | `SPY`, `"NYSE"` | `SPY`, `"AMEX"` |
-| 버크셔 해서웨이 B주 | `BRKb`, `"NYSE"` | `BRK.B`, `"NYSE"` |
+`venue="US"`는 두 증권사의 다른 점을 맞춰 줍니다. 종목 코드는 아래 표의 첫 칸처럼 넣으세요.
 
-- **거래소:** `"NASDAQ"`, `"NYSE"`, `"AMEX"` 중 하나입니다. 거래소나 종목 코드가 틀리면 오류가 납니다. 키움은
-  `BrokerRejected`, 메리츠는 `ResponseSchemaError`이고 메리츠 일봉은 `IncompleteMarketData`입니다.
+| 넣는 코드 | 예 | 키움이 쓰는 값 | 메리츠가 쓰는 값 |
+|---|---|---|---|
+| 일반 종목 | `SPY` | `SPY`, `"NYSE"` | `SPY`, `"AMEX"` |
+| 클래스 주식은 점 | `BRK.B` | `BRKb`, `"NYSE"` | `BRK.B`, `"NYSE"` |
+| 우선주는 줄표 | `ALL-B` | `ALL_pb`, `"NYSE"` | `ALL-B`, `"NYSE"` |
+
+- **처음 한 번은 더 걸립니다.** 종목마다 거래소를 먼저 물어봅니다. 키움은 1~2번, 메리츠는 1~3번 더 조회하고,
+  찾은 거래소는 연결해 둔 동안 24시간 기억합니다. 키움은 조회 간격 때문에 처음에 1~3초쯤 걸립니다.
+- **결과의 `venue`:** 그 증권사가 말한 거래소입니다. SPY처럼 증권사마다 다를 수 있습니다.
+- **없는 종목:** `InvalidSymbol`(`us_symbol_not_found`)이 납니다.
+- **거래소를 직접 정할 때:** `venue="NASDAQ"`, `"NYSE"`, `"AMEX"`를 넣으면 추가 조회 없이 바로 보냅니다. 이때는
+  표의 증권사별 코드와 거래소를 그대로 넣어야 합니다. 틀리면 키움은 `BrokerRejected`, 메리츠는
+  `ResponseSchemaError`이고 메리츠 일봉은 `IncompleteMarketData`입니다.
 - **통화:** 가격은 달러이고 원화로 바꾸지 않습니다. `currency`가 `"USD"`인지로 구분할 수 있습니다.
 - **조회 간격:** 현재가와 호가를 합쳐 1.2초에 한 번, 일봉은 따로 1.2초에 한 번입니다. 모의 서버가 이보다
   빠른 조회를 거절했습니다. 이 간격은 키움에만 해당합니다.

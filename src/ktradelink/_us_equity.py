@@ -67,7 +67,7 @@ _BOOK_FIELDS = {  # ask price, ask size, bid price, bid size
 # Library bound, not a publisher rule. Kiwoom's own codes include BRKb, ABR-D,
 # AAC.UN and ALL_pb, so case matters and is never changed.
 _SYMBOL = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
-_CLASS_SHARE = re.compile("([A-Z]+)[.]([A-Z])")
+_SERIES = re.compile("([A-Z]+)(?:[.]([A-Z])|-([A-Z]?))")
 _DATE = re.compile("[0-9]{8}")
 assert all(set(codes) == US_VENUES for codes in _EXCHANGES.values())
 
@@ -79,15 +79,19 @@ def is_us_symbol(symbol: object) -> bool:
 def us_lookups(broker: str, symbol: str) -> tuple[tuple[str, str], ...]:
     """Symbol and exchange pairs to ask about, in order. The first match is used.
 
-    Kiwoom answers for all exchanges at once. It writes most class shares as
-    ``BRKb`` but a few as ``BH.A``, so the given spelling always goes first.
+    Kiwoom answers for all exchanges at once. It writes ``BRK.B`` as ``BRKb`` and
+    ``ALL-B`` as ``ALL_pb``, but keeps some codes such as ``BH.A`` and ``ABR-D``,
+    so the given spelling always goes first.
     Meritz has no such lookup and is asked on each exchange.
     """
     if broker != "kiwoom":
         return tuple((symbol, venue) for venue in ("NASDAQ", "NYSE", "AMEX"))
-    share = _CLASS_SHARE.fullmatch(symbol)
-    other = () if share is None else ((share[1] + share[2].lower(), ANY_US),)
-    return ((symbol, ANY_US), *other)
+    found = _SERIES.fullmatch(symbol)
+    if found is None:
+        return ((symbol, ANY_US),)
+    root, share, preferred = found.groups()
+    other = root + (f"_p{preferred.lower()}" if share is None else share.lower())
+    return ((symbol, ANY_US), (other, ANY_US))
 
 
 @dataclass(frozen=True, slots=True)

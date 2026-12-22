@@ -88,6 +88,7 @@ def run(monkeypatch, tmp_path, capsys):
                 "kt00018": lambda: holdings(ROW),
                 "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
                 "ka10099": lambda: {**OK, "list": [LISTED]},
+                "usa10098": lambda: {**OK, "list": [{"stk_cd": sent["stk_cd"], "stex_tp": "ND"}]},
                 "usa20100": lambda: US_QUOTE,
                 "usa20101": us_book,
                 "usa06012": lambda: us_bars("20261218", "20261217"),
@@ -195,7 +196,7 @@ def test_us_example(run):
     output, calls, stopped = run(13)
     assert not stopped
     assert output == ["201.4700 USD", "101.5000 99.2500", "2026-12-17 201.3612 431663", "2026-12-18 201.3612 431663"]
-    assert calls == [TOKEN, ("usa20100", "NVDA"), ("usa20101", "NVDA"), ("usa06012", "NVDA")]
+    assert calls == [TOKEN, ("usa10098", "NVDA"), ("usa20100", "NVDA"), ("usa20101", "NVDA"), ("usa06012", "NVDA")]
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
@@ -251,7 +252,7 @@ def test_us_example_also_runs_on_meritz(monkeypatch, tmp_path, capsys):
                         [block.replace(call, 'kt.open_broker("meritz", "live")') for block in BLOCKS])
     bars = [{**MERITZ_US_BAR, "date": day} for day in ("20261218", "20261217", "20261127")]
     _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
-            *(connection(data=body(answer(data))) for data in ({**MERITZ_US}, meritz_us_book(), bars)), block=13)
+            *(connection(data=body(answer(data))) for data in ({**MERITZ_US}, {**MERITZ_US}, meritz_us_book(), bars)), block=13)
     assert capsys.readouterr().out.splitlines() == [
         "201.4700 USD", "101.5000 99.2500", "2026-12-17 201.0000 5", "2026-12-18 201.0000 5"]
 

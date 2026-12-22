@@ -41,6 +41,14 @@ def test_kiwoom_asks_once_and_remembers(code, venue, https):
     assert kiwoom.sent(second)[2] == {"stex_tp": code, "stk_cd": "SPY"}
 
 
+@pytest.mark.parametrize("asked_for,own", [("BRK.B", "BRKb"), ("ALL-B", "ALL_pb"), ("TFIN-", "TFIN_p")])
+def test_kiwoom_spells_a_series_its_own_way(asked_for, own, https):
+    https.side_effect = [kiwoom.token(), missing := lookup(), found := lookup((own, "NY")),
+                         quote := kiwoom_quote(own, "NY")]
+    assert kiwoom.client().fetch_ticker(asked_for, venue="US").symbol == asked_for
+    assert [kiwoom.sent(c)[2]["stk_cd"] for c in (missing, found, quote)] == [asked_for, own, own]
+
+
 def test_kiwoom_tries_the_given_spelling_before_its_own(https):
     https.side_effect = [kiwoom.token(), lookup(("BH.A", "NY")), kiwoom_quote("BH.A", "NY"),
                          missing := lookup(), found := lookup(("BRKb", "NY")),
@@ -61,7 +69,7 @@ def test_an_unclear_kiwoom_lookup_stops_before_the_quote(rows, detail, https):
     assert kiwoom.failure(kiwoom.client().fetch_ticker, "NVDA", venue="US").detail == detail
 
 
-@pytest.mark.parametrize("symbol,requests", [("ZZZZQ", 1), ("ZZZ.B", 2), ("ABR-D", 1), ("AAC.UN", 1)])
+@pytest.mark.parametrize("symbol,requests", [("ZZZZQ", 1), ("ZZZ.B", 2), ("ABR-D", 2), ("AAC.UN", 1), ("BRKb", 1)])
 def test_an_unlisted_kiwoom_symbol(symbol, requests, https):
     https.side_effect = [kiwoom.token(), *(lookup() for _ in range(requests))]
     error = kiwoom.failure(kiwoom.client().fetch_ticker, symbol, venue="US")

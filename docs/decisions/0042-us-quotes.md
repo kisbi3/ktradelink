@@ -9,17 +9,28 @@ for US stocks, first on Kiwoom, which has a paper server, and then on Meritz.
   for usa20100 (ticker), usa20101 (ten-level book) and usa06012 (daily chart), read 2026-12-22.
 - [Paper reads of 2026-12-22](../brokers/kiwoom-us-reads-2026-12-22.md), which corrected the first version.
 - [Meritz specification and live reads of 2026-12-22](../brokers/meritz-us-reads-2026-12-22.md).
+- [US symbols and exchanges at six brokers](../brokers/us-symbol-names-2026-12-22.md).
 
 ## Decision
 
 - **Same methods, one more word.** `fetch_ticker`, `fetch_order_book` and `fetch_ohlcv` take
-  `venue="NASDAQ"`, `"NYSE"` or `"AMEX"`. The caller names the exchange. No other exchange
-  is tried after a refusal. Kiwoom's ticker and book must echo the exchange.
+  `venue="US"`, or a named `"NASDAQ"`, `"NYSE"` or `"AMEX"`. A named exchange is sent as given with one
+  request, and no other exchange is tried after a refusal. Kiwoom's ticker and book must echo the exchange.
 - **Dollars stay dollars.** `Ticker`, `OrderBook` and `Candle` have a `currency` property derived from
   the venue. A ticker that names another currency is rejected. FX conversion is requested off.
-- **Exchange and symbol follow each broker**, with case. SPY is `NYSE` on Kiwoom and `AMEX` on Meritz.
-  Berkshire B is `BRKb` and `BRK.B`. The SDK bounds length and characters and translates nothing,
-  because it has no published mapping between the two.
+- **`venue="US"` asks the broker which exchange lists the symbol**, because brokers disagree. SPY is
+  `NYSE` on Kiwoom and `AMEX` on Meritz. The result's `venue` is that broker's exchange.
+  - Kiwoom answers with usa10098, one request for all exchanges. Meritz publishes no such lookup, so the
+    ticker is asked on NASDAQ, NYSE and AMEX in turn until one names the symbol: three requests at most.
+  - The answer is kept for 24 hours in that client only. A symbol found nowhere raises `InvalidSymbol`
+    (`us_symbol_not_found`) and is not kept.
+  - These are different questions, not retries. A refusal, a limit or a transport failure stops the call.
+  - The requests of one such call wait for the local pace, within the deadline. Separate calls are still refused
+    with `local_rate_limit`.
+- **One spelling with `venue="US"`:** `BRK.B` for a class share, `ALL-B` for a preferred series and `AAC.UN` for
+  a unit, as in Meritz's list. Kiwoom is asked for the given spelling first, because it uses `BH.A` itself.
+  Only if it has no such code is its own form tried: `BRKb` or `ALL_pb`. The result keeps the caller's spelling.
+- **With a named exchange nothing is translated or looked up.** The symbol is sent as given, with case.
 - **Daily bars are labeled with New York midnight** and `session="extended"`, the only value accepted.
   The unfinished current bar contains trades before the open, and nothing says whether closed bars
   use the official close.
@@ -44,5 +55,6 @@ for US stocks, first on Kiwoom, which has a paper server, and then on Meritz.
 
 ## Not included
 
-US balances, orders, minute bars, listings, streaming, other brokers and pagination. `capabilities()`
+US balances, orders, minute bars, listings, streaming, pagination and other brokers. Their symbol rules
+are recorded for later in the symbol evidence. `capabilities()`
 lists one venue per method, so it does not show the US venues. Kiwoom's live server was not tested.
