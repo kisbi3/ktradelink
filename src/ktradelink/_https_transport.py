@@ -79,7 +79,7 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan)
+_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan, UsPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 

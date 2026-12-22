@@ -92,6 +92,7 @@ from ktradelink._token_codec import TokenError, TokenFailure, save_example_token
 from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
 from ktradelink._us_equity import (
     BOOK_DEPTH,
+    US_BROKERS,
     UsPlan,
     decode_us,
     is_us_symbol,
@@ -277,8 +278,8 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
     """State by method, venue and environment for the selected broker.
 
     Anything not listed is unsupported. Toss books are composite only.
-    One row per method and environment describes Korean venues. Kiwoom's US
-    ticker, order book and daily bars (ADR 0042) have no row of their own.
+    One row per method and environment describes Korean venues. US tickers,
+    order books and daily bars (ADR 0042) have no row of their own.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -799,7 +800,7 @@ class BrokerClient:
                      params: Mapping[str, object] | None = None) -> Ticker:
         """Current quote for one six-character KRX stock code, as a ``Ticker``.
 
-        Kiwoom also reads US shares in dollars: ``fetch_ticker("NVDA", venue="NASDAQ")``,
+        Kiwoom and Meritz also read US shares in dollars: ``fetch_ticker("NVDA", venue="NASDAQ")``,
         with ``"NYSE"`` and ``"AMEX"`` as the other exchanges.
 
         Sends at most one token request (only when no reusable token is
@@ -826,7 +827,7 @@ class BrokerClient:
 
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
-        Kiwoom also reads ten US ranks with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
+        Kiwoom and Meritz also read ten US ranks with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
         """
         if type(venue) is str and venue in US_VENUES:
             if limit is not None and (type(limit) is not int or not 1 <= limit <= BOOK_DEPTH):
@@ -866,12 +867,12 @@ class BrokerClient:
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
 
-        Kiwoom also reads US shares with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
+        Kiwoom and Meritz also read US shares with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
         Labels are then New York midnight, only ``session="extended"`` is
         accepted, and missing days are not detected: there is no US calendar.
         """
         if type(venue) is str and venue in US_VENUES:
-            if self._broker == "kiwoom" and (timeframe, adjustment, session) != (
+            if self._broker in US_BROKERS and (timeframe, adjustment, session) != (
                     "1d", "adjusted", "extended"):
                 raise UnsupportedCapability("daily_route_not_enabled")
             return cast(tuple[Candle, ...], self._us_quote(
@@ -943,7 +944,7 @@ class BrokerClient:
     def _us_quote(self, method: str, symbol: object, venue: str, params: object,
                   **window: int | None) -> object:
         end = self._deadline()
-        if self._broker != "kiwoom":
+        if self._broker not in US_BROKERS:
             raise UnsupportedCapability("venue_not_supported")
         if not is_us_symbol(symbol):
             raise InvalidSymbol("invalid_us_symbol")
@@ -1361,7 +1362,8 @@ class BrokerClient:
             return cast(tuple[Market, ...], result)
         if type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv":
             return select_us_daily(plan, cast(tuple[Candle, ...], result),
-                                   response.daily_continuation)
+                                   extended_continuation(text) if self._broker == "meritz"
+                                   else response.daily_continuation)
         if type(plan) in (AccountPlan, MinutePlan, OrderPlan, UsPlan):
             return result
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker

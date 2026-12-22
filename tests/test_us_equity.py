@@ -194,7 +194,7 @@ def test_invalid_requests_send_nothing(call, cls, reason, https):
 
 
 @pytest.mark.parametrize("broker,options", [
-    ("ls", {}), ("toss", {}), ("meritz", {}),
+    ("ls", {}), ("toss", {}),
 ])
 def test_other_brokers_have_no_us_route(broker, options, https):
     session = kt.connect(broker, environment="live", credentials=kt.Credentials(KEY, SECRET), **options)
