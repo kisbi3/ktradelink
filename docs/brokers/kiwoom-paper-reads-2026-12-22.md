@@ -2,7 +2,7 @@
 
 First authorized reads against a broker gateway, recorded for
 [#17](https://github.com/kisbi3/ktradelink/issues/17#issuecomment-7938898813).
-One paper account, instrument 005930, `venue="KRX"`, regular session, origin
+One paper account, instrument 005930 in the first table, `venue="KRX"`, regular session, origin
 `https://mockapi.kiwoom.com`, SDK `6088cf82621b983ee1eee877ecf407010922db32`
 with native contract 7 on Windows. Prices, account details, keys and raw
 responses were not recorded.
@@ -30,16 +30,41 @@ rule tested offline, not a description of the response. A string `"2"`, a
 non-empty token field or an unknown field still fails closed. If the gateway
 sends one of those, the error stays `token_response_invalid_or_unverified`.
 
+## Wider reads, 15:09 and 15:19 KST
+
+Same account, origin and SDK commit. The operator script also recorded sign
+characters, JSON type names and, for 252670 daily rows, dates and volumes.
+Prices are omitted here.
+
+| Instruments | Result |
+| --- | --- |
+| 000660, 247540, 196170, 069500, 252670, 000087 | Ticker and ten-level book decoded for all six |
+| 247540, 000087 daily from 2026-12-14 | Seven bars each. The 2026-12-22 open, high and low equal the ticker |
+| 005930 daily from 2026-09-01 to 2026-12-22 | 77 bars. Every date required by the [closure table](krx-regular-closures-2026-12-12.md) was present |
+| 001527, 999999 | HTTP 200 and `return_code` 0 with empty prices. Ticker gave `quote_symbol_unverified`. The 001527 book gave `sel_fpr_bid: InvalidPrice` |
+| 252670 daily | Rejected as `trde_qty: SaturatedVolume` |
+
+- Ticker and book prices carried `+` and `-` signs. ka11081 signs were not recorded.
+  `return_code` was a JSON integer on these quote responses.
+- The 252670 page had 600 rows. 108 held exactly 4294967295, the newest on
+  2026-09-11. The rows for 2026-12-17, 18, 21 and 22 held larger, uncapped volumes,
+  and the ticker volume on 2026-12-22 was uncapped too. This suggests that the
+  gateway stopped capping new rows after 2026-09-11, but older rows keep the marker.
+- A request for 2026-12-21 and 22 alone was still rejected because of those older rows.
+- The maintainer checked the broker's chart and agreed that the 2026-09-11 volume is truncated.
+  The other 107 marker rows were not compared with another source.
+
 ## What this does not establish
 
-- Capability states stay `documented_candidate`. One account, instrument and
+- Capability states stay `documented_candidate`. One account and
   session do not verify a method in general, and no live gateway was used.
 - The volume match supports KRX-only daily data for that one bar. It does not
   establish the source of the ticker or the order book.
-- Whether the gateway sent signed prices ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md))
-  or `return_code` 2 for other token failures is unknown.
+- The meaning of a price sign ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md))
+  was not tested against the day's direction. Whether other token failures use
+  `return_code` 2 is unknown.
 - Some last and close values fell halfway between two quoted price levels.
   A KRX midpoint execution would explain that, but it is not established.
-- Rate limits, empty book levels, saturated volume, continuation pages,
+- Rate limits, empty book levels on a listed instrument, continuation pages,
   halted instruments and out-of-session responses were not exercised.
 - Redistribution rights are not covered. No account query or order was sent.

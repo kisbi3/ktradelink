@@ -1,0 +1,218 @@
+"""Run every Python example in the Korean user guide against fake HTTPS."""
+
+import datetime as clock
+import http.client
+import json
+import re
+import sys
+import time
+import traceback
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from ktradelink._krx_calendar import known_closure
+from tests.test_public_fetch_order_book import payload
+from tests.test_public_fetch_ticker import QUOTE_BODIES
+
+GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
+BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
+                    re.MULTILINE | re.DOTALL)
+KST = clock.timezone(clock.timedelta(hours=9))
+NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
+SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
+PAIR = {"appkey": "GUIDEKEY", "secretkey": "GUIDESECRET"}
+
+
+class FixedDatetime(clock.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz)
+
+
+def _daily(base):
+    day = clock.date(int(base[:4]), int(base[4:6]), int(base[6:]))
+    rows = []
+    while len(rows) < 60:
+        if not known_closure(day):
+            price = str(1000 - len(rows))  # Rising toward the newest bar.
+            rows.append({"dt": f"{day:%Y%m%d}", "open_pric": price, "high_pric": price,
+                         "low_pric": price, "cur_prc": price, "trde_qty": "7"})
+        day -= clock.timedelta(days=1)
+    return {"return_code": 0, "stk_cd": "005930", "result_list": rows}
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("_ktradelink_native")
+    calls = []
+
+    def connect(host, **_options):
+        assert host == "mockapi.kiwoom.com"
+        conn = MagicMock()
+
+        def request(_method, _path, body=None, headers=None):
+            headers = {key.lower(): value for key, value in headers.items()}
+            sent = json.loads(body)
+            api = headers.get("api-id", "au10001")
+            calls.append((api, sent.get("stk_cd")))
+            if api == "au10001":
+                assert {name: sent[name] for name in PAIR} == PAIR
+            data = {
+                "au10001": lambda: {"token": "GUIDETOKEN", "token_type": "Bearer",
+                                    "return_code": 0, "expires_dt": "20261223100000"},
+                "ka10001": lambda: {**QUOTE_BODIES["kiwoom"], "stk_cd": sent["stk_cd"]},
+                "ka10004": lambda: payload("kiwoom"),
+                "ka11081": lambda: _daily(sent["base_dt"]),
+            }[api]()
+            response = conn.getresponse.return_value
+            response.status, response.length = 200, None
+            response.read.return_value = json.dumps(data).encode()
+            response.getheader.side_effect = {"api-id": api}.get
+
+        conn.request.side_effect = request
+        return conn
+
+    keys = tmp_path / "home/.ktradelink/kiwoom-paper"
+    keys.mkdir(parents=True)
+    for account, mark in (("555501234", ""), ("555509999", "OTHER")):
+        (keys / f"{account}_appkey.txt").write_text(f"{mark}GUIDEKEY\n", encoding="utf-8")
+        (keys / f"{account}_secretkey.txt").write_text(f"{mark}GUIDESECRET\n", encoding="utf-8")
+    (tmp_path / "common.py").write_text(BLOCKS[0], encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "common", raising=False)
+    monkeypatch.setattr(http.client, "HTTPSConnection", connect)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms",
+                        lambda: int(NOW.timestamp() * 1000))
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("guide", 0))
+    monkeypatch.setattr(clock, "datetime", FixedDatetime)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    def execute(index, ending="1234"):
+        source = BLOCKS[index].replace('"1234"', repr(ending))
+        shown = ""
+        try:
+            exec(compile(source, f"guide block {index}", "exec"), {"__name__": "__main__"})
+        except SystemExit as stop:
+            shown = "".join(traceback.format_exception(stop))
+            assert stop.args == ("키 파일을 확인하세요. 아무것도 보내지 않았습니다.",)
+            assert stop.__cause__ is stop.__context__ is None
+        output = capsys.readouterr()
+        assert not any(secret in text for secret in SECRETS
+                       for text in (output.out, output.err, shown))
+        return output.out.splitlines(), calls, bool(shown)
+
+    execute.keys = keys
+    yield execute
+    sys.modules.pop("common", None)
+
+
+TOKEN = ("au10001", None)
+
+
+def test_guide_has_only_the_tested_examples():
+    assert len(BLOCKS) == 7
+
+
+@pytest.mark.parametrize("index,expected", [
+    (1, [("ka10001", "005930")]),
+    (2, [("ka10001", code) for code in ("005930", "000660", "069500")]),
+    (3, [("ka10004", "005930")]),
+    (4, [("ka11081", "005930")]),
+    (5, [("ka11081", "005930")]),
+    (6, [("ka10001", "005930")]),
+])
+def test_guide_example_runs_with_one_token(run, index, expected):
+    output, calls, stopped = run(index)
+    assert not stopped and calls == [TOKEN, *expected]
+    assert output and not any(line.startswith("실패") for line in output)
+    if index == 4:
+        assert (output[0][:10], output[-1][:10]) == ("2026-12-08", "2026-12-21")
+    if index == 5:
+        assert output == ["단기 상승"]
+
+
+def _link(kind, make):
+    def change(keys):
+        target = keys / f"555501234_{kind}.txt"
+        target.unlink()
+        make(target, keys / f"555509999_{kind}.txt")
+    return change
+
+
+def _write(name, data=b"GUIDEKEY"):
+    return lambda keys: (keys / name).write_bytes(data)
+
+
+def _twin(keys):
+    for kind in PAIR:
+        (keys / f"777701234_{kind.upper()}.TXT").write_bytes(b"OTHER")
+
+
+def _only_one_account(keys):
+    for kind in PAIR:
+        (keys / f"555509999_{kind}.txt").unlink()
+
+
+@pytest.mark.parametrize("change,ending", [
+    (None, "0000"),
+    (None, "x1234"),
+    (_only_one_account, ""),
+    (_twin, "1234"),
+    (_write("777701234_appkey.txt"), "1234"),
+    (_link("appkey", Path.hardlink_to), "1234"),
+    (_link("secretkey", Path.hardlink_to), "1234"),
+    (_link("appkey", Path.symlink_to), "1234"),
+    (_link("secretkey", Path.symlink_to), "1234"),
+    (lambda keys: (keys / "555501234_secretkey.txt").unlink(), "1234"),
+    (lambda keys: (keys / "555501234_appkey.txt").unlink(), "1234"),
+    (_write("555501234_secretkey.txt", b""), "1234"),
+    (_write("555501234_secretkey.txt", b"\xffGUIDESECRET"), "1234"),
+    (lambda keys: keys.rename(keys.with_name("moved")), "1234"),
+], ids=["no-match", "not-digits", "empty-ending", "uppercase-twin", "incomplete-twin",
+        "hardlinked-key", "hardlinked-secret", "symlinked-key", "symlinked-secret",
+        "missing-secret", "missing-key", "empty-secret", "undecodable-secret", "missing-folder"])
+@pytest.mark.parametrize("index", [1, 6])
+def test_guide_stops_before_authentication(run, index, change, ending):
+    if change:
+        try:
+            change(run.keys)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:  # Symlink privilege not held.
+                raise
+            pytest.skip("symlink privilege unavailable")
+    assert run(index, ending) == ([], [], True)
+
+
+@pytest.mark.parametrize("swapped,trigger", [
+    (("appkey",), "appkey"),
+    (("secretkey",), "appkey"),
+    (("secretkey",), "secretkey"),
+    (("appkey", "secretkey"), "appkey"),
+], ids=["key", "secret-early", "secret", "both"])
+@pytest.mark.parametrize("index", [1, 6])
+def test_guide_stops_if_a_checked_file_is_replaced(run, monkeypatch, index, swapped, trigger):
+    real_open, pending = Path.open, list(swapped)
+
+    def replace_then_open(path, *args, **kwargs):
+        # Swap in the other account's file after the check, just before an open.
+        if path.name == f"555501234_{trigger}.txt":
+            while pending:
+                kind = pending.pop()
+                (run.keys / f"555509999_{kind}.txt").replace(run.keys / f"555501234_{kind}.txt")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", replace_then_open)
+    assert run(index) == ([], [], True)
+    assert not pending
+
+
+def test_guide_accepts_uppercase_suffixes_and_ignores_backups(run):
+    for kind in PAIR:
+        path = run.keys / f"555501234_{kind}.txt"
+        path.rename(run.keys / f"555501234_{kind.upper()}.TXT")
+        (run.keys / f"backup-888801234_{kind}.txt").write_bytes(b"OTHER")
+    _output, calls, stopped = run(1)
+    assert not stopped and calls == [TOKEN, ("ka10001", "005930")]
