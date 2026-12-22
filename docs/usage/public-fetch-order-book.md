@@ -4,7 +4,9 @@
 returns a `ktradelink.models.OrderBook`. KIS and Kiwoom REST have KRX
 routes for live and paper configurations. DB KRX and Toss composite routes
 are live candidates only. DB requires both existing acknowledgements.
-Testing used mocked HTTPS and synthetic prices. No gateway is verified.
+Testing used mocked HTTPS and synthetic prices. One
+[Kiwoom paper book](../brokers/kiwoom-paper-reads-2026-12-22.md) was decoded but not
+compared with the broker's screen. No other gateway has been tried.
 
 ## Check availability without sending anything
 

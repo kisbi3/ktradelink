@@ -1,7 +1,8 @@
 # Bounded daily candles with fetch_ohlcv
 
 Kiwoom REST is the only `documented_candidate` for this method. The live and
-paper settings select distinct hosts. Both have only been tested with mocked
+paper settings select distinct hosts. On paper, [one closed bar](../brokers/kiwoom-paper-reads-2026-12-22.md)
+matched the broker's KRX chart. The live host has only been tested with mocked
 HTTPS. Build the [native extension](rust-core-foundation.md) at contract 7
 with the matching SDK. Earlier extension versions fail the native check.
 
