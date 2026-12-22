@@ -148,6 +148,11 @@ def test_unimplemented_scope_is_rejected(change: dict) -> None:
         example_candle(**change)
 
 
+def test_extended_session_is_a_distinct_value() -> None:
+    extended = example_candle(session="extended")
+    assert extended.session == "extended" and extended != example_candle()
+
+
 def test_provenance_immutability_hash_and_completion_not_inferred() -> None:
     metadata = {"source": "synthetic", "counter": 0}
     candle = example_candle(info=metadata)

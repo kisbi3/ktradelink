@@ -1,6 +1,7 @@
 # Bounded daily candles with fetch_ohlcv
 
-Kiwoom REST is the only `documented_candidate` for this method. The live and
+Kiwoom REST is the only `documented_candidate` for regular-session bars. Meritz live offers
+bars with `session="extended"`, described [below](#meritz-extended-bars). The live and
 paper settings select distinct hosts. On paper, [one closed bar](../brokers/kiwoom-paper-reads-2026-12-22.md)
 matched the broker's KRX chart. The live host has only been tested with mocked
 HTTPS. Build the [native extension](rust-core-foundation.md) at contract 7
@@ -90,6 +91,21 @@ All bounds below are Seoul midnights. In each example `until` is exclusive.
 | Fri 2025-10-03 | Fri 2025-10-10 | None | None. The entire interval is closed. |
 | Thu 2026-07-16 | Tue 2026-07-21 | None | Jul 16 and Jul 20. Jul 17 is a holiday in 2026. |
 | Fri 2026-10-30 | Mon 2026-11-02 | None | Only Oct 30. The adjustment base remains Nov 1. |
+
+## Meritz extended bars
+
+`fetch_ohlcv("005930", since=..., until=..., adjustment="adjusted", session="extended")` on a
+Meritz live client returns KRX bars that include trades after the regular session. `close` can
+differ from the official close. The default `session="regular"` raises `UnsupportedCapability`,
+so the two never mix silently. The interval, closure, `limit` and coverage rules above apply,
+with these differences:
+
+- One call spans at most one year. A longer range raises `InvalidParameter`.
+- Meritz names no symbol in the response, so the SDK cannot check it.
+- `limit` caps the result only. The request always covers the whole interval.
+
+See [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md). No such request has been sent
+to Meritz yet.
 
 ## Reading page errors
 

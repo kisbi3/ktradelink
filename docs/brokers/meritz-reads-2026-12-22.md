@@ -1,9 +1,9 @@
-# Meritz order book and error envelope
+# Meritz reads and error envelope
 
 Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
-[ticker evidence](meritz-ticker-2026-12-19.md). Four live token requests have been sent with
-the maintainer's approval, and no quote request. The quote rules below are untested against
-the Meritz server.
+[ticker evidence](meritz-ticker-2026-12-19.md). Five live token requests, one ticker and one
+order book were sent with the maintainer's approval. Daily bars and account reads are untested
+against the Meritz server.
 
 ## Sources
 
@@ -34,7 +34,7 @@ says the account behind an app key is a real one. The paper environment stays cl
 ## First live token answers
 
 Every live request below was approved by the maintainer. All times are 2026-12-22, KST. No
-answer text, key or token was kept, and no quote has been sent.
+answer text, key or token was kept.
 
 | Time | Request | Answer |
 |---|---|---|
@@ -60,6 +60,18 @@ The common specification treats a readable `rsp_cd` outside its success codes as
 the publisher's [OAuth check](https://github.com/meritz-securities/open-api-codegen-mcp/blob/d5898adf5d08dce46c36e45d89ef88a7fef6fc61/meritz_codegen/python.py#L241-L262)
 does the same for `code`. A token next to such a status is refused and not cached.
 
+## First live quotes
+
+20:24 KST, after the regular session, SDK `a9bf3c318594e8f4a09975c2d873aa31ad921bfa` on Windows,
+instrument 005930. One token, one ticker and one order book request, all accepted. Prices were not
+recorded here.
+
+- `last`, `open`, `high` and `low` equaled the Kiwoom paper ticker read at 20:29.
+- `last` and `low` differed from the Kiwoom regular daily bar of the same day. A ticker read after
+  the close therefore includes later trades and is not the official close. Their venue is unknown.
+- The order book decoded with prices on both sides. It was not compared with another source.
+- Whether `rsp_cd` was damaged was not recorded.
+
 ## Damaged success code
 
 The portal documents `rsp_cd` `0000` for success. The publisher's own MCP lists calls where
@@ -84,9 +96,23 @@ published and have not been seen here.
 - `detail` shows a code of the forms seen in publisher material: three capitals and five
   digits, or four to five digits. Messages are never kept.
 
-## Candles are not enabled
+## Daily bars and account
+
+From the export and `corrections.json` above. Used by
+[ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md).
 
 - Daily `ohhts_1002_003r`: `J` includes trading after the regular session, whatever
-  `exch_use_yn` says. A regular close needs `TJ` with `Y`, which mixes KRX and NXT. Neither
-  is the KRX regular session that `fetch_ohlcv` promises.
-- Minutes `ohhts_kapi_005r`: a bar has `cntg_hour` (HHMMSS) and no date.
+  `exch_use_yn` says. A regular close needs `TJ` with `Y`, which mixes KRX and NXT. So no option
+  gives the KRX regular session, and the SDK labels `J` bars `extended`.
+  - `from` and `to` go together and span at most one year. Rows are newest first, with JSON
+    integers. `tr_cont` `1` in the body means more rows. The response does not name the symbol.
+  - `rsp_cd` is on the publisher's list of damaged codes.
+- Deposit `obacb_balc_024r`: one `data` object with JSON integers. `oder_able_cash_amt` is the amount
+  orderable with cash only.
+- Holdings `obacb_balc_114r`: 30 rows per page. Unit prices and the rate are text, amounts are JSON
+  integers. `pros_trgt_cls_code` is `1` for domestic and `J` for overseas shares. The publisher
+  tells domestic readers to filter by it. There is no sellable quantity.
+- Success is `5766`, and `5762` when more pages follow. The publisher's client also accepts `5820`
+  and `5822`, documented as "no data" for other account reads, and says to judge by the data.
+- Neither account request takes an account number. The key selects the account.
+- Minutes `ohhts_kapi_005r`: a bar has `cntg_hour` (HHMMSS) and no date, so they are not enabled.

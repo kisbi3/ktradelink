@@ -18,12 +18,13 @@
 - [13. 분봉과 종목 목록](#13-분봉과-종목-목록)
 - [14. 모의 주문](#14-모의-주문)
 - [15. 메리츠 실전 시세](#15-메리츠-실전-시세)
+- [16. 메리츠 일봉과 실전 잔고](#16-메리츠-일봉과-실전-잔고)
 
 ## 1. 지금 할 수 있는 것
 
 아직 개발 초기 단계(pre-alpha)입니다. 시세 조회와 키움 모의 계좌의
-[잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌 조회, 실전 주문,
-실시간 시세 연결은 없습니다.
+[잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌는
+[메리츠 잔고](#16-메리츠-일봉과-실전-잔고)만 읽을 수 있습니다. 실전 주문과 실시간 시세 연결은 없습니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
@@ -32,10 +33,11 @@
 | LS `ls` | 없음 | 현재가 |
 | DB `db` | 없음 | 현재가, 호가 |
 | 토스 `toss` | 없음 | 현재가, 통합 호가, 종목 목록 |
-| 메리츠 `meritz` | 없음 | 현재가, 호가 |
+| 메리츠 `meritz` | 없음 | 현재가, 호가, 일봉(정규장 뒤 거래 포함), 잔고 |
 
 표는 코드가 구현된 범위입니다. 실제 서버에서 확인한 것은
-[키움 모의투자 조회 일부](../brokers/kiwoom-paper-reads-2026-12-22.md)뿐입니다.
+[키움 모의투자 조회 일부](../brokers/kiwoom-paper-reads-2026-12-22.md)와
+[메리츠 현재가와 호가 한 번](../brokers/meritz-reads-2026-12-22.md#first-live-quotes)뿐입니다.
 나머지는 공식 자료와 가짜 응답으로만 검사했습니다.
 
 ## 2. 설치
@@ -97,12 +99,14 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir 
 import os
 import re
 import stat
+import uuid
 from pathlib import Path
 
 import ktradelink as kt
 from ktradelink.engine import BrokerEngine
 
 FOLDER = Path.home() / ".ktradelink" / "kiwoom-paper"
+MERITZ_FOLDER = Path.home() / ".ktradelink" / "meritz-live"    # 15장에서 씁니다.
 KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt", re.IGNORECASE)
 
 
@@ -162,6 +166,28 @@ def open_kiwoom(ending, allow_account=False, allow_orders=False):
         allow_orders=allow_orders,    # 모의 주문을 허용합니다. 기본값은 차단입니다.
     )
     return engine
+
+
+def this_pc():
+    """이 PC의 MAC 주소입니다. 찾지 못하면 uuid가 임의의 값을 만들므로 쓰지 않습니다."""
+    node = uuid.getnode()
+    return None if node >> 40 & 1 else f"{node:012X}"
+
+
+def open_meritz(allow_account=False):
+    """메리츠는 모의투자가 없어 실제 계좌의 키로 실전 서버에 접속합니다. 15장을 먼저 읽으세요."""
+    mac = this_pc()
+    if mac is None:
+        raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
+    keys = read_keys(MERITZ_FOLDER)    # 계좌가 정확히 하나일 때만 읽습니다.
+    if keys is None:
+        raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
+    engine = BrokerEngine(environment="live")
+    engine.add_broker(
+        "meritz", credentials=kt.Credentials(*keys, meritz_mac_address=mac),
+        allow_network=True, accept_unverified=True, allow_account=allow_account,
+    )
+    return engine
 ```
 
 `키 파일을 확인하세요`가 나오면 다음을 확인하세요.
@@ -192,6 +218,10 @@ with open_kiwoom("1234") as engine:
 
 종목은 `005930`처럼 여섯 자리로 씁니다. 가격은 소수 오차가 없는 `Decimal`이고
 거래량은 정수입니다. 증권사가 주지 않은 값은 0이 아니라 `None`입니다.
+
+**장이 끝난 뒤의 `last`는 종가가 아닐 수 있습니다.** 정규장이 끝난 뒤의 거래가 들어가기 때문입니다.
+2026년 12월 22일 저녁에 확인했을 때 키움과 메리츠 모두 `last`와 `low`가 정규장 일봉의 종가, 저가와
+달랐습니다. 종가가 필요하면 [키움 일봉](#7-일봉)을 쓰세요.
 
 여러 종목은 차례로 조회합니다. 너무 빠르게 부르면 `RateLimitExceeded`가 나므로
 사이에 조금 쉬세요.
@@ -226,7 +256,8 @@ with open_kiwoom("1234") as engine:
 ## 7. 일봉
 
 기간은 한국 시간 자정을 밀리초로 바꿔서 넣습니다. `since`는 포함하고
-`until`은 포함하지 않습니다. 지금은 키움의 정규장 수정주가 일봉만 됩니다.
+`until`은 포함하지 않습니다. 정규장 일봉은 키움만 됩니다. 메리츠 일봉은
+[정규장 뒤 거래가 섞여 있어](#16-메리츠-일봉과-실전-잔고) 따로 다룹니다. 둘 다 수정주가입니다.
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -377,8 +408,9 @@ KTradeLink는 이 숫자도 **받은 그대로** 돌려줍니다. 실제 거래�
 
 ## 12. 모의 계좌 잔고
 
-키움 **모의 계좌**의 돈과 보유 종목을 읽습니다. 아직 실제 모의 서버에서 확인하지
-않은 기능입니다. `allow_account=True`를 직접 넣어야 하고, 실전 계좌는 막혀 있습니다.
+키움 **모의 계좌**의 돈과 보유 종목을 읽습니다. 실제 모의 서버에서 조회가 되는 것은 확인했지만,
+금액은 증권사 화면과 비교하지 않았고 보유 종목이 있는 계좌로는 시험하지 못했습니다.
+`allow_account=True`를 직접 넣어야 하고, 키움 실전 계좌는 막혀 있습니다.
 
 ```python
 import time
@@ -434,12 +466,16 @@ with open_kiwoom("1234") as engine:
   오래된 순서로 줍니다. 더 과거는 `until_date="2026-12-18"`처럼 마지막 날짜를 지정합니다.
 - 정규장이 끝난 뒤의 거래도 들어 있습니다. 그래서 분봉 거래량의 합은 일봉 거래량과 다릅니다.
   필요하면 09:00부터 15:30까지만 골라 쓰세요.
+- 정규장 거래량을 계산할 때는 1분봉이나 5분봉을 쓰세요. 60분봉은 15시 봉에 정규장 뒤의 거래가 섞이는
+  것으로 보입니다. 2026년 12월 21일 삼성전자로 비교했을 때 1분봉과 5분봉의 합은 일봉 거래량과 같았고,
+  60분봉은 달랐습니다.
 - 거래가 없던 시간의 봉은 빠져 있습니다. 가장 최근 봉은 아직 끝나지 않았을 수 있습니다.
 
 **종목 목록**
 - `market`은 `KOSPI`나 `KOSDAQ`입니다. 한 번 받으면 24시간 동안 다시 요청하지 않습니다.
 - 키움은 보통주와 우선주를 구분해 주지 않습니다. 이런 종목의 `security_type`은 `None`이고,
   키움이 붙인 구분은 `type_label`에 있습니다.
+- 확인했을 때 `KOSDAQ`은 모든 종목의 `security_type`이 `None`이었습니다. 종류로 고르는 것은 `KOSPI`에서만 됩니다.
 
 ## 14. 모의 주문
 
@@ -509,7 +545,8 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 ## 15. 메리츠 실전 시세
 
 메리츠는 [모의투자를 제공하지 않습니다](../brokers/meritz-reads-2026-12-22.md). 그래서 **실제 계좌의 키**로 실전 서버에 접속합니다.
-KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요청뿐입니다. 계좌 조회와 주문은 없습니다.
+KTradeLink가 메리츠에 보내는 것은 토큰 발급과 시세 요청, 그리고 [직접 허용했을 때](#16-메리츠-일봉과-실전-잔고)의 잔고 조회뿐입니다.
+주문 기능은 없습니다.
 다만 같은 키로 다른 프로그램은 실제 주문을 낼 수 있으니 특히 조심해서 보관하세요.
 
 사용자 폴더에 `.ktradelink/meritz-live` 폴더를 만들고, [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서
@@ -521,37 +558,15 @@ KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요
 
 메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 예제가 Python 표준 기능으로 찾아
 넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로 전송되고 화면에는 나오지 않습니다.
-키 파일은 4장의 `common.py`로 읽으므로 같은 폴더에 두고 실행하세요.
+키 파일과 MAC 주소는 4장의 `common.py`에 있는 `open_meritz`가 읽으므로 같은 폴더에 두고 실행하세요.
 
 ```python
 import time
-import uuid
-from pathlib import Path
 
 import ktradelink as kt
-from common import read_keys
-from ktradelink.engine import BrokerEngine
+from common import open_meritz
 
-FOLDER = Path.home() / ".ktradelink" / "meritz-live"
-
-
-def this_pc():
-    """이 PC의 MAC 주소입니다. 찾지 못하면 uuid가 임의의 값을 만들므로 쓰지 않습니다."""
-    node = uuid.getnode()
-    return None if node >> 40 & 1 else f"{node:012X}"
-
-
-mac = this_pc()
-if mac is None:
-    raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
-keys = read_keys(FOLDER)    # 계좌가 정확히 하나일 때만 읽습니다.
-if keys is None:
-    raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
-credentials = kt.Credentials(*keys, meritz_mac_address=mac)
-
-with BrokerEngine(environment="live") as engine:
-    engine.add_broker("meritz", credentials=credentials,
-                      allow_network=True, accept_unverified=True)
+with open_meritz() as engine:
     try:
         ticker = engine.fetch_ticker("meritz", "005930")
         print("현재가", ticker.last, "시가", ticker.open, "고가", ticker.high, "저가", ticker.low)
@@ -563,14 +578,69 @@ with BrokerEngine(environment="live") as engine:
 ```
 
 - 메리츠에는 접속하는 프로그램의 이름도 전송됩니다. 정하지 않으면 `python-http-client/3`이라는 일반적인 이름을 씁니다.
-  자기 프로그램 이름을 쓰려면 `kt.Credentials(*keys, meritz_mac_address=mac, meritz_client_name="my-app/1.0")`처럼
-  넣으세요. 영문자, 숫자, `.`, `_`, `-`만 쓸 수 있고, 뒤에 `/버전`을 붙일 수 있습니다. 이름이나 계좌번호 같은
+  자기 프로그램 이름을 쓰려면 `common.py`에서 `kt.Credentials(*keys, meritz_mac_address=mac, meritz_client_name="my-app/1.0")`처럼
+  넣으세요. 영문자, 숫자, `.`, `_`, `-`로 64자까지 쓰고, 첫 글자는 영문자나 숫자여야 합니다. 뒤에 `/버전`을
+  32자까지 붙일 수 있습니다. 이름이나 계좌번호 같은
   개인 정보는 넣지 마세요. 실제로 토큰 발급을 확인한 것은 기본 이름뿐입니다.
 - 실패하면 `rsp_cd: IGW50024`처럼 메리츠 오류 코드가 함께 나옵니다. 메리츠 안내문은 출력하지 않습니다.
-- `broker_answered_with_web_page`는 메리츠가 시세 대신 웹 페이지를 보냈다는 뜻입니다. 차단이나 점검 안내일 수 있으니
+- `broker_answered_with_web_page`는 메리츠가 토큰 발급이나 조회 요청에 웹 페이지로 응답했다는 뜻입니다. 차단이나 점검 안내일 수 있으니
   반복해서 호출하지 말고 메리츠 공지를 확인하세요.
 - 호가 10단계 중 하나라도 비어 있으면 지금은 오류로 처리합니다. 상한가나 하한가인 종목이 그럴 수 있습니다.
-- 일봉과 분봉은 아직 없습니다. 메리츠의 KRX 일봉은 정규장 뒤 거래까지 포함하고, 분봉에는 날짜가 없습니다.
+- 장이 끝난 뒤의 `last`와 `low`는 정규장 종가, 저가와 다를 수 있습니다. [5장](#5-현재가)을 보세요.
+- 분봉은 없습니다. 메리츠가 날짜 없이 시각만 보내기 때문입니다.
+
+## 16. 메리츠 일봉과 실전 잔고
+
+**실제 계좌의 돈과 보유 종목**을 읽는 예제입니다. 아직 실제 서버에서 확인하지 않은 기능입니다.
+`allow_account=True`를 넣어야 잔고를 읽습니다. 일봉만 필요하면 빼세요.
+
+```python
+import time
+from datetime import datetime, timedelta, timezone
+
+import ktradelink as kt
+from common import open_meritz
+
+KST = timezone(timedelta(hours=9))
+
+
+def midnight(days_ago):
+    today = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((today - timedelta(days=days_ago)).timestamp() * 1000)
+
+
+with open_meritz(allow_account=True) as engine:
+    try:
+        for bar in engine.fetch_ohlcv(
+            "meritz", "005930", "1d", since=midnight(7), until=midnight(0),
+            adjustment="adjusted", session="extended",
+        ):
+            print(bar.session_date, bar.open, bar.high, bar.low, bar.close, bar.volume)
+
+        time.sleep(0.5)
+        cash = engine.fetch_balance("meritz")
+        print("예수금", cash.deposit, "D+2", cash.deposit_d2)
+        print("주문가능", cash.orderable_amount, "출금가능", cash.withdrawable_amount)
+
+        time.sleep(0.5)
+        for position in engine.fetch_positions("meritz"):
+            print(position.symbol, position.name, position.quantity, "주")
+            print("  매입가", position.average_price, "평가손익", position.profit)
+    except kt.KTradeLinkError as error:
+        print("실패", error.stage, error.reason, error.detail)
+```
+
+**일봉**
+- `session="extended"`를 꼭 넣어야 합니다. 메리츠의 KRX 일봉에는 정규장이 끝난 뒤의 거래도 들어 있어
+  **정규장 종가와 다를 수 있기** 때문입니다. 정규장 일봉이 필요하면 [키움 일봉](#7-일봉)을 쓰세요.
+- 한 번에 최대 1년까지입니다. 필요한 날짜가 빠졌으면 일부만 주지 않고 `IncompleteMarketData`를 냅니다.
+- 메리츠는 일봉 응답에 종목코드를 넣지 않습니다. 그래서 다른 종목의 값인지 대조하지 못합니다.
+
+**잔고와 보유 종목**
+- 주문가능금액은 현금만으로 살 수 있는 금액입니다.
+- 메리츠는 팔 수 있는 수량을 알려 주지 않습니다. `sellable_quantity`는 항상 `None`입니다.
+- **해외 주식은 결과에 없습니다.** 가격이 원화가 아니라서 뺍니다. 해외 주식만 있으면 빈 목록이 나옵니다.
+- 나머지 규칙은 [키움 모의 잔고](#12-모의-계좌-잔고)와 같습니다.
 
 ## 더 보기
 

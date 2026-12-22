@@ -1,6 +1,6 @@
 """Check quote envelopes and symbol echoes before native price decoding."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ktradelink._error_codes import BodyErrorDecision, classify_quote_body_error, kis_quote_failure
 from ktradelink._wire_json import parse_wire_json
@@ -11,6 +11,8 @@ from ktradelink.errors import BrokerRejected, ResponseSchemaError
 class QuoteStatus:
     status_field: str | None  # root quote status field (None for Toss result/error)
     status_ok: str | int | None  # exact accepted value and JSON type
+    # further documented non-error codes
+    also_ok: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def _symbol_conflict(broker: str, root: dict, symbol: str, *, order_book: bool,
@@ -61,8 +63,10 @@ def status_failure(
         return BodyErrorDecision(ResponseSchemaError, "quote_status_invalid")
     # Meritz quotes can carry NUL bytes in the code next to valid data (ADR 0037).
     # The native decoder then decides from the symbol echo and the prices.
-    success = value == profile.status_ok or (
-        broker == "meritz" and type(value) is str and "\0" in value)
+    # The publisher does not report this damage for account reads.
+    success = value == profile.status_ok or value in profile.also_ok or (
+        broker == "meritz" and profile.status_ok == "0000"
+        and type(value) is str and "\0" in value)
     if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
         return BodyErrorDecision(ResponseSchemaError, "quote_status_conflict")
     if (symbol is not None and broker in ("kis", "kiwoom")

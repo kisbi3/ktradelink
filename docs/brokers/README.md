@@ -7,7 +7,7 @@ Kiwoom record listed first.
 
 - [Kiwoom paper reads, 2026-12-22](kiwoom-paper-reads-2026-12-22.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
-- [Meritz order book and error codes](meritz-reads-2026-12-22.md)
+- [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)
 - [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)
 - [Token failures and process ownership](auth-failures-2026-12-19.md)
 - [Paper REST evidence and restrictions](paper-readiness-2026-12-19.md)

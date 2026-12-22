@@ -71,9 +71,10 @@ def native():
 def test_discovery_keeps_every_other_broker_blocked(https):
     for broker in ("kis", "kiwoom", "ls", "db", "toss", "meritz"):
         rows = [r for r in kt.capabilities(broker) if r.method == "fetch_ohlcv"]
-        state = "documented_candidate" if broker == "kiwoom" else "unsupported"
+        ready = {"kiwoom": ("live", "paper"), "meritz": ("live",)}.get(broker, ())
         assert [(r.venue, r.environment, r.state) for r in rows] == [
-            ("KRX", "live", state), ("KRX", "paper", state)
+            ("KRX", env, "documented_candidate" if env in ready else "unsupported")
+            for env in ("live", "paper")
         ]
         if broker != "kiwoom":
             with pytest.raises(kt.UnsupportedCapability):

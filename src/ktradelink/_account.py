@@ -1,4 +1,5 @@
-"""Kiwoom paper account reads (ADR 0034) and order lookups (ADR 0035).
+"""Kiwoom paper account reads (ADR 0034), order lookups (ADR 0035) and Meritz
+live account reads (ADR 0038).
 
 The token selects the account. No account number is sent, read or returned,
 although each ka10075 row contains one.
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
+from ktradelink._daily_history import DailyContinuation
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Balance, Fill, OpenOrder, Position
@@ -22,6 +24,11 @@ _REQUESTS = {
     "fetch_fills": ("ka10076", {"stk_cd": "", "qry_tp": "0", "sell_tp": "0", "ord_no": "",
                                 "stex_tp": "1"}),
 }
+_MERITZ_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    "fetch_balance": ("/accounts/v1/me/deposit", ()),
+    "fetch_positions": ("/accounts/v1/me/holdings", (("nthn_rmnd_incu_yn", "N"),)),
+}
+_MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
 _SIDES: dict[str | None, Literal["buy", "sell"]] = {"매수": "buy", "매도": "sell"}
 AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[Fill, ...]
@@ -38,7 +45,7 @@ class AccountPlan:
     symbol: str | None
     origin: str
     public_headers: tuple[tuple[str, str], ...]
-    json_body: str
+    json_body: str | None
     method: str = "POST"
     path: str = "/api/dostk/acnt"
     query: tuple[tuple[str, str], ...] = ()
@@ -46,6 +53,14 @@ class AccountPlan:
 
 def plan_account(broker: str, environment: str, account_method: str,
                  symbol: str | None = None) -> AccountPlan:
+    if (broker, environment) == ("meritz", "live"):
+        if type(account_method) is not str or account_method not in _MERITZ_REQUESTS:
+            raise QuotePlanUnavailable("account route not enabled")
+        if symbol is not None:
+            raise QuotePlanUnavailable("account read takes no symbol")
+        path, query = _MERITZ_REQUESTS[account_method]
+        return AccountPlan(broker, environment, account_method, None,
+                           _origin(broker, environment), (), None, "GET", path, query)
     if ((broker, environment) != ("kiwoom", "paper") or type(account_method) is not str
             or account_method not in _REQUESTS):
         raise QuotePlanUnavailable("account route not enabled")
@@ -92,6 +107,25 @@ def _whole(row: dict, field: str) -> int | None:
     return int(text)
 
 
+def _meritz_number(row: dict, field: str) -> Decimal | None:
+    """Meritz sends most amounts as JSON integers and unit prices as text."""
+    value = row.get(field)
+    if type(value) is int:
+        if abs(value) >= 10**19:
+            raise ValueError(f"{field}: InvalidNumber")
+        return Decimal(value)
+    return _number(row, field)
+
+
+def _meritz_whole(row: dict, field: str) -> int | None:
+    value = row.get(field)
+    if type(value) is int:
+        if abs(value) >= 10**19:
+            raise ValueError(f"{field}: InvalidNumber")
+        return value
+    return _whole(row, field)
+
+
 def _need_text(row: dict, field: str) -> str:
     value = _text(row, field)
     if value is None:
@@ -125,6 +159,59 @@ def _position(plan: AccountPlan, row: dict) -> Position:
         value=_number(row, "evlt_amt"), profit=_number(row, "evltv_prft"),
         profit_rate=_number(row, "prft_rt"),
     )
+
+
+def _is_domestic(row: dict) -> bool:
+    """Overseas prices are in another currency, so an unclear row fails the whole answer."""
+    kind = _need_text(row, "pros_trgt_cls_code")
+    if kind not in ("1", "J"):
+        raise ValueError("pros_trgt_cls_code: InvalidValue")
+    return kind == "1"
+
+
+def _meritz_position(plan: AccountPlan, row: dict) -> Position:
+    code, quantity = _need_text(row, "iscd"), _meritz_whole(row, "rmnd_qty")
+    if quantity is None:
+        raise ValueError("rmnd_qty: MissingField")
+    match = _CODE.fullmatch(code)
+    return Position(
+        plan.broker, plan.environment, code, match[1] if match else None, _text(row, "isnm"),
+        quantity, None,  # The publisher reports no sellable quantity.
+        average_price=_meritz_number(row, "byng_unpr"), last=_meritz_number(row, "psnt_prc"),
+        value=_meritz_number(row, "vltn_amt"), profit=_meritz_number(row, "vltn_prls_amt"),
+        profit_rate=_meritz_number(row, "ert"),
+    )
+
+
+def _decode_meritz(plan: AccountPlan, root: dict) -> AccountResult:
+    if plan.account_method == "fetch_positions":
+        if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
+            return ()
+        return tuple(_meritz_position(plan, row) for row in _rows(root, "data")
+                     if _is_domestic(row))
+    data = root.get("data")
+    if type(data) is not dict:
+        raise ValueError("data: MissingField")
+    deposit = _meritz_number(data, "tfam")
+    if deposit is None:
+        raise ValueError("tfam: MissingField")
+    return Balance(
+        plan.broker, plan.environment, deposit, deposit_d1=_meritz_number(data, "d1_aft_tfam"),
+        deposit_d2=_meritz_number(data, "d2_aft_tfam"),
+        orderable_amount=_meritz_number(data, "oder_able_cash_amt"),
+        withdrawable_amount=_meritz_number(data, "drng_able_amt"),
+    )
+
+
+def meritz_account_continuation(text: str) -> DailyContinuation:
+    """Meritz marks a next page in the body, with code 5762 and ``tr_cont``."""
+    root = parse_wire_json(text)
+    if type(root) is not dict:
+        return DailyContinuation.INVALID
+    flag = root.get("tr_cont")
+    if root.get("rsp_cd") == "5762" or flag == "1":
+        return DailyContinuation.MORE
+    return DailyContinuation.NONE if flag in (None, "", "0") else DailyContinuation.INVALID
 
 
 def _order_id(row: dict, field: str) -> str | None:
@@ -182,6 +269,8 @@ def decode_account(plan: AccountPlan, text: str) -> AccountResult:
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
+    if plan.broker == "meritz":
+        return _decode_meritz(plan, root)
     if plan.account_method == "fetch_positions":
         return tuple(_position(plan, row) for row in _rows(root, "acnt_evlt_remn_indv_tot"))
     if plan.account_method == "fetch_open_orders":

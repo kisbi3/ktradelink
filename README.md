@@ -9,18 +9,20 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > **Pre-alpha.** Five experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
-> covers KIS, Kiwoom and DB on KRX, plus explicit Toss composite books.
+> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books.
 > [`load_markets`](docs/usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
-> covers bounded adjusted daily candles for Kiwoom, and
+> covers bounded adjusted daily candles for Kiwoom and Meritz, and
 > [`fetch_minute_ohlcv`](docs/usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
-> evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md).
-> Every live gateway and all other brokers remain unverified. Network access is
+> evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md)
+> and [one Meritz live ticker and order book](docs/brokers/meritz-reads-2026-12-22.md#first-live-quotes).
+> Everything else remains unverified. Network access is
 > off by default. Two more opt-ins enable reading a
 > [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) and sending it
-> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md). Both are tested with mocked
-> HTTPS only. No live account, live order or streaming operations exist.
+> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md), or reading a
+> [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders and Meritz
+> account reads are tested with mocked HTTPS only. No live order or streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.
