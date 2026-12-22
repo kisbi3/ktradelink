@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -168,15 +169,22 @@ def test_guide_has_only_the_tested_examples():
     assert len(BLOCKS) == 11
 
 
-MERITZ = {"appkey.txt": "TEST_KEY\n", "secretkey.txt": "TEST_SECRET\n", "mac.txt": "00-00-00-00-00-00\n"}
+MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
 
 
-def _meritz(monkeypatch, tmp_path, files, *answers):
+def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change=None):
     folder = tmp_path / ".ktradelink/meritz-live"
     folder.mkdir(parents=True)
     for name, text in files.items():
         (folder / name).write_text(text, encoding="utf-8")
+    if change:
+        change(folder)
+    (tmp_path / "common.py").write_text(BLOCKS[0], encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setitem(sys.modules, "common", None)  # Restored to its former state afterwards.
+    del sys.modules["common"]
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(uuid, "getnode", lambda: node)
     factory = serve(monkeypatch, *answers)
     exec(compile(BLOCKS[10], "guide block 10", "exec"), {"__name__": "__main__"})
     return factory
@@ -202,13 +210,39 @@ def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("change", [
-    {"mac.txt": None}, {"mac.txt": "00-00"}, {"appkey.txt": ""}, {"secretkey.txt": None},
+    {"555501234_appkey.txt": None}, {"555501234_secretkey.txt": None}, {"555501234_appkey.txt": ""},
+    {"555501234_appkey.txt": "K" * 4097}, {"555501234_secretkey.txt": "K" * 4097},
+    {"555509999_appkey.txt": "OTHER"}, {"555509999_secretkey.txt": "OTHER"},
+    {"555501234_secretkey.txt": None, "555509999_secretkey.txt": "OTHER"},
+    *({**dict.fromkeys(MERITZ), f"{name}_appkey.txt": "K", f"{name}_secretkey.txt": "S"}
+      for name in ("", "backup", "-", "live1234")),
 ])
 def test_meritz_example_stops_without_keys(monkeypatch, tmp_path, change):
     files = {name: text for name, text in (MERITZ | change).items() if text is not None}
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(SystemExit, match="키 파일") as stopped:
         _meritz(monkeypatch, tmp_path, files)
     assert stopped.value.__cause__ is stopped.value.__context__ is None
+
+
+@pytest.mark.parametrize("make", [Path.hardlink_to, Path.symlink_to])
+@pytest.mark.parametrize("kind", ["appkey", "secretkey"])
+def test_meritz_example_never_reads_a_linked_key(monkeypatch, tmp_path, kind, make):
+    def link(folder):
+        target, other = folder / f"555501234_{kind}.txt", tmp_path / "other.txt"
+        target.replace(other)
+        try:
+            make(target, other)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:  # Symlink privilege not held.
+                raise
+            pytest.skip("symlink privilege unavailable")
+    with pytest.raises(SystemExit, match="키 파일"):
+        _meritz(monkeypatch, tmp_path, MERITZ, change=link)
+
+
+def test_meritz_example_never_sends_an_invented_device(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="MAC"):
+        _meritz(monkeypatch, tmp_path, MERITZ, node=1 << 40)
 
 
 @pytest.mark.parametrize("index,expected", [
@@ -273,11 +307,12 @@ def _only_one_account(keys):
     (lambda keys: (keys / "555501234_secretkey.txt").unlink(), "1234"),
     (lambda keys: (keys / "555501234_appkey.txt").unlink(), "1234"),
     (_write("555501234_secretkey.txt", b""), "1234"),
+    (_write("555501234_secretkey.txt", b"K" * 4097), "1234"),
     (_write("555501234_secretkey.txt", b"\xffGUIDESECRET"), "1234"),
     (lambda keys: keys.rename(keys.with_name("moved")), "1234"),
 ], ids=["no-match", "not-digits", "empty-ending", "uppercase-twin", "incomplete-twin",
         "hardlinked-key", "hardlinked-secret", "symlinked-key", "symlinked-secret",
-        "missing-secret", "missing-key", "empty-secret", "undecodable-secret", "missing-folder"])
+        "missing-secret", "missing-key", "empty-secret", "long-secret", "undecodable-secret", "missing-folder"])
 @pytest.mark.parametrize("index", [1, 6])
 def test_guide_stops_before_authentication(run, index, change, ending):
     if change:

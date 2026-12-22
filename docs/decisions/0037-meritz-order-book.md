@@ -17,6 +17,11 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 - Accept `rsp_sub_msg` in the error envelope and treat `EGW00201` as throttling.
 - Put the short `rsp_cd` in `detail`, also for HTTP 400, 401 and 403. Without it a first connection cannot be diagnosed.
   The messages are still discarded, because they could repeat request data.
+- Take only the token and its lifetime from the token answer, as the publisher's client does.
+  The former exact-field rule is one possible cause of the first live refusal. A refusal now
+  names the field.
+- Refuse a token that comes with an `rsp_cd` other than `0000` or a `code` other than `0`,
+  `200` or `0000`. The damaged-code rule above does not apply to tokens.
 
 ## Not included
 
@@ -25,5 +30,6 @@ would first run against a real account and needs its own decision.
 
 ## Unverified
 
-No request has reached Meritz. Token issue, device check, empty ranks, the venue of the
-returned book and the behavior outside trading hours are unknown.
+One token request has reached Meritz, and no quote. Whether the token is accepted,
+the device check, empty ranks, the venue of the returned book and the behavior outside
+trading hours are unknown.

@@ -124,30 +124,28 @@ def _read_files(app_path, secret_path):
             if not _is_plain(opened) or not os.path.samestat(before, opened):
                 return None
         keys = [file.read().decode("utf-8-sig").strip() for file in (app, secret)]
-    return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
+    return keys if all(re.fullmatch(r"[!-~]{1,4096}", key) for key in keys) else None
 
 
-def _read_pair(ending):
+def read_keys(folder, ending=""):
     """끝자리가 맞는 계좌가 정확히 하나이고 파일 한 쌍이 온전할 때만 읽습니다."""
     accounts = {}
-    for path in FOLDER.iterdir():
-        if match := KEY_FILE.fullmatch(path.name):
-            accounts.setdefault(match[1], []).append((match[2].lower(), path))
-    found = [files for account, files in accounts.items()
-             if account.replace("-", "").endswith(ending)]
-    if not re.fullmatch(r"[0-9]+", ending) or len(found) != 1:
-        return None
-    if sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
-        return None
-    return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
+    try:
+        for path in folder.iterdir():
+            if match := KEY_FILE.fullmatch(path.name):
+                accounts.setdefault(match[1], []).append((match[2].lower(), path))
+        found = [files for account, files in accounts.items()
+                 if account.replace("-", "").endswith(ending)]
+        if len(found) != 1 or sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
+            return None
+        return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
+    except (OSError, ValueError):
+        return None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
 
 
 def load_credentials(ending):
     """계좌번호 끝자리로 키를 고릅니다. 조금이라도 애매하면 멈춥니다."""
-    try:
-        keys = _read_pair(ending)
-    except (OSError, ValueError):
-        keys = None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
+    keys = read_keys(FOLDER, ending) if re.fullmatch(r"[0-9]+", ending) else None
     if keys is None:
         raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
     return kt.Credentials(*keys)
@@ -514,36 +512,42 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요청뿐입니다. 계좌 조회와 주문은 없습니다.
 다만 같은 키로 다른 프로그램은 실제 주문을 낼 수 있으니 특히 조심해서 보관하세요.
 
-사용자 폴더의 `.ktradelink/meritz-live`에 다음 세 파일을 만들고 한 줄씩 적으세요.
+사용자 폴더에 `.ktradelink/meritz-live` 폴더를 만들고, [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서
+발급받은 키를 키움과 같은 이름으로 넣으세요. 이 예제는 계좌 하나만 읽으므로 한 쌍만 두어야 합니다.
 메신저나 채팅으로 보내지 말고 저장소 폴더에도 넣지 마세요.
 
-- `appkey.txt`, `secretkey.txt`: [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서 발급받은 App Key와 App Secret
-- `mac.txt`: 이 PC의 MAC 주소. Windows에서는 PowerShell에서 `getmac`을 실행하면 `물리적 주소`로 나옵니다.
-  메리츠가 모든 조회에 요구하는 값이고 메리츠 서버로 전송됩니다. KTradeLink는 이 값을 스스로 찾지 않습니다.
+- `<계좌번호>_appkey.txt`: App Key
+- `<계좌번호>_secretkey.txt`: App Secret
+
+메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 예제가 Python 표준 기능으로 찾아
+넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로 전송되고 화면에는 나오지 않습니다.
+키 파일은 4장의 `common.py`로 읽으므로 같은 폴더에 두고 실행하세요.
 
 ```python
 import time
+import uuid
 from pathlib import Path
 
 import ktradelink as kt
+from common import read_keys
 from ktradelink.engine import BrokerEngine
 
 FOLDER = Path.home() / ".ktradelink" / "meritz-live"
 
 
-def load_meritz():
-    try:
-        app, secret, mac = ((FOLDER / name).read_text(encoding="utf-8-sig").strip()
-                            for name in ("appkey.txt", "secretkey.txt", "mac.txt"))
-        mac = mac.replace("-", "").replace(":", "").upper()
-        return kt.Credentials(app, secret, meritz_mac_address=mac)
-    except (OSError, ValueError, kt.InvalidParameter):
-        return None
+def this_pc():
+    """이 PC의 MAC 주소입니다. 찾지 못하면 uuid가 임의의 값을 만들므로 쓰지 않습니다."""
+    node = uuid.getnode()
+    return None if node >> 40 & 1 else f"{node:012X}"
 
 
-credentials = load_meritz()
-if credentials is None:
+mac = this_pc()
+if mac is None:
+    raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
+keys = read_keys(FOLDER)    # 계좌가 정확히 하나일 때만 읽습니다.
+if keys is None:
     raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
+credentials = kt.Credentials(*keys, meritz_mac_address=mac)
 
 with BrokerEngine(environment="live") as engine:
     engine.add_broker("meritz", credentials=credentials,

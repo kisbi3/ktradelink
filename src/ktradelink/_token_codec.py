@@ -19,7 +19,11 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
-from ktradelink._error_codes import BodyErrorDecision, classify_token_body_error
+from ktradelink._error_codes import (
+    BodyErrorDecision,
+    classify_token_body_error,
+    shown_detail,
+)
 from ktradelink._https_transport import (
     MAX_RESPONSE_BYTES,
     TransportError,
@@ -134,12 +138,52 @@ def _ls_lifetime_seconds(field: str, value: object) -> int:
     return seconds
 
 
+def _meritz_token(payload: dict[str, object]) -> tuple[str, int]:
+    """Token and lifetime, the two fields the publisher's own client reads.
+
+    Its documents disagree on ``scope``, so harmless extra keys are ignored. A
+    status that is not a success refuses the token next to it, as the common
+    specification (``rsp_cd``) and the publisher's OAuth check (``code``) do.
+    The damaged-code exception is for quotes only. No lifetime is guessed.
+    """
+    field = "rsp_cd"
+    try:
+        if payload.get(field) not in (None, "", "0000"):
+            raise ValueError("gateway refusal")
+        field = "code"
+        status = payload.get(field)
+        if status is not None and (
+                type(status) not in (int, str) or str(status) not in ("0", "200", "0000")):
+            raise ValueError("gateway refusal")
+        field = "access_token"
+        access = _header_safe_token(payload[field])
+        if not 1 <= len(access) <= 8192:
+            raise ValueError("invalid token length")
+        field = "token_type"
+        kind = payload.get(field, "Bearer")
+        if type(kind) is not str or kind.lower() != "bearer":
+            raise ValueError("unexpected token type")
+        # The published schema uses a digit string, its example a JSON integer.
+        field = "expires_in"
+        seconds = payload[field]
+        if (type(seconds) is str and 1 <= len(seconds) <= 10 and seconds.isascii()
+                and seconds.isdigit() and not seconds.startswith("0")):
+            seconds = int(seconds)
+        return access, _json_int_seconds(seconds, MAX_RELATIVE_LIFETIME_S)
+    except (ValueError, KeyError):
+        code = shown_detail(f"rsp_cd: {payload[field]}") if field == "rsp_cd" else None
+        detail = code or f"token: {field}"
+    raise TokenError(TokenFailure.INVALID_RESPONSE, detail=detail)
+
+
 class TokenError(RuntimeError):
     """Static error only, body and exception chain are intentionally discarded."""
 
-    def __init__(self, kind: TokenFailure, decision: BodyErrorDecision | None = None):
+    def __init__(self, kind: TokenFailure, decision: BodyErrorDecision | None = None,
+                 detail: str | None = None):
         self.kind = kind
         self.decision = decision
+        self.detail = detail  # A field name or a short broker code, never a value.
         super().__init__(kind.value)
 
 
@@ -215,18 +259,20 @@ def save_example_token_response(
     kis_cap_s = None
     date_format = None
     expiry_text = None
+    problem = "json"
     try:
         payload = parse_wire_json(response.json_text)
         if type(payload) is not dict:
             raise ValueError("not a dict")
         if any(key in payload for key in ("error", "error_code", "error_description")):
+            problem = "error"
             raise ValueError("explicit error response")
         decision = classify_token_body_error(identity.broker, payload)
         if decision is not None and _token_send_attestation(response) is not None:
             raise TokenError(TokenFailure.BROKER_REJECTED, decision)
         if identity.broker == "kis" and any(k in payload for k in ("rt_cd", "msg_cd", "msg1")):
             raise ValueError("gateway status envelope on token response")
-        kind = payload["token_type"]
+        kind = "Bearer" if identity.broker == "meritz" else payload["token_type"]
         if type(kind) is not str or kind.lower() != "bearer":
             raise ValueError("unexpected token type")
         if identity.broker == "ls":
@@ -244,19 +290,7 @@ def save_example_token_response(
                 raise ValueError("ambiguous token lifetime field")
             lifetime_s = _ls_lifetime_seconds(present[0], payload[present[0]])
         elif identity.broker == "meritz":
-            # The published schema uses a digit string, its example a JSON
-            # integer. Do not guess a lifetime if the field is absent.
-            if (set(payload) != {"access_token", "token_type", "scope", "expires_in"}
-                    or kind != "Bearer" or payload["scope"] != "login"):
-                raise ValueError("invalid token response")
-            access = _header_safe_token(payload["access_token"])
-            if len(access) > 1000:
-                raise ValueError("invalid token length")
-            seconds = payload["expires_in"]
-            if (type(seconds) is str and 1 <= len(seconds) <= 10 and seconds.isascii()
-                    and seconds.isdigit() and not seconds.startswith("0")):
-                seconds = int(seconds)
-            lifetime_s = _json_int_seconds(seconds, MAX_RELATIVE_LIFETIME_S)
+            access, lifetime_s = _meritz_token(payload)
         elif identity.broker == "db":
             # Exactly the API guide example's keys: an `rsp_cd`/`error`
             # envelope, the field table's `token`/`expire_in` names or any
@@ -303,7 +337,8 @@ def save_example_token_response(
             RecursionError, TransportError):
         valid = False
     if not valid:
-        raise TokenError(TokenFailure.INVALID_RESPONSE)
+        raise TokenError(TokenFailure.INVALID_RESPONSE,
+                         detail=f"token: {problem}" if identity.broker == "meritz" else None)
     if identity.broker == "kis":
         if kis_expiry_timezone is None:
             raise TokenError(TokenFailure.EVIDENCE_MISSING)

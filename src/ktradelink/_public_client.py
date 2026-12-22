@@ -395,7 +395,7 @@ def _from_token(error: TokenError) -> RequestFailure:
         TokenFailure.SUPERSEDED: TransportError,
     }
     return RequestFailure(classes.get(error.kind, ResponseSchemaError),
-                           error.kind.value, "token", received)
+                           error.kind.value, "token", received, error.detail)
 
 
 def _decoder_preflight(broker: str) -> bool:

@@ -1,5 +1,6 @@
 """Public client tests with a fake TLS boundary and no real device or account."""
 
+import asyncio
 import json
 import pickle
 import uuid
@@ -9,6 +10,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _https_transport as wire
+from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
 from tests.test_meritz_wire import DEVICE, TOKEN
 from tests.test_public_fetch_ticker import Clock, body, connection, serve
@@ -37,6 +39,7 @@ def offline(monkeypatch):
 @pytest.fixture
 def ready(monkeypatch):
     monkeypatch.setattr("ktradelink._public_client._decoder_preflight", lambda _: True)
+    monkeypatch.setattr("ktradelink._public_client._book_decoder_preflight", lambda _: True)
 
 
 def clean(error):
@@ -258,6 +261,54 @@ def test_only_published_code_forms_are_shown(monkeypatch, ready, code, shown, de
             c.fetch_ticker("005930")
     clean(failed.value)
     assert failed.value.detail == shown
+
+
+@pytest.mark.parametrize("answer,shown", [
+    ({}, "token: access_token"), (TOKEN | {"access_token": MESSAGE + " "}, "token: access_token"),
+    (TOKEN | {"token_type": MESSAGE}, "token: token_type"),
+    (TOKEN | {"expires_in": MESSAGE}, "token: expires_in"),
+    ({"access_token": MESSAGE}, "token: expires_in"), ([MESSAGE], "token: json"),
+    ({"error": MESSAGE}, "token: error"),
+    ({"rsp_cd": "EGW00103", "rsp_msg": MESSAGE}, "rsp_cd: EGW00103"),
+    ({"rsp_cd": MESSAGE, MESSAGE: MESSAGE}, "token: rsp_cd"),
+    *((TOKEN | {"rsp_cd": code, "rsp_msg": MESSAGE}, f"rsp_cd: {code}")
+      for code in ("EGW00103", "EGW00123", "EGW00201", "IGW50024", "0760")),
+    *((TOKEN | {"rsp_cd": code}, "token: rsp_cd")
+      for code in (MESSAGE, "\0\0", " ", "EGW00103 ", 0, False, [])),
+    *((TOKEN | {"code": code}, "token: code") for code in (MESSAGE, "", 401, "401", False, True, [], 0.0)),
+])
+@pytest.mark.parametrize("deadline", [None, 5000])
+@pytest.mark.parametrize("read", ["fetch_ticker", "fetch_order_book"])
+def test_refused_token_is_never_used(monkeypatch, ready, answer, shown, deadline, read):
+    factory = serve(monkeypatch, connection(data=body(answer)), connection(data=body(answer)))
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("test", 0))
+    with client(deadline_ms=deadline) as c:
+        for sent in (1, 2):  # The second call asks for a new token: nothing was cached.
+            with pytest.raises(kt.ResponseSchemaError, match="token_response_invalid") as failed:
+                getattr(c, read)("005930")
+            clean(failed.value)
+            assert (failed.value.stage, failed.value.detail) == ("token", shown)
+            assert factory.call_count == sent
+
+
+@pytest.mark.parametrize("read", ["fetch_ticker", "fetch_order_book"])
+def test_refused_token_is_never_used_async(monkeypatch, ready, read):
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("test", 0))
+    answer = TOKEN | {"rsp_cd": "EGW00103", "rsp_msg": MESSAGE}
+    factory = serve(monkeypatch, connection(data=body(answer)), connection(data=body(answer)))
+
+    async def main():
+        async with AsyncBrokerEngine(environment="live") as engine:
+            engine.add_broker("meritz", credentials=credentials(), allow_network=True,
+                              accept_unverified=True)
+            for sent in (1, 2):
+                with pytest.raises(kt.ResponseSchemaError) as failed:
+                    await getattr(engine, read)("meritz", "005930")
+                clean(failed.value)
+                assert (failed.value.stage, failed.value.detail) == ("token", "rsp_cd: EGW00103")
+                assert factory.call_count == sent
+
+    asyncio.run(main())
 
 
 def test_paper_stays_closed():

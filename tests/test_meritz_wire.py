@@ -77,8 +77,8 @@ def test_meritz_token_and_quote_are_separately_bound(monkeypatch, expires):
 
 
 @pytest.mark.parametrize("change", [
-    {"token_type": "bearer"}, {"scope": "oob"}, {"scope": None}, {"access_token": "A" * 1001},
-    {"access_token": "T\nEST"}, {"access_token": ""}, {"rsp_cd": "0000"}, {"extra": None},
+    {"token_type": "Basic"}, {"token_type": None}, {"access_token": "A" * 8193}, {"error": None},
+    {"access_token": "T\nEST"}, {"access_token": ""}, {"access_token": None},
     *({"expires_in": ttl} for ttl in (None, True, 1.0, 0, -1, "001", "1 ", "０", 604801)),
 ])
 def test_reject_untrusted_meritz_token_shapes(monkeypatch, change):
@@ -91,3 +91,20 @@ def test_reject_untrusted_meritz_token_shapes(monkeypatch, change):
     assert error.value.kind is TokenFailure.INVALID_RESPONSE
     with pytest.raises(CredentialError):
         cache.get(provider, ident, now_ms=1501)
+
+
+@pytest.mark.parametrize("change,drop", [
+    ({}, "scope"), ({}, "token_type"), ({"scope": "oob"}, None), ({"token_type": "bearer"}, None),
+    ({"rsp_cd": "0000", "rsp_msg": "", "extra": [1]}, "scope"), ({"rsp_cd": None}, None),
+    ({"rsp_cd": ""}, None), *(({"code": code}, None) for code in (None, 0, 200, "0", "200", "0000")),
+    ({"access_token": "A" * 1500}, None),
+])
+def test_only_the_token_and_its_lifetime_are_needed(monkeypatch, change, drop):
+    ident, provider, cache = setup_wire()
+    answer = {key: value for key, value in (TOKEN | change).items() if key != drop}
+    serve(monkeypatch, connection(data=body(answer)))
+    monkeypatch.setattr(wire, "_wall_clock_ms", lambda: 1000)
+    request = wire.build_token_request(ident, provider)
+    response = wire.HttpsTransport(network_enabled=True).send(request)
+    lease = save_example_token_response(response, ident, provider, cache, now_ms=1500)
+    assert (lease.access_token, lease.expires_at_ms) == (answer["access_token"], 604_801_000)

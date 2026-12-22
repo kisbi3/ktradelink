@@ -91,10 +91,11 @@ def kiwoom_rest_marker(message: object) -> str | None:
     return None if marker is None else marker[1]
 
 
-# The only details that may leave an async worker: short codes, or a receipt's field name.
+# The only details that may leave an async worker: short codes, or a field name.
 _SHOWN_DETAIL = re.compile(
     r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
     r"|(?:ord_no|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
+    r"|token: (?:json|error|rsp_cd|code|access_token|token_type|expires_in)"
     r"|rsp_cd: (?:[A-Z]{3}[0-9]{5}|[0-9]{4,5})"
 )
 

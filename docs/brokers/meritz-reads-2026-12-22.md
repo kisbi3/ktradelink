@@ -1,8 +1,9 @@
 # Meritz order book and error envelope
 
 Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
-[ticker evidence](meritz-ticker-2026-12-19.md). Public documents only. No token or
-quote request has been sent to Meritz, so everything here is untested against its server.
+[ticker evidence](meritz-ticker-2026-12-19.md). One live token
+request has been sent with the maintainer's approval, and no quote request. The quote rules
+below are untested against the Meritz server.
 
 ## Sources
 
@@ -30,6 +31,22 @@ says the account behind an app key is a real one. The paper environment stays cl
 - `prpr_hour` has a time without a date and is not used as a timestamp.
 - The export does not say how an empty rank looks. A zero price is rejected, not guessed.
 
+## First live token answer
+
+On 2026-12-22 at 19:21 KST one token request reached Meritz. It answered HTTP 200, and the
+decoder refused the body as `token_response_invalid_or_unverified`. The body was not kept, so
+the exact cause is unknown. No quote was sent and nothing was retried.
+
+One possible cause: the decoder required exactly the four fields of the REST export. The common specification
+lists only `access_token`, `token_type` and `expires_in`, and the publisher's client reads only
+`access_token` and `expires_in`. The decoder now needs those two, refuses a `token_type` other
+than bearer and ignores harmless extra fields. A refusal names the field in `detail`, such as
+`token: expires_in`, never its value.
+
+The common specification treats a readable `rsp_cd` outside its success codes as an error, and
+the publisher's [OAuth check](https://github.com/meritz-securities/open-api-codegen-mcp/blob/d5898adf5d08dce46c36e45d89ef88a7fef6fc61/meritz_codegen/python.py#L241-L262)
+does the same for `code`. A token next to such a status is refused and not cached.
+
 ## Damaged success code
 
 The portal documents `rsp_cd` `0000` for success. The publisher's own MCP lists calls where
@@ -48,8 +65,9 @@ published and have not been seen here.
   failure. An expired token reported that way would have been kept.
 - The FAQ defines `EGW00201` as exceeding the calls per second. It now maps to
   `RateLimitExceeded` along with `EGW00200`.
-- The FAQ states 20 REST calls per second in total. The MCP catalogue gives 20 for each quote,
-  the pinned OpenAPI file 10 for the ticker. The optional local pacing stays at 100 ms per read.
+- Published limits differ. The [common specification](https://openapi.imeritz.com/apiservice/common)
+  gives 10 REST calls per second for one app key, all calls and PCs combined. The FAQ says 20 in
+  total, the MCP catalogue 20 for each quote, and the pinned OpenAPI file 10 for the ticker. The optional local pacing stays at 100 ms per read.
 - `detail` shows a code of the forms seen in publisher material: three capitals and five
   digits, or four to five digits. Messages are never kept.
 
