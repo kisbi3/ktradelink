@@ -129,7 +129,11 @@ pub fn decode_kiwoom_regular_daily_candidate(
     adjustment: Adjustment,
     payload: &str,
 ) -> Result<Vec<CoreCandle>, DecodeError> {
-    if symbol.len() != 6 || !symbol.bytes().all(|b| b.is_ascii_digit()) {
+    if symbol.len() != 6
+        || !symbol
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
         return Err(error("symbol", DecodeKind::CoreValidation));
     }
     decode_page(Chart::KiwoomRegular, symbol, venue, adjustment, payload)

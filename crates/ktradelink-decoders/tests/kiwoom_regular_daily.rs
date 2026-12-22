@@ -99,3 +99,15 @@ fn ka11081_checks_every_row_before_filtering() {
         assert!(decode("005930", Venue::Krx, Adjustment::Adjusted, &page).is_err());
     }
 }
+
+#[test]
+fn letter_codes_must_match_the_response() {
+    let page = PAGE.replace("005930", "0101N0");
+    let bars = decode("0101N0", Venue::Krx, Adjustment::Adjusted, &page).unwrap();
+    assert_eq!(bars[0].input().symbol, "0101N0");
+    for symbol in ["0101n0", "0101N", "A101N00"] {
+        let page = PAGE.replace("005930", symbol);
+        assert!(decode(symbol, Venue::Krx, Adjustment::Adjusted, &page).is_err());
+    }
+    assert!(decode("0101N0", Venue::Krx, Adjustment::Adjusted, PAGE).is_err());
+}
