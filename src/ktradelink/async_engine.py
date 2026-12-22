@@ -4,18 +4,31 @@ import asyncio
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timezone
+from decimal import Decimal
 from functools import partial
 from os import getpid
 from threading import Event
-from typing import Any, Never, Self, SupportsIndex, TypeVar
+from typing import Any, Literal, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
+from ktradelink._error_codes import shown_detail
 from ktradelink._public_client import KNOWN_BROKERS
 from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine, SessionStatus, SharedRequestBudget, TickerResult
-from ktradelink.models import Balance, Candle, Market, OrderBook, Position, Ticker
+from ktradelink.models import (
+    Balance,
+    Candle,
+    Fill,
+    Market,
+    MinuteCandle,
+    OpenOrder,
+    OrderBook,
+    OrderReceipt,
+    Position,
+    Ticker,
+)
 
 __all__ = ["AsyncBrokerEngine"]
 
@@ -35,6 +48,7 @@ def _invoke(read: Callable[[], _T]) -> _T | RequestFailure:
                     type(error), report.code or report.category,
                     stage=None if report.stage == "request" else report.stage,
                     delivery=kt.DeliveryState(report.delivery),
+                    detail=shown_detail(error.detail),
                 )
     except (KeyboardInterrupt, SystemExit, GeneratorExit):
         raise
@@ -121,6 +135,7 @@ class AsyncBrokerEngine:
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
         db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
+        allow_orders: bool = False,
     ) -> None:
         """Local registration only. Network access remains off by default."""
         self._active_loop()
@@ -129,7 +144,7 @@ class AsyncBrokerEngine:
             accept_unverified=accept_unverified, kis_expiry_timezone=kis_expiry_timezone,
             db_production_key_acknowledged=db_production_key_acknowledged,
             db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
-            allow_account=allow_account,
+            allow_account=allow_account, allow_orders=allow_orders,
         )
 
     def status(self, broker: str) -> SessionStatus:
@@ -271,3 +286,53 @@ class AsyncBrokerEngine:
 
     async def fetch_positions(self, broker: str) -> tuple[Position, ...]:
         return await self._read(partial(self._engine.fetch_positions, broker))
+
+    async def fetch_minute_ohlcv(
+        self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
+        limit: int | None = None, venue: str = "KRX",
+    ) -> tuple[MinuteCandle, ...]:
+        return await self._read(partial(
+            self._engine.fetch_minute_ohlcv, broker, symbol, minutes,
+            until_date=until_date, limit=limit, venue=venue,
+        ))
+
+    async def fetch_open_orders(self, broker: str,
+                                symbol: str | None = None) -> tuple[OpenOrder, ...]:
+        return await self._read(partial(self._engine.fetch_open_orders, broker, symbol))
+
+    async def fetch_fills(self, broker: str, symbol: str | None = None) -> tuple[Fill, ...]:
+        return await self._read(partial(self._engine.fetch_fills, broker, symbol))
+
+    async def _order(self, send: Callable[[], OrderReceipt]) -> OrderReceipt:
+        """Any doubt about the worker becomes doubt about the order, never a safe retry."""
+        try:
+            return await self._read(send)
+        except kt.KTradeLinkError as error:
+            # A doubtful token request was never followed by the order.
+            if (type(error) is kt.OrderOutcomeUnknown or error.stage == "token"
+                    or error.delivery is not kt.DeliveryState.UNKNOWN):
+                raise
+            reason = error.reason
+        raise kt.OrderOutcomeUnknown(reason, delivery=kt.DeliveryState.UNKNOWN, stage="order")
+
+    async def create_order(
+        self, broker: str, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
+        order_type: Literal["limit", "market"], price: int | Decimal | None = None,
+    ) -> OrderReceipt:
+        """Same single send as ``BrokerEngine``. Cancelling the await does not cancel the order."""
+        return await self._order(partial(
+            self._engine.create_order, broker, symbol, side, quantity,
+            order_type=order_type, price=price,
+        ))
+
+    async def amend_order(self, broker: str, order_id: str, symbol: str, quantity: int, *,
+                          price: int | Decimal) -> OrderReceipt:
+        return await self._order(partial(
+            self._engine.amend_order, broker, order_id, symbol, quantity, price=price,
+        ))
+
+    async def cancel_order(self, broker: str, order_id: str, symbol: str,
+                           quantity: int) -> OrderReceipt:
+        return await self._order(partial(
+            self._engine.cancel_order, broker, order_id, symbol, quantity,
+        ))

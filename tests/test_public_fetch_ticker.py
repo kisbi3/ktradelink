@@ -162,6 +162,7 @@ def test_public_all_is_exact_and_resolvable():
         "IncompleteMarketData",
         "InvalidParameter",
         "InvalidSymbol", "InvalidVenue", "KTradeLinkError", "NetworkDisabled",
+        "OrderOutcomeUnknown",
         "PermissionDenied", "RateLimitExceeded", "ResponseSchemaError", "TransportError",
         "UnsupportedCapability", "__version__", "capabilities", "connect",
     ])
@@ -364,12 +365,12 @@ def test_invalid_symbols_are_rejected_before_anything_else(broker, symbol, no_ne
     no_network.assert_not_called()
 
 
-@pytest.mark.parametrize("broker", ["kiwoom", "ls"])
+@pytest.mark.parametrize("broker", ["ls"])
 @pytest.mark.parametrize("network", [True, False])
 @pytest.mark.parametrize("symbol", ["0000D0", "0101N0", "00593A", "ABCDEF"])
 def test_alphanumeric_symbol_is_unsupported_without_broker_evidence(
         broker, network, symbol, no_network, monkeypatch):
-    # Kiwoom and LS documents neither show nor exclude alphanumeric codes
+    # LS documents neither show nor exclude alphanumeric codes
     # (ADR 0016): a well-formed symbol is a capability gap, not a bad symbol,
     # and it is refused with the other argument checks, before anything else.
     preflight = MagicMock(return_value=True)

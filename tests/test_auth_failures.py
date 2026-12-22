@@ -78,10 +78,24 @@ def test_kiwoom_wrapped_environment_failure(monkeypatch, empty):
                     "broker_environment_mismatch", "authentication")
 
 
+@pytest.mark.parametrize("wrapper", [2, 3])
+@pytest.mark.parametrize("code,cls,reason,category", [
+    (8001, kt.AuthenticationError, "broker_credentials_rejected", "authentication"),
+    (8010, kt.PermissionDenied, "broker_ip_mismatch", "permission"),
+    (8030, kt.AuthenticationError, "broker_environment_mismatch", "authentication"),
+    (8031, kt.AuthenticationError, "broker_environment_mismatch", "authentication"),
+    (1700, kt.RateLimitExceeded, "broker_rate_limit_exceeded", "throttled"),
+])
+def test_other_wrapped_token_refusals_name_their_cause(
+        monkeypatch, wrapper, code, cls, reason, category):
+    data = {"return_code": wrapper, "return_msg": f"{SECRET}[{code}:{UPSTREAM}] [8020:x]"}
+    _assert_failure(monkeypatch, "kiwoom", body(data), cls, reason, category)
+
+
 @pytest.mark.parametrize("change", [
-    *[{"return_code": code} for code in (0, 1, 3, -2, True, "2", 2.0, None)],
+    *[{"return_code": code} for code in (0, 1, 4, -2, True, "2", 2.0, None)],
     *[{"return_msg": text} for text in (
-        "[8001:x]", "[8031:x]", "[8001:x] [8030:x]", "[8030]", "[8030 :x]", "8030:x",
+        "[8005:x]", "[9999:x]", "[9999:x] [8030:x]", "[8030]", "[8030 :x]", "8030:x",
         "[08030:x]", "[\uff18030:x]", "", None, 8030, ["[8030:x]"])],
     {"token": TOKEN}, {"token_type": "bearer"}, {"expires_dt": "20270102120103"},
     {"token": False}, {"token": 0}, {"token": []}, {"extra": ""},

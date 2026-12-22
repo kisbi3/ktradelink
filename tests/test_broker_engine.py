@@ -635,8 +635,8 @@ def test_validate_later_broker_before_first_write():
         add(scope, "kiwoom", False)
         with pytest.raises(kt.NetworkDisabled):
             scope.fetch_tickers(SYMBOL, brokers=scope.brokers)
-        with pytest.raises(kt.UnsupportedCapability):
-            scope.fetch_tickers("0101N0", brokers=scope.brokers)
+        with pytest.raises(kt.InvalidSymbol):
+            scope.fetch_tickers("0101n0", brokers=scope.brokers)
         with pytest.raises(kt.UnsupportedCapability):
             scope.fetch_tickers(SYMBOL, brokers=scope.brokers, venue="NXT")
 

@@ -4,13 +4,15 @@ Every mapping below comes from that broker's own pinned publisher evidence in
 ``docs/brokers/rate-limit-error-evidence-2026-11-05.md`` and
 ``docs/brokers/paper-environment-evidence-2026-11-05.md``. Codes are **never**
 transferred across brokers (G-E1), and upstream messages or unmapped native
-codes are **never** surfaced in public exceptions.
+codes are **never** surfaced in public exceptions, except the short numeric
+codes of a refused Kiwoom account or order request (``kiwoom_refusal_codes``).
 """
 
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -62,6 +64,16 @@ _KIWOOM_BODY_CODES: dict[int, BodyErrorDecision] = {
     8030: BodyErrorDecision(AuthenticationError, "broker_environment_mismatch"),
     8104: BodyErrorDecision(UnsupportedCapability, "broker_paper_route_unsupported"),
 }
+# Business refusals seen inside a generic code (Kiwoom-Plugin at 7dcf8218):
+# normalize.py L126, kw_surface.py and skillgen.py L245.
+_KIWOOM_BUSINESS_CODES = {
+    "4058": BodyErrorDecision(BrokerRejected, "broker_paper_market_closed"),
+    "7006": _KIWOOM_BODY_CODES[8104],
+    "9000": _KIWOOM_BODY_CODES[8104],
+}
+KIWOOM_REFUSALS = frozenset(
+    row.reason for row in (*_KIWOOM_BODY_CODES.values(), *_KIWOOM_BUSINESS_CODES.values())
+)
 
 
 def kis_quote_failure(code: object) -> BodyErrorDecision | None:
@@ -79,6 +91,45 @@ def kiwoom_rest_marker(message: object) -> str | None:
     return None if marker is None else marker[1]
 
 
+# The only details that may leave an async worker: short codes, or a receipt's field name.
+_SHOWN_DETAIL = re.compile(
+    r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
+    r"|(?:ord_no|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
+)
+
+
+def shown_detail(detail: object) -> str | None:
+    return detail if type(detail) is str and _SHOWN_DETAIL.fullmatch(detail) else None
+
+
+_KIWOOM_BUSINESS_MARKER = re.compile(r"\(RC([0-9]{4}):")
+_KIWOOM_PLAIN_MARKER = re.compile(r"\[([0-9]{3,5})[:\]]")
+
+
+def _kiwoom_business_code(message: object) -> str | None:
+    marker = _KIWOOM_BUSINESS_MARKER.search(message) if type(message) is str else None
+    return None if marker is None else marker[1]
+
+
+def kiwoom_refusal_codes(text: str) -> str | None:
+    """``return_code: 20 [2000] RC4058``: short codes only, never message text (ADR 0035)."""
+    try:
+        root = parse_wire_json(text)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if type(root) is not dict:
+        return None
+    code = root.get("return_code")
+    if type(code) is not int or not -99_999 <= code <= 99_999:
+        return None
+    message, detail = root.get("return_msg"), f"return_code: {code}"
+    inner = _KIWOOM_PLAIN_MARKER.search(message) if type(message) is str else None
+    business = _kiwoom_business_code(message)
+    if inner is not None:
+        detail += f" [{inner[1]}]"
+    return detail if business is None else f"{detail} RC{business}"
+
+
 def classify_quote_body_error(
     broker: str, root: Mapping[str, object],
 ) -> BodyErrorDecision:
@@ -93,9 +144,11 @@ def classify_quote_body_error(
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is int:  # excludes bool
-            if code == 3 and kiwoom_rest_marker(root.get("return_msg")) == "8005":
+            message = root.get("return_msg")
+            if code == 3 and kiwoom_rest_marker(message) in ("8005", "8031", "8103"):
                 return _KIWOOM_BODY_CODES[8005]
-            return _KIWOOM_BODY_CODES.get(code, _DEFAULT_REJECTION)
+            business = _KIWOOM_BUSINESS_CODES.get(_kiwoom_business_code(message) or "")
+            return _KIWOOM_BODY_CODES.get(code, business or _DEFAULT_REJECTION)
         return _DEFAULT_REJECTION
     if broker == "meritz" and root.keys() <= {"rsp_cd", "rsp_msg"}:
         code = root.get("rsp_cd")
@@ -140,17 +193,20 @@ def classify_token_body_error(
 
     These are conditional classifications, not claims that a token endpoint
     will return HTTP 200 or these fields. See auth-failures-2026-12-19.md.
-    The wrapped 8030 rule follows a sanitized paper status, ``2[8030]``, seen
-    on 2026-12-22. Its JSON type and field set are unknown, so requiring an
-    integer and empty token fields is a conservative rule tested offline.
+    The wrapped rule follows a sanitized paper status, ``2[8030]``, seen on
+    2026-12-22, and the publisher's note that a generic code such as 3 wraps
+    the specific one. Requiring an integer and empty token fields is a
+    conservative rule tested offline.
     """
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is not int or not root.keys() <= _KIWOOM_TOKEN_FIELDS:
             return None
-        if code == 2 and kiwoom_rest_marker(root.get("return_msg")) == "8030":
+        marker = kiwoom_rest_marker(root.get("return_msg"))
+        if code in (2, 3) and marker is not None:
             if all(root.get(key) in ("", None) for key in _KIWOOM_ISSUED_FIELDS):
-                return _KIWOOM_BODY_CODES[8030]
+                if not marker.startswith("0"):
+                    return _KIWOOM_TOKEN_CODES.get(int(marker))
         if root.keys().isdisjoint(_KIWOOM_ISSUED_FIELDS):
             return _KIWOOM_TOKEN_CODES.get(code)
     if broker == "kis" and root.keys() <= {"rt_cd", "msg_cd", "msg1"}:

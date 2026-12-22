@@ -1,6 +1,6 @@
 # KTradeLink 사용 가이드
 
-내 Python 코드에서 KTradeLink로 시세를 읽는 방법을 처음부터 순서대로 설명합니다.
+내 Python 코드에서 KTradeLink로 시세를 읽고 모의 주문을 내는 방법을 처음부터 순서대로 설명합니다.
 예제는 모두 **키움증권 모의투자** 기준입니다.
 
 - [1. 지금 할 수 있는 것](#1-지금-할-수-있는-것)
@@ -15,15 +15,18 @@
 - [10. 데이터를 쓸 때 알아둘 점](#10-데이터를-쓸-때-알아둘-점)
 - [11. 안전하게 쓰기](#11-안전하게-쓰기)
 - [12. 모의 계좌 잔고](#12-모의-계좌-잔고)
+- [13. 분봉과 종목 목록](#13-분봉과-종목-목록)
+- [14. 모의 주문](#14-모의-주문)
 
 ## 1. 지금 할 수 있는 것
 
-아직 개발 초기 단계(pre-alpha)입니다. 시세 조회와 [키움 모의 계좌의 잔고
-조회](#12-모의-계좌-잔고)만 됩니다. 실전 계좌 조회, 주문, 실시간 시세 연결은 없습니다. 매수·매도 신호를 계산할 수는 있지만 주문을 낼 수는 없습니다.
+아직 개발 초기 단계(pre-alpha)입니다. 시세 조회와 키움 모의 계좌의
+[잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌 조회, 실전 주문,
+실시간 시세 연결은 없습니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
-| 키움 `kiwoom` | 현재가, 호가, 일봉, 잔고 | 현재가, 호가, 일봉 |
+| 키움 `kiwoom` | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | 현재가, 호가, 일봉, 분봉, 종목 목록 |
 | 한국투자 `kis` | 현재가, 호가 | 현재가, 호가 |
 | LS `ls` | 없음 | 현재가 |
 | DB `db` | 없음 | 현재가, 호가 |
@@ -149,7 +152,7 @@ def load_credentials(ending):
     return kt.Credentials(*keys)
 
 
-def open_kiwoom(ending, allow_account=False):
+def open_kiwoom(ending, allow_account=False, allow_orders=False):
     credentials = load_credentials(ending)
     engine = BrokerEngine(environment="paper")
     engine.add_broker(
@@ -157,6 +160,7 @@ def open_kiwoom(ending, allow_account=False):
         allow_network=True,        # 실제 통신을 허용합니다. 기본값은 차단입니다.
         accept_unverified=True,    # 아직 검증 중인 기능임을 알고 씁니다.
         allow_account=allow_account,  # 잔고 조회를 허용합니다. 기본값은 차단입니다.
+        allow_orders=allow_orders,    # 모의 주문을 허용합니다. 기본값은 차단입니다.
     )
     return engine
 ```
@@ -315,11 +319,13 @@ with open_kiwoom("1234") as engine:
 | `PermissionDenied` | 등록하지 않은 IP에서 접속 | 증권사에 등록한 공인 IP 확인 |
 | `RateLimitExceeded` | 요청이 너무 잦음 | 간격을 늘림 |
 | `ResponseSchemaError` | 응답을 믿을 수 없음, 없는 종목 | 종목코드와 [10번](#10-데이터를-쓸-때-알아둘-점) 확인 |
-| `IncompleteAccountData` | 보유 종목이 한 페이지를 넘음 | 이 버전에서는 조회할 수 없음 |
+| `OrderOutcomeUnknown` | 주문을 보냈지만 접수됐는지 모름 | **다시 보내지 말고** [14번](#14-모의-주문)대로 확인 |
+| `BrokerRejected` | 증권사가 거절함 | `error.detail`의 코드 확인 |
+| `IncompleteAccountData` | 보유 종목이나 주문이 한 페이지를 넘음 | 이 버전에서는 조회할 수 없음 |
 | `IncompleteMarketData` | 요청한 기간의 일봉이 다 오지 않음 | 거래정지, 상장일, 기간 확인 |
 | `TransportError` | 인터넷 연결 문제, 시간 초과 | 연결 확인 |
 
-키나 IP가 잘못됐을 때 `code`가 `token_response_invalid_or_unverified`로만 나올 수도
+키나 IP가 잘못되면 대개 `code`에 원인이 나오지만, `token_response_invalid_or_unverified`로만 나올 수도
 있습니다. 이때는 키, 환경, 등록한 IP를 차례로 확인하세요. [점검 도구](paper-smoke.md)를
 한 번 실행하면 `native=2[8030]`처럼 증권사 코드까지 볼 수 있습니다.
 
@@ -395,13 +401,111 @@ with open_kiwoom("1234", allow_account=True) as engine:
 
 - 계좌번호는 넣지 않습니다. 키움은 키를 발급한 계좌를 조회합니다.
 - 금액과 수량은 키움이 보낸 값 그대로입니다. 보내지 않은 값은 0이 아니라 `None`입니다.
+  다만 예수금, 종목코드, 보유 수량이 없으면 `ResponseSchemaError`를 냅니다.
 - 팔 수 있는 수량은 `quantity`가 아니라 `sellable_quantity`입니다.
-- `broker_symbol`은 키움이 보낸 원래 코드(`A005930`)이고, `symbol`은 시세 조회에 쓰는
-  여섯 자리 코드입니다. 모르는 형식이면 `symbol`이 `None`입니다.
+- `broker_symbol`은 키움이 보낸 원래 코드(`A005930`)이고, `symbol`은 시세 조회와 주문에 쓰는
+  여섯 자리 코드입니다. `0101N0`처럼 영문이 섞인 코드도 있습니다. 모르는 형식이면 `symbol`이 `None`입니다.
 - 같은 종목이 여러 줄로 올 수 있습니다. 합치지 않고 받은 대로 줍니다.
 - 보유 종목이 많아 다음 페이지가 있으면 일부만 주지 않고 `IncompleteAccountData`를 냅니다.
 - 객체를 통째로 `print`하면 금액이 보이지 않습니다. 로그에 실수로 남는 것을 막기 위해서이며,
   필요한 값은 예제처럼 하나씩 꺼내 쓰세요.
+
+## 13. 분봉과 종목 목록
+
+```python
+import time
+from datetime import datetime, timedelta, timezone
+
+from common import open_kiwoom
+
+KST = timezone(timedelta(hours=9))
+
+with open_kiwoom("1234") as engine:
+    for bar in engine.fetch_minute_ohlcv("kiwoom", "005930", 5, limit=3):
+        start = datetime.fromtimestamp(bar.timestamp / 1000, KST)
+        print(f"{start:%m-%d %H:%M}", bar.open, bar.high, bar.low, bar.close, bar.volume)
+
+    time.sleep(0.5)
+    markets = engine.load_markets("kiwoom", market="KOSPI")
+    print("ETF", sum(row.security_type == "ETF" for row in markets), "개")
+```
+
+**분봉**
+- 간격은 1, 3, 5, 10, 15, 30, 45, 60분입니다. 가장 최근 한 페이지(확인했을 때 900개)를
+  오래된 순서로 줍니다. 더 과거는 `until_date="2026-12-18"`처럼 마지막 날짜를 지정합니다.
+- 정규장이 끝난 뒤의 거래도 들어 있습니다. 그래서 분봉 거래량의 합은 일봉 거래량과 다릅니다.
+  필요하면 09:00부터 15:30까지만 골라 쓰세요.
+- 거래가 없던 시간의 봉은 빠져 있습니다. 가장 최근 봉은 아직 끝나지 않았을 수 있습니다.
+
+**종목 목록**
+- `market`은 `KOSPI`나 `KOSDAQ`입니다. 한 번 받으면 24시간 동안 다시 요청하지 않습니다.
+- 키움은 보통주와 우선주를 구분해 주지 않습니다. 이런 종목의 `security_type`은 `None`이고,
+  키움이 붙인 구분은 `type_label`에 있습니다.
+
+## 14. 모의 주문
+
+키움 **모의 계좌**에 주문을 냅니다. 아직 실제 모의 서버에서 확인하지 않은 기능입니다.
+`allow_account=True`와 `allow_orders=True`를 둘 다 넣어야 하고, 실전 주문은 막혀 있습니다.
+
+아래 예제는 가장 높은 매수 호가에 1주를 주문하고, 남아 있으면 취소합니다.
+
+```python
+import time
+
+import ktradelink as kt
+from common import open_kiwoom
+
+SYMBOL = "005930"
+QUANTITY = 1
+
+with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
+    price = engine.fetch_order_book("kiwoom", SYMBOL).bids[0].price
+    try:
+        order = engine.create_order(
+            "kiwoom", SYMBOL, "buy", QUANTITY, order_type="limit", price=price,
+        )
+        print("접수", order.order_id)
+
+        time.sleep(1)
+        rows = [row for row in engine.fetch_open_orders("kiwoom", SYMBOL)
+                if row.order_id == order.order_id]
+        # 내 주문이 정확히 한 줄이고 내용도 맞을 때만, 한 번 취소합니다.
+        if (len(rows) == 1 and rows[0].symbol == SYMBOL and rows[0].side == "buy"
+                and rows[0].quantity in (None, QUANTITY) and rows[0].price in (None, price)
+                and 1 <= rows[0].remaining <= QUANTITY):
+            engine.cancel_order("kiwoom", order.order_id, SYMBOL, rows[0].remaining)
+            print("취소 접수", rows[0].remaining, "주")
+        elif rows:
+            print("미체결 내용이 주문과 다릅니다. 증권사 화면에서 확인하세요.")
+
+        time.sleep(1)
+        fills = [fill for fill in engine.fetch_fills("kiwoom", SYMBOL)
+                 if fill.order_id == order.order_id]
+        for fill in fills:
+            print("체결", fill.quantity, "주", fill.price)
+        if not rows and not fills:
+            print("미체결에도 체결에도 없습니다. 증권사 화면에서 확인하세요.")
+    except kt.OrderOutcomeUnknown:
+        print("접수됐을 수도 있습니다. 다시 보내지 말고 미체결과 체결을 확인하세요.")
+    except kt.BrokerRejected as error:
+        print("거절", error.reason, error.detail)
+```
+
+- **접수는 체결이 아닙니다.** 체결됐는지는 `fetch_fills`와 잔고로 확인하세요.
+- **`OrderOutcomeUnknown`이 나오면 같은 주문을 다시 보내지 마세요.** 이미 접수됐을 수 있어
+  두 번 주문될 수 있습니다. `fetch_open_orders`와 `fetch_fills`를 먼저 보세요.
+  주문 도중 프로그램이 꺼졌을 때도 마찬가지입니다.
+- KTradeLink는 주문을 자동으로 다시 보내지 않습니다.
+- 시장가는 `order_type="market"`이고 `price`를 넣지 않습니다. 파는 주문은 `"sell"`입니다.
+- 가격은 원 단위 정수입니다. 호가 단위가 맞는지는 검사하지 않으므로, 맞지 않으면 키움이 거절합니다.
+- 정정은 `amend_order("kiwoom", 주문번호, 종목, 수량, price=새가격)`입니다. 정정하면 **새 주문번호**가
+  나오니 다음 정정이나 취소에는 새 번호를 쓰세요.
+- 주문번호는 앞의 0까지 그대로 쓰는 일곱 자리 문자열입니다. 자릿수가 다르면 보내지 않고
+  `invalid_order_id`를 냅니다.
+- 같은 주문이 여러 줄로 오거나 내용이 다르면 예제처럼 취소하지 말고 직접 확인하세요.
+- 장이 끝난 뒤에는 `broker_paper_market_closed`로 거절됩니다.
+- 체결 한 줄이 체결 한 번인지 주문 전체의 합계인지는 키움 문서에 없습니다. 더하기 전에
+  직접 확인하세요.
 
 ## 더 보기
 

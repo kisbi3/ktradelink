@@ -17,6 +17,7 @@ _KINDS = {
     errors.InvalidSymbol: "symbol",
     errors.InvalidVenue: "venue",
     errors.NetworkDisabled: "network_disabled",
+    errors.OrderOutcomeUnknown: "order_unknown",
     errors.PermissionDenied: "permission",
     errors.RateLimitExceeded: "throttled",
     errors.ResponseSchemaError: "schema",
@@ -52,6 +53,16 @@ _REASONS = (
     "daily_more_pages_indicated", "daily_coverage_unproven", "daily_bar_on_closure",
     "account_access_not_enabled", "account_route_not_enabled", "account_more_pages_indicated",
     "account_continuation_invalid", "broker_method_not_enabled",
+    "alphanumeric_symbol_not_evidenced_for_broker", "client_closed", "engine_closed",
+    "network_not_enabled", "daily_api_id_mismatch", "daily_continuation_invalid",
+    "daily_page_dates_invalid", "daily_page_invalid", "daily_provenance_mismatch",
+    "daily_route_not_enabled", "invalid_daily_interval_or_limit", "invalid_daily_options",
+    "invalid_market_options", "market_list_not_enabled", "market_more_pages_indicated",
+    "invalid_minute_options", "minute_route_not_enabled",
+    "broker_paper_market_closed", "order_access_not_enabled", "order_route_not_enabled",
+    "order_refused_by_broker", "order_answer_contradictory", "order_result_unavailable",
+    "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
+    "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",
 )
 
 
@@ -78,7 +89,7 @@ def diagnose(error: Exception) -> Diagnostic:
         return Diagnostic("unexpected", "unknown", "unknown", None)
     return Diagnostic(
         _KINDS[type(error)],
-        stage if type(stage) is str and stage in ("token", "quote") else "request",
+        stage if type(stage) is str and stage in ("token", "quote", "order") else "request",
         delivery.value if type(delivery) is errors.DeliveryState else "unknown",
         reason if type(reason) is str and reason in _REASONS else None,
     )
@@ -117,6 +128,8 @@ _ACTIONS = {
     "http_rate_limited": "check_request_budget",
     "broker_rate_limit_exceeded": "check_request_budget",
     "native_decoder_unavailable": "check_native_install",
+    "broker_paper_market_closed": "check_market_hours",
+    "order_refused_by_broker": "check_order_details",
 }
 
 
@@ -124,6 +137,8 @@ def recovery_hint(report: Diagnostic) -> str:
     """A fixed action code for an operator. Never retry or echo upstream text."""
     if type(report) is not Diagnostic:
         return "review_failure"
+    if report.category == "order_unknown":
+        return "check_open_orders_and_fills"
     if type(report.delivery) is not str or report.delivery not in ("not_sent", "response_received"):
         return "verify_delivery_before_retry"
     if type(report.code) is str and report.code in _ACTIONS:

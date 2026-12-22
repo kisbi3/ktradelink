@@ -121,7 +121,10 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
   until=..., adjustment="adjusted")`로 요청합니다. 양쪽 경계는 UTC 밀리초입니다.
 - [키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)는 `fetch_balance("kiwoom")`와
   `fetch_positions("kiwoom")`로 읽습니다. `add_broker`에 `allow_account=True`가 필요합니다.
-- [토스 종목 목록](market-data-controls.md)은 `load_markets("toss", market="KOSPI")`
+- [키움 모의 주문](guide.ko.md#14-모의-주문)은 `create_order`, `amend_order`, `cancel_order`로
+  보내고 `fetch_open_orders`, `fetch_fills`로 확인합니다. `allow_orders=True`도 필요합니다.
+- [키움 분봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`로 읽습니다.
+- [토스와 키움 종목 목록](market-data-controls.md)은 `load_markets("toss", market="KOSPI")`
   또는 `market="KOSDAQ"`으로 구분합니다.
 
 DB 실전 설정의 두 확인 옵션과 메리츠 단말 정보는 [기존 단일 클라이언트

@@ -73,6 +73,8 @@ async def ordered_quotes(engine):
   시점이 같다고 가정하지 마세요.
 - `await engine.fetch_ohlcv(...)`와 `await engine.load_markets(...)`도
   [동기 엔진의 조회 조건](broker-engine.ko.md)을 따릅니다.
+- 키움 모의 주문도 같은 이름으로 `await`합니다. **코루틴을 취소해도 주문은 취소되지
+  않습니다.** 타임아웃이나 취소 뒤에는 `fetch_open_orders`와 `fetch_fills`로 확인하세요.
 
 ## 동시 작업 한도와 취소
 

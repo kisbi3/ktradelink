@@ -21,7 +21,8 @@ can identify a token, throttle or business rejection (ADR 0026).
 Under ADR 0017, pinned KIS and Kiwoom
 HTTP-200 body codes also map to ``RateLimitExceeded``, ``AuthenticationError``
 and ``UnsupportedCapability`` using static library reasons only; unmapped
-codes stay ``BrokerRejected`` and raw upstream messages are never exposed.
+codes stay ``BrokerRejected``. Raw upstream messages are never exposed. A refused
+Kiwoom account or order request carries its short numeric codes in ``detail``.
 """
 
 from enum import Enum
@@ -39,6 +40,7 @@ __all__ = [
     "InvalidVenue",
     "KTradeLinkError",
     "NetworkDisabled",
+    "OrderOutcomeUnknown",
     "PermissionDenied",
     "RateLimitExceeded",
     "ResponseSchemaError",
@@ -55,7 +57,7 @@ class DeliveryState(Enum):
     RESPONSE_RECEIVED = "response_received"
 
 
-_STAGES = (None, "token", "quote")
+_STAGES = (None, "token", "quote", "order")
 
 
 def _rebuild(cls, reason, delivery, stage, detail):
@@ -65,8 +67,9 @@ def _rebuild(cls, reason, delivery, stage, detail):
 class KTradeLinkError(Exception):
     """Base class. ``reason``/``stage``/``detail`` are static library strings.
 
-    ``detail`` is set only for a native decoder rejection and then holds the
-    decoder's static ``"<field>: <Kind>"`` text, never a value.
+    ``detail`` holds a decoder's static ``"<field>: <Kind>"`` text, never a
+    value. For a refused Kiwoom account or order request it holds only the
+    broker's short numeric codes (ADR 0035).
     """
 
     def __init__(self, reason: str, *, delivery: DeliveryState = DeliveryState.NOT_SENT,
@@ -76,7 +79,7 @@ class KTradeLinkError(Exception):
         if type(delivery) is not DeliveryState:
             raise TypeError("delivery must be a DeliveryState")
         if stage not in _STAGES:
-            raise TypeError("stage must be None, 'token' or 'quote'")
+            raise TypeError("stage must be None, 'token', 'quote' or 'order'")
         if detail is not None and type(detail) is not str:
             raise TypeError("detail must be a str or None")
         self.reason = reason
@@ -111,7 +114,16 @@ class InvalidParameter(KTradeLinkError):
 
 
 class IncompleteAccountData(KTradeLinkError):
-    """The broker indicated more holdings than the single page that was read."""
+    """The broker indicated more rows than the single page that was read."""
+
+
+class OrderOutcomeUnknown(KTradeLinkError):
+    """An order instruction was written, but nothing proves what became of it.
+
+    The broker may have accepted it. **Never send it again** before checking
+    ``fetch_open_orders`` and ``fetch_fills``. This covers timeouts, lost or
+    unreadable answers and every HTTP error status.
+    """
 
 
 class IncompleteMarketData(KTradeLinkError):
@@ -156,7 +168,8 @@ class TransportError(KTradeLinkError):
 class BrokerRejected(KTradeLinkError):
     """HTTP 200 whose body carries an unmapped non-success broker status (ADR 0017).
 
-    Unmapped broker codes and upstream messages are never exposed.
+    Upstream messages are never exposed. Only a refused Kiwoom account or
+    order request shows its numeric codes, in ``detail``.
     """
 
 

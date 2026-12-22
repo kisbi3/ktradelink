@@ -14,6 +14,8 @@ def _policy(broker: str, environment: str, purpose: str, path: str) -> tuple[str
         return "token", {"kis": 60_000, "db": 60_000, "toss": 200}.get(broker, 1_000)
     if broker == "toss" and path == "/api/v1/stocks/all":
         return "stocks", 1_000
+    if broker == "kiwoom" and path == "/api/dostk/ordr":
+        return "order", 334  # An order must not be refused because a quote was just read.
     if broker == "db" and path == "/api/v1/quote/kr-stock/inquiry/orderbook":
         return "hoga", 334
     if broker == "kis" and environment == "paper":
@@ -58,7 +60,8 @@ class SharedRequestBudget:
         from multiprocessing import get_context
 
         context = get_context("spawn")
-        extra_groups: dict[str, tuple[str, ...]] = {"db": ("hoga",), "toss": ("stocks",)}
+        extra_groups: dict[str, tuple[str, ...]] = {
+            "db": ("hoga",), "toss": ("stocks",), "kiwoom": ("order",)}
         self._slots = {
             (broker, environment, group): (context.Lock(), context.RawValue("q", 0))
             for broker in _QUOTE_MS

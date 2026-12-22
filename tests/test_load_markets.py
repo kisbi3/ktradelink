@@ -38,7 +38,8 @@ def test_capabilities_and_disabled_gates(monkeypatch):
     for broker in ("kis", "ls", "kiwoom", "db", "meritz", "toss"):
         rows = [c for c in kt.capabilities(broker) if c.method == "load_markets"]
         assert [c.state for c in rows] == [
-            "documented_candidate" if broker == "toss" else "unsupported", "unsupported"
+            "documented_candidate" if broker in ("toss", "kiwoom") else "unsupported",
+            "documented_candidate" if broker == "kiwoom" else "unsupported",
         ]
     with pytest.raises(kt.UnsupportedCapability):
         client("ls").load_markets(market="KOSPI")

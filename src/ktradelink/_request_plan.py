@@ -90,9 +90,10 @@ _SYMBOL_CHARS = _DIGITS | frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 # ADR 0016: brokers whose publisher evidence shows six-character alphanumeric
 # short codes (docs/brokers/symbol-master-evidence-2026-11-05.md section 8.3):
 # KIS and Meritz master-file observation, a DB JCODES example, Toss's
-# documented KrSymbol. Kiwoom and LS documents neither show nor exclude them,
-# so they stay digit-only. None of this is gateway-verified.
-_ALPHANUMERIC_SYMBOL_BROKERS = frozenset({"kis", "db", "toss", "meritz"})
+# documented KrSymbol. Kiwoom: its paper stock list, ticker and book on
+# 2026-12-22 (ADR 0036). LS documents neither show nor exclude them, so it
+# stays digit-only.
+_ALPHANUMERIC_SYMBOL_BROKERS = frozenset({"kis", "kiwoom", "db", "toss", "meritz"})
 
 
 def _is_public_symbol(symbol: object) -> bool:

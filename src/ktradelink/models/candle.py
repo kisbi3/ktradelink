@@ -98,3 +98,25 @@ class Candle:
             self.adjustment, self.session, tuple(sorted(self.info.items())),
             self.complete, self.source_timestamp, self.retrieved_at, self.scope_description,
         ))
+
+
+@dataclass(frozen=True, slots=True)
+class MinuteCandle:
+    """One minute-based bar exactly as reported. No gap is filled or removed.
+
+    ``timestamp`` is the bar's label as UTC milliseconds. One observed paper
+    read showed start times. Bars outside the regular session can be
+    included, minutes can be missing and the newest bar can be unfinished.
+    """
+
+    symbol: str
+    venue: str
+    broker: str
+    minutes: int
+    timestamp: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int | None
+    adjustment: str

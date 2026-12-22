@@ -5,6 +5,8 @@
   live- or paper-verified. Merging this authorises no broker call,
   credential use, account access or order.
 - Base: `main` `a5d2639e1b555b54c7a96652432cc2c3bf141fb7`.
+- Item 4 is replaced for Kiwoom by
+  [ADR 0036](0036-kiwoom-minutes-listings-symbols.md) (2026-12-22).
 - Related: Issue #17. Maintainer decision on gate G-I1 ("①로 하자": widen to
   six ASCII upper-alphanumerics). Supersedes the six-digit symbol sentence
   in ADR 0013 decision item 1 and in

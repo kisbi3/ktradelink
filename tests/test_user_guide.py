@@ -12,14 +12,18 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import ktradelink as kt
 from ktradelink._krx_calendar import known_closure
 from tests.test_account_reads import CASH, ROW, holdings
+from tests.test_kiwoom_bundle import BAR, CHANGED, FILL, LISTED, OK, OPEN
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
                     re.MULTILINE | re.DOTALL)
+MINE = {**OPEN, "stk_cd": "A005930", "ord_qty": "1", "oso_qty": "1",
+        "ord_pric": "+000070000"}
 KST = clock.timezone(clock.timedelta(hours=9))
 NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
 SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
@@ -48,6 +52,7 @@ def _daily(base):
 def run(monkeypatch, tmp_path, capsys):
     pytest.importorskip("_ktradelink_native")
     calls = []
+    open_rows = [MINE]
 
     def connect(host, **_options):
         assert host == "mockapi.kiwoom.com"
@@ -68,6 +73,12 @@ def run(monkeypatch, tmp_path, capsys):
                 "ka11081": lambda: _daily(sent["base_dt"]),
                 "kt00001": lambda: CASH,
                 "kt00018": lambda: holdings(ROW),
+                "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
+                "ka10099": lambda: {**OK, "list": [LISTED]},
+                "kt10000": lambda: {**OK, "ord_no": OPEN["ord_no"]},
+                "kt10003": lambda: CHANGED,
+                "ka10075": lambda: {**OK, "oso": open_rows},
+                "ka10076": lambda: {**OK, "cntr": [{**FILL, "ord_no": OPEN["ord_no"]}] if open_rows else []},
             }[api]()
             response = conn.getresponse.return_value
             response.status, response.length = 200, None
@@ -108,15 +119,50 @@ def run(monkeypatch, tmp_path, capsys):
         return output.out.splitlines(), calls, bool(shown)
 
     execute.keys = keys
+    execute.open_rows = open_rows
     yield execute
     sys.modules.pop("common", None)
 
 
 TOKEN = ("au10001", None)
+CHECK = "증권사 화면에서 확인하세요."
+
+
+@pytest.mark.parametrize("rows,said", [
+    ([MINE, MINE], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "io_tp_nm": "-매도"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "io_tp_nm": "+-매수"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_qty": "5"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_pric": "-000000900"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_pric": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "io_tp_nm": "매수정정"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "oso_qty": "3"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "oso_qty": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([], f"미체결에도 체결에도 없습니다. {CHECK}"),
+])
+def test_order_example_never_cancels_on_doubt(run, rows, said):
+    run.open_rows[:] = rows
+    output, calls, stopped = run(9)
+    assert not stopped and said in output
+    assert [api for api, _ in calls] == ["au10001", "ka10004", "kt10000", "ka10075", "ka10076"]
+
+
+@pytest.mark.parametrize("row", [MINE, {**MINE, "ord_qty": "", "ord_pric": ""}])
+def test_order_example_cancels_a_matching_order_once(run, row):
+    run.open_rows[:] = [row]
+    output, calls, stopped = run(9)
+    assert not stopped and "취소 접수 1 주" in output
+    assert [api for api, _ in calls].count("kt10003") == 1
+
+
+def test_order_example_stops_at_another_symbol(run):
+    run.open_rows[:] = [{**MINE, "stk_cd": "0101N0"}]
+    with pytest.raises(kt.ResponseSchemaError, match="SymbolMismatch"):
+        run(9)
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 8
+    assert len(BLOCKS) == 10
 
 
 @pytest.mark.parametrize("index,expected", [
@@ -127,6 +173,8 @@ def test_guide_has_only_the_tested_examples():
     (5, [("ka11081", "005930")]),
     (6, [("ka10001", "005930")]),
     (7, [("kt00001", None), ("kt00018", None)]),
+    (8, [("ka10080", "005930"), ("ka10099", None)]),
+    (9, [(api, "005930") for api in ("ka10004", "kt10000", "ka10075", "kt10003", "ka10076")]),
 ])
 def test_guide_example_runs_with_one_token(run, index, expected):
     output, calls, stopped = run(index)
@@ -138,6 +186,10 @@ def test_guide_example_runs_with_one_token(run, index, expected):
         assert output == ["단기 상승"]
     if index == 7:
         assert output[0] == "예수금 17534 D+2 12550" and output[2] == "005930 가상전자 3 주"
+    if index == 8:
+        assert output == ["12-22 09:05 100 110 90 105 7", "ETF 1 개"]
+    if index == 9:
+        assert output == ["접수 0000069", "취소 접수 1 주", "체결 1 주 910"]
 
 
 def _link(kind, make):

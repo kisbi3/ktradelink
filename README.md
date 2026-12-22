@@ -6,20 +6,21 @@ KTradeLink is an open-source, Python-native project to provide one consistent
 interface to the Open APIs of Korean securities brokers. It takes inspiration
 from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 
-> **Pre-alpha.** Four experimental market-data methods are available through
+> **Pre-alpha.** Five experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
 > covers KIS, Kiwoom and DB on KRX, plus explicit Toss composite books.
-> [`load_markets`](docs/usage/market-data-controls.md) provides active Toss
+> [`load_markets`](docs/usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
-> covers bounded adjusted daily candles for Kiwoom. All four are
+> covers bounded adjusted daily candles for Kiwoom, and
+> [`fetch_minute_ohlcv`](docs/usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
 > evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md).
 > Every live gateway and all other brokers remain unverified. Network access is
-> off by default. `fetch_balance` and `fetch_positions` read a
-> [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) after a
-> separate opt-in and are tested with mocked HTTPS only. No live account,
-> order or streaming operations exist.
+> off by default. Two more opt-ins enable reading a
+> [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) and sending it
+> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md). Both are tested with mocked
+> HTTPS only. No live account, live order or streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.

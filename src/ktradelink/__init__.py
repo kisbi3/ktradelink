@@ -2,13 +2,14 @@
 
 Experimental KRX candidates include ``fetch_ticker`` for KIS, Kiwoom, LS,
 DB, Toss and Meritz, ``fetch_order_book`` for KIS, Kiwoom and DB, and bounded adjusted
-``fetch_ohlcv`` for Kiwoom. Toss adds explicit composite depth and board listings.
+``fetch_ohlcv`` for Kiwoom, which also has minute bars. Toss and Kiwoom list
+boards and Toss adds explicit composite depth.
 Tests use synthetic inputs and mocked HTTPS. The separate simulation module
 replays local data with no credential or network path.
 Live and paper gateways remain unverified.
-Network access is off by default. ``fetch_balance`` and ``fetch_positions``
-read a Kiwoom paper account after a separate opt-in. There are no live account,
-order or streaming operations.
+Network access is off by default. A Kiwoom paper account can be read, and paper
+orders sent, after two separate opt-ins. There are no live account, live order
+or streaming operations.
 """
 
 from ktradelink._public_client import (
@@ -31,6 +32,7 @@ from ktradelink.errors import (
     InvalidVenue,
     KTradeLinkError,
     NetworkDisabled,
+    OrderOutcomeUnknown,
     PermissionDenied,
     RateLimitExceeded,
     ResponseSchemaError,
@@ -56,6 +58,7 @@ __all__ = [
     "InvalidVenue",
     "KTradeLinkError",
     "NetworkDisabled",
+    "OrderOutcomeUnknown",
     "PermissionDenied",
     "RateLimitExceeded",
     "ResponseSchemaError",

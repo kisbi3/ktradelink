@@ -168,12 +168,12 @@ def test_bad_or_injected_symbol_rejected_without_reflection(
     assert "token=abc" not in str(exc.value)
 
 
-@pytest.mark.parametrize("broker", ["kiwoom", "ls"])
+@pytest.mark.parametrize("broker", ["ls"])
 @pytest.mark.parametrize("symbol", ["0000D0", "0101N0", "00593A", "ABCDEF"])
 def test_alphanumeric_symbol_is_not_planned_without_broker_evidence(
     broker: str, symbol: str
 ) -> None:
-    # ADR 0016: Kiwoom and LS documents neither show nor exclude such codes.
+    # ADR 0016: LS documents neither show nor exclude such codes.
     with pytest.raises(QuotePlanUnavailable, match="Symbol"):
         plan_ticker_request(broker, symbol, venue="KRX", environment="live")
 
@@ -181,6 +181,7 @@ def test_alphanumeric_symbol_is_not_planned_without_broker_evidence(
 ALPHANUMERIC_SYMBOL_IN_REQUEST = {
     "kis": lambda plan: plan.query == (("FID_COND_MRKT_DIV_CODE", "J"),
                                        ("FID_INPUT_ISCD", plan.symbol)),
+    "kiwoom": lambda plan: json.loads(plan.json_body) == {"stk_cd": plan.symbol},
     "db": lambda plan: json.loads(plan.json_body) == {
         "In": {"InputCondMrktDivCode": "J", "InputIscd1": plan.symbol}},
     "toss": lambda plan: plan.query == (("symbols", plan.symbol),),
@@ -194,7 +195,7 @@ def test_alphanumeric_symbol_is_planned_verbatim_where_evidenced(
     broker: str, symbol: str
 ) -> None:
     # ADR 0016: KIS/Meritz master observation, DB example, Toss documented.
-    # Gateway acceptance of an alphanumeric code is NOT verified.
+    # ADR 0036: Kiwoom paper reads. Other gateways are NOT verified.
     plan = plan_ticker_request(broker, symbol, venue="KRX", environment="live")
     assert plan.symbol == symbol
     assert ALPHANUMERIC_SYMBOL_IN_REQUEST[broker](plan)

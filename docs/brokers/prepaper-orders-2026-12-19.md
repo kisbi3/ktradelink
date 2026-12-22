@@ -5,6 +5,8 @@ contracts only. The module contains no order sender, payload builder,
 account access, matching, balance calculations, automatic retry or storage.
 Neither gateway environment has been verified. [ADR 0001](../decisions/0001-scope-and-architecture.md)
 requires a dedicated safety review before any future routing.
+The separate Kiwoom paper order methods are described in
+[ADR 0035](../decisions/0035-kiwoom-paper-orders.md). They do not use these contracts.
 
 ## Local descriptions
 

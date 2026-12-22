@@ -22,9 +22,11 @@ class RequestFailure:
     reason: str
     stage: str | None = None
     delivery: DeliveryState = DeliveryState.NOT_SENT
+    detail: str | None = None
 
     def exception(self) -> KTradeLinkError:
-        return self.error_cls(self.reason, stage=self.stage, delivery=self.delivery)
+        return self.error_cls(self.reason, stage=self.stage, delivery=self.delivery,
+                              detail=self.detail)
 
 
 class TransportFailure(Enum):

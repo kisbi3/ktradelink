@@ -57,6 +57,9 @@ The offline projections from [ADR 0029](0029-offline-account-and-order-interface
 They serve KIS and Kiwoom fixtures, reject other symbol formats and have no
 transport.
 
+[ADR 0035](0035-kiwoom-paper-orders.md) later added order lookups, numeric refusal codes in `detail`
+and paper orders.
+
 ## Not established
 
 - Neither API has been called on the paper gateway. Whether paper accounts support them is

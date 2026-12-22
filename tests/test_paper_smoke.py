@@ -176,7 +176,7 @@ def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, of
         kis_expiry_timezone=None if offset is None else timezone(timedelta(minutes=offset)),
         allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000, request_budget=None,
         db_production_key_acknowledged=False, db_no_prior_token_acknowledged=False,
-        allow_account=False,
+        allow_account=False, allow_orders=False,
     )
     client.fetch_ticker.assert_called_once_with("005930", venue="KRX", params=None)
     client.close.assert_called_once_with()
@@ -368,7 +368,7 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
     ("kiwoom", "quote", 200, {"return_code": 3, "return_msg": "PRIVATE[8005:PRIVATE]"},
      "broker_token_rejected", "3[8005]"),
     ("kiwoom", "token", 200, {"return_code": 3, "return_msg": "[8001:PRIVATE]"},
-     "token_response_invalid_or_unverified", "3[8001]"),
+     "broker_credentials_rejected", "3[8001]"),
     ("kiwoom", "token", 200, {"return_code": 2, "return_msg": "PRIVATE[8030:PRIVATE]"},
      "broker_environment_mismatch", "2[8030]"),
     ("kiwoom", "quote", 500, {"return_code": "3", "return_msg": "[8030:PRIVATE]"},

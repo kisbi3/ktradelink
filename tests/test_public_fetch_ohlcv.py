@@ -82,7 +82,7 @@ def test_discovery_keeps_every_other_broker_blocked(https):
 
 
 @pytest.mark.parametrize(("change", "error"), [
-    ({"symbol": "005930_NX"}, kt.InvalidSymbol), ({"symbol": "0101N0"}, kt.UnsupportedCapability),
+    ({"symbol": "005930_NX"}, kt.InvalidSymbol), ({"symbol": "0101n0"}, kt.InvalidSymbol),
     ({"venue": "NXT"}, kt.UnsupportedCapability), ({"venue": "krx"}, kt.InvalidVenue),
     ({"venue": "BROKER_COMPOSITE"}, kt.UnsupportedCapability),
     ({"timeframe": "1m"}, kt.UnsupportedCapability), ({"session": "all"}, kt.UnsupportedCapability),
