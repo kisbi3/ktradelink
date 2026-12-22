@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import timezone
 from decimal import Decimal
 from os import getpid
-from time import monotonic_ns
+from time import monotonic_ns, sleep
 from typing import Literal, cast, overload
 
 from ktradelink import _https_transport as _transport
@@ -91,13 +91,16 @@ from ktradelink._request_plan import (
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
 from ktradelink._us_equity import (
+    ANY_US,
     BOOK_DEPTH,
+    FIND_VENUE,
     US_BROKERS,
     UsPlan,
     decode_us,
     is_us_symbol,
     plan_us,
     select_us_daily,
+    us_lookups,
 )
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
@@ -144,7 +147,7 @@ UNSUPPORTED = "unsupported"
 # lifetime left is not reused, so it does not expire while a quote is in flight.
 TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
-_SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE", "NASDAQ", "NYSE", "AMEX")
+_SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE", "NASDAQ", "NYSE", "AMEX", ANY_US)
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
 
 
@@ -639,7 +642,8 @@ class BrokerClient:
                  "_transport", "_deadline_ms", "_network", "_account", "_orders",
                  "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_owner_pid", "_token_lock", "_state_lock", "_clearing", "_cleared", "_decoder_ready",
-                 "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
+                 "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock",
+                 "_us_listings")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
@@ -680,6 +684,7 @@ class BrokerClient:
         self._state_lock = self._provider._lock
         self._cache = InMemoryTokenCache(bound_elapsed=True, client_provider=self._provider)
         self._market_cache: dict[str, tuple[int, tuple[Market, ...]]] = {}
+        self._us_listings: dict[str, tuple[int, str, str]] = {}
 
     @property
     def broker(self) -> str:
@@ -739,6 +744,7 @@ class BrokerClient:
             try:
                 self._clearing = True
                 self._market_cache = {}
+                self._us_listings = {}
                 try:
                     self._provider.clear(self._identity)
                 finally:
@@ -800,14 +806,16 @@ class BrokerClient:
                      params: Mapping[str, object] | None = None) -> Ticker:
         """Current quote for one six-character KRX stock code, as a ``Ticker``.
 
-        Kiwoom and Meritz also read US shares in dollars: ``fetch_ticker("NVDA", venue="NASDAQ")``,
-        with ``"NYSE"`` and ``"AMEX"`` as the other exchanges.
+        Kiwoom and Meritz also read US shares in dollars: ``fetch_ticker("NVDA", venue="US")``.
+        The first call for a symbol then finds its exchange with up to three
+        more requests and remembers it for 24 hours. ``BRK.B`` works on both.
+        ``"NASDAQ"``, ``"NYSE"`` and ``"AMEX"`` send symbol and exchange as given.
 
         Sends at most one token request (only when no reusable token is
         cached) and one quote request. Never retries. ``params`` must be
         ``None`` or empty. ``retrieved_at``/``timestamp`` are ``None``.
         """
-        if type(venue) is str and venue in US_VENUES:
+        if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
             return cast(Ticker, self._us_quote("fetch_ticker", symbol, venue, params))
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, params)
@@ -827,9 +835,9 @@ class BrokerClient:
 
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
-        Kiwoom and Meritz also read ten US ranks with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
+        Kiwoom and Meritz also read ten US ranks with ``venue="US"`` or an exchange.
         """
-        if type(venue) is str and venue in US_VENUES:
+        if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
             if limit is not None and (type(limit) is not int or not 1 <= limit <= BOOK_DEPTH):
                 raise InvalidParameter("order_book_limit_out_of_range")
             return cast(OrderBook, self._us_quote("fetch_order_book", symbol, venue, params,
@@ -867,11 +875,11 @@ class BrokerClient:
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
 
-        Kiwoom and Meritz also read US shares with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
+        Kiwoom and Meritz also read US shares with ``venue="US"`` or an exchange.
         Labels are then New York midnight, only ``session="extended"`` is
         accepted, and missing days are not detected: there is no US calendar.
         """
-        if type(venue) is str and venue in US_VENUES:
+        if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
             if self._broker in US_BROKERS and (timeframe, adjustment, session) != (
                     "1d", "adjusted", "extended"):
                 raise UnsupportedCapability("daily_route_not_enabled")
@@ -949,9 +957,11 @@ class BrokerClient:
         if not is_us_symbol(symbol):
             raise InvalidSymbol("invalid_us_symbol")
         _check_params(params)
+        asked = cast(str, symbol)
         try:
-            plan = plan_us(self._broker, self._environment, method, cast(str, symbol), venue,
-                           **window)
+            # With "US" the exchange is not known yet. Any one checks the arguments.
+            plan = plan_us(self._broker, self._environment, method, asked,
+                           "NASDAQ" if venue == ANY_US else venue, **window)
         except QuotePlanUnavailable:
             invalid = True
         else:
@@ -962,8 +972,47 @@ class BrokerClient:
             self._require_open()
             return ()
         self._require_network()
+        if venue == ANY_US:
+            with self._state_lock:
+                expires, *known = self._us_listings.get(asked, (0,))
+            looked_up = monotonic_ns() >= expires
+            sent, exchange = self._find_us_listing(asked, end) if looked_up else known
+            plan = cast(UsPlan, plan_us(self._broker, self._environment, method, sent, exchange,
+                                        **window))
+            if looked_up:  # A repeated call keeps the usual local_rate_limit answer.
+                self._wait_turn(plan, end)
         self._ensure_token(plan, end)
-        return cast(object, self._fetch_quote(plan, end))
+        result = cast(object, self._fetch_quote(plan, end))
+        if plan.symbol == asked:
+            return result
+        if isinstance(result, tuple):
+            return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle, ...], result))
+        return replace(cast(Ticker | OrderBook, result), symbol=asked)
+
+    def _find_us_listing(self, asked: str, end: int | None) -> tuple[str, str]:
+        """The broker's own symbol and exchange. Kept for 24 hours."""
+        for index, (symbol, venue) in enumerate(us_lookups(self._broker, asked)):
+            plan = cast(UsPlan, plan_us(self._broker, self._environment, FIND_VENUE, symbol, venue))
+            if index:
+                self._wait_turn(plan, end)
+            self._ensure_token(plan, end)
+            found = cast(str, self._fetch_quote(plan, end))
+            if found:
+                with self._state_lock:
+                    if not self.closed:
+                        self._us_listings[asked] = (
+                            monotonic_ns() + 86_400_000_000_000, symbol, found)
+                return symbol, found
+        raise InvalidSymbol("us_symbol_not_found", stage="quote",
+                            delivery=DeliveryState.RESPONSE_RECEIVED)
+
+    def _wait_turn(self, plan: UsPlan, end: int | None) -> None:
+        """Space the requests of one call. A slot still taken is refused by the next check."""
+        stop = monotonic_ns() + 2_000_000_000
+        while not self._transport.allows(plan, "quote") and monotonic_ns() < stop:
+            self._require_open()
+            self._check_deadline(end, "quote", DeliveryState.NOT_SENT)
+            sleep(0.01)
 
     def _account_plan(self, method: str, symbol: object = None) -> AccountPlan:
         if _capability(self._broker, self._environment, method).state != DOCUMENTED_CANDIDATE:
@@ -1275,7 +1324,8 @@ class BrokerClient:
         elif type(plan) is AccountPlan:
             profile = _METHODS[plan.account_method][self._broker]
         elif type(plan) is UsPlan:
-            profile = _METHODS[plan.quote_method][self._broker]
+            profile = _METHODS["fetch_ticker" if plan.quote_method == FIND_VENUE
+                               else plan.quote_method][self._broker]
         elif type(plan) is OrderPlan:
             profile = _ACCOUNT[self._broker]
         elif type(plan) is OrderBookRequestPlan:
@@ -1284,9 +1334,11 @@ class BrokerClient:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            # US daily bars carry no symbol, so only the request ID binds them.
+            # US daily bars carry no symbol, so only the request ID binds them. An
+            # exchange lookup checks its own rows.
             symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) or (
-                type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv") else plan.symbol,
+                type(plan) is UsPlan and plan.quote_method in ("fetch_ohlcv", FIND_VENUE)
+            ) else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan,
         )
         if status_result is not None:

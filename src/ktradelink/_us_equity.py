@@ -3,8 +3,9 @@
 Kiwoom: usa20100, usa20101 and usa06012. Meritz: ohhts_6000_001r,
 ohhts_6000_002r and ohhts_6001_003r, asked for real-time prices.
 
-The caller names the exchange. It is sent as given and must come back
-unchanged. Prices are US dollars and are never converted.
+The caller names the exchange, or ``venue="US"`` finds it first: Kiwoom answers
+usa10098, and Meritz is asked for the ticker on each exchange in turn. Prices
+are US dollars and are never converted.
 """
 
 import json
@@ -35,16 +36,20 @@ _EXCHANGES = {
     "meritz": {"NASDAQ": "OQ", "NYSE": "NY", "AMEX": "AX"},
 }
 US_BROKERS = tuple(_EXCHANGES)
+ANY_US = "US"
+FIND_VENUE = "find_us_venue"
 _MERITZ_LEAD_DAYS = 14  # Longer than a holiday week, so an earlier bar always exists.
 _MERITZ_ROUTES = {
     "fetch_ticker": "/market/v1/overseas/prices",
     "fetch_order_book": "/market/v1/overseas/orderbook",
     "fetch_ohlcv": "/market/v1/overseas/candles/days",
+    FIND_VENUE: "/market/v1/overseas/prices",
 }
 _ROUTES = {
     "fetch_ticker": ("usa20100", "/api/us/mrkcond"),
     "fetch_order_book": ("usa20101", "/api/us/mrkcond"),
     "fetch_ohlcv": ("usa06012", "/api/us/chart"),
+    FIND_VENUE: ("usa10098", "/api/us/stkinfo"),
 }
 _TICKER_FIELDS = {  # last, open, high, low, previous close, volume, currency
     "kiwoom": ("cur_prc", "open_pric", "high_pric", "low_pric", "base_close_pric", "acc_trde_qty",
@@ -62,12 +67,27 @@ _BOOK_FIELDS = {  # ask price, ask size, bid price, bid size
 # Library bound, not a publisher rule. Kiwoom's own codes include BRKb, ABR-D,
 # AAC.UN and ALL_pb, so case matters and is never changed.
 _SYMBOL = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
+_CLASS_SHARE = re.compile("([A-Z]+)[.]([A-Z])")
 _DATE = re.compile("[0-9]{8}")
 assert all(set(codes) == US_VENUES for codes in _EXCHANGES.values())
 
 
 def is_us_symbol(symbol: object) -> bool:
     return type(symbol) is str and _SYMBOL.fullmatch(symbol) is not None
+
+
+def us_lookups(broker: str, symbol: str) -> tuple[tuple[str, str], ...]:
+    """Symbol and exchange pairs to ask about, in order. The first match is used.
+
+    Kiwoom answers for all exchanges at once. It writes most class shares as
+    ``BRKb`` but a few as ``BH.A``, so the given spelling always goes first.
+    Meritz has no such lookup and is asked on each exchange.
+    """
+    if broker != "kiwoom":
+        return tuple((symbol, venue) for venue in ("NASDAQ", "NYSE", "AMEX"))
+    share = _CLASS_SHARE.fullmatch(symbol)
+    other = () if share is None else ((share[1] + share[2].lower(), ANY_US),)
+    return ((symbol, ANY_US), *other)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +115,9 @@ def plan_us(
     limit: int | None = None, since_ms: int | None = None, until_ms: int | None = None,
 ) -> UsPlan | None:
     """Return None when a valid daily interval contains no New York midnight."""
-    if (broker not in _EXCHANGES or quote_method not in _ROUTES or venue not in US_VENUES
-            or not is_us_symbol(symbol)):
+    if (broker not in _EXCHANGES or quote_method not in _ROUTES or not is_us_symbol(symbol)
+            or venue not in ({ANY_US} if quote_method == FIND_VENUE and broker == "kiwoom"
+                             else US_VENUES)):
         raise QuotePlanUnavailable("US equity route unavailable")
     first = last = None
     if quote_method == "fetch_ohlcv":
@@ -111,8 +132,8 @@ def plan_us(
         raise QuotePlanUnavailable("Invalid US book limit")
     common = (broker, environment, quote_method, symbol, venue, limit, since_ms, until_ms,
               first, last, _origin(broker, environment))
-    exchange = _EXCHANGES[broker][venue]
     if broker == "meritz":
+        exchange = _EXCHANGES[broker][venue]
         query = [("mrkt_div_code", "OV"), ("mrkt_cls_code", exchange), ("iscd", symbol),
                  ("dely_rltm_cls_code", "0")]
         if first is not None and last is not None:
@@ -123,7 +144,9 @@ def plan_us(
                       ("to", last.strftime("%Y%m%d"))]
         return UsPlan(*common, _MERITZ_ROUTES[quote_method], (), None, "GET", tuple(query))
     api_id, path = _ROUTES[quote_method]
-    body = {"stex_tp": exchange, "stk_cd": symbol}
+    body = {"stk_cd": symbol}
+    if quote_method != FIND_VENUE:
+        body = {"stex_tp": _EXCHANGES[broker][venue]} | body
     if last is not None:
         # Published as a start date, but the paper server answers with this day
         # as the newest bar and goes back from it.
@@ -214,10 +237,35 @@ def _bar(plan: UsPlan, row: dict) -> Candle:
     )
 
 
-def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...]:
+def _venue(plan: UsPlan, root: dict) -> str:
+    """The exchange that lists the symbol, or "" when this answer names none."""
+    if plan.broker == "meritz":
+        data = root.get("data")
+        if type(data) is not dict or "iscd" not in data:
+            raise ValueError("data: MissingField")
+        # A symbol that is not on this exchange gets a success code and blanks.
+        if data["iscd"] == "" and not _amount(plan, data, "prpr"):
+            return ""
+        if data["iscd"] != plan.symbol:
+            raise ValueError("iscd: SymbolMismatch")
+        return plan.venue
+    found = set()
+    for row in _rows(root, "list"):
+        if _need_text(row, "stk_cd") != plan.symbol:
+            raise ValueError("stk_cd: SymbolMismatch")
+        found.add(_need_text(row, "stex_tp"))
+    names = [name for name, code in _EXCHANGES["kiwoom"].items() if code in found]
+    if len(found) > 1 or len(names) != len(found):
+        raise ValueError("stex_tp: UnclearExchange")
+    return names[0] if names else ""
+
+
+def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...] | str:
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
+    if plan.quote_method == FIND_VENUE:
+        return _venue(plan, root)
     if plan.quote_method == "fetch_ohlcv":
         rows, day, *_ = _BAR_FIELDS[plan.broker]
         bars = sorted((_bar(plan, row) for row in _rows(root, rows)), key=lambda bar: bar.timestamp)

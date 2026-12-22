@@ -57,8 +57,8 @@ def ms(day):
 
 
 def daily(connected, since="20261216", until="20261223", **options):
-    return connected.fetch_ohlcv("NVDA", "1d", ms(since), until=ms(until), venue="NASDAQ",
-                               **({"adjustment": "adjusted", "session": "extended"} | options))
+    return connected.fetch_ohlcv("NVDA", "1d", ms(since), until=ms(until),
+                               **({"venue": "NASDAQ", "adjustment": "adjusted", "session": "extended"} | options))
 
 
 @pytest.mark.parametrize("venue,code", [("NASDAQ", "ND"), ("NYSE", "NY"), ("AMEX", "NA")])

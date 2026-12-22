@@ -41,7 +41,7 @@ _REASONS = (
     "key_folder_unsafe", "credentials_for_another_connection",
     "key_file_unsafe", "key_file_unreadable", "invalid_account_ending", "invalid_key_folder",
     "meritz_device_not_found",
-    "invalid_us_symbol", "listing_required", "listing_venue_required", "venue_not_supported", "broker_not_registered",
+    "invalid_us_symbol", "us_symbol_not_found", "listing_required", "listing_venue_required", "venue_not_supported", "broker_not_registered",
     "client_inherited_from_another_process",
     "db_prior_token_uncertain", "meritz_explicit_device_required", "broker_request_rejected",
     "broker_answered_with_web_page",
