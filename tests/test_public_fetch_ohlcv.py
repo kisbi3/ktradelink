@@ -236,6 +236,23 @@ def test_missing_last_label_needs_full_coverage_without_limit(https, native):
     assert https.call_count == 2
 
 
+@pytest.mark.parametrize("rejection", [
+    {"return_code": 8005}, {"return_code": 3, "return_msg": f"[8005:{MESSAGE}]"},
+])
+def test_daily_foreign_symbol_cannot_revoke_token(https, native, rejection):
+    https.side_effect = [token(), connection({**rejection, "stk_cd": "000660"}),
+                         connection(page("20261102", "20261103"))]
+    c = client()
+    with pytest.raises(kt.ResponseSchemaError) as caught:
+        c.fetch_ohlcv(**QUERY)
+    assert caught.value.reason == "quote_symbol_unverified"
+    assert caught.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
+    assert MESSAGE not in repr(vars(caught.value))
+    assert https.call_count == 2 and c._reusable_token()
+    assert len(c.fetch_ohlcv(**QUERY)) == 2
+    assert https.call_count == 3
+
+
 @pytest.mark.parametrize("error", [
     {"return_code": 8005}, {"return_code": 3, "return_msg": "[8005:SYNTHETIC]"},
 ])

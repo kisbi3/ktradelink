@@ -15,8 +15,8 @@ class QuoteStatus:
 
 def _symbol_conflict(broker: str, root: dict, symbol: str, *, order_book: bool,
                      success: bool) -> bool:
-    # Only successful tickers require an echo. Never use a book's optional
-    # extra field as proof of identity, but reject a direct contradiction.
+    # Successful tickers and daily pages require an echo. A book's optional
+    # extra field cannot prove identity, but reject a direct contradiction.
     if broker == "kis":
         row = root.get("output1" if order_book else "output")
         field = "stck_shrn_iscd"
