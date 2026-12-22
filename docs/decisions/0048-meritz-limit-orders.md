@@ -45,7 +45,8 @@ publisher's `open-api-mcp`.
 
 - **No order has been sent to Meritz.** All tests use synthetic answers. The first one needs its own approval that names the
   instrument, side, share count and price.
-- The SDK does not limit order value, loss or the number of orders, and does not compare the price with the market.
+- Only the optional caps of [ADR 0049](0049-order-limits.md) limit one order. Loss and the number of orders are not
+  limited, and the price is not compared with the market.
 - A price far from the market can still fill, or be refused outside the daily price limit.
 - Not known: whether a partial change by the full remaining count behaves like a whole one, how long the open US list
   keeps an order, and whether the table (text) or the example (number) is right for US prices. Text is sent.

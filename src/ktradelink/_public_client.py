@@ -63,12 +63,14 @@ from ktradelink._meritz_daily import (
 from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
+    OrderLimits,
     OrderNotAccepted,
     OrderPlan,
     decode_receipt,
     dollars,
     names_an_order,
     order_id_known,
+    order_limits,
     plan_order,
     whole_won,
 )
@@ -657,7 +659,7 @@ class BrokerClient:
     """
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
-                 "_transport", "_deadline_ms", "_network", "_account", "_orders",
+                 "_transport", "_deadline_ms", "_network", "_account", "_orders", "_order_limits",
                  "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_owner_pid", "_token_lock", "_state_lock", "_clearing", "_cleared", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock",
@@ -669,7 +671,7 @@ class BrokerClient:
                  db_production_key_acknowledged: bool = False,
                  db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
                  request_budget: SharedRequestBudget | None = None, allow_account: bool = False,
-                 allow_orders: bool = False):
+                 allow_orders: bool = False, order_limits: OrderLimits | None = None):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -683,6 +685,7 @@ class BrokerClient:
         self._network = allow_network
         self._account = allow_account
         self._orders = allow_orders
+        self._order_limits = order_limits or OrderLimits()
         self._kis_tz = kis_expiry_timezone
         self._db_prod_ack = db_production_key_acknowledged
         self._db_no_prior_ack = db_no_prior_token_acknowledged
@@ -1216,6 +1219,9 @@ class BrokerClient:
         self._require_network()
         sent, exchange, looked_up = cast(str, symbol), venue, False
         day, change = None, self._broker == "meritz" and order_type is None
+        if not change:  # Otherwise the open list supplies the count first.
+            self._check_limits(action, venue, cast(int | None, quantity),
+                               cast(int | Decimal | None, price))
         if change or venue == ANY_US:
             failure: RequestFailure | None = None
             try:
@@ -1286,7 +1292,15 @@ class BrokerClient:
                           order_id=cast(str | None, order_id))
         return self._write_order(plan, end)
 
+    def _check_limits(self, action: str, venue: str, quantity: int | None,
+                      price: int | Decimal | None) -> None:
+        reason = self._order_limits.refusal(action, venue, quantity, price)
+        if reason is not None:
+            raise InvalidParameter(reason)
+
     def _write_order(self, plan: OrderPlan, end: int | None) -> OrderReceipt:
+        # Every order passes here, whatever route built it.
+        self._check_limits(plan.action, plan.venue, plan.quantity, plan.price)
         # A failure here is a token or pacing one: no part of the order was written.
         self._ensure_token(plan, end)
         try:
@@ -1623,6 +1637,8 @@ def connect(
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
     request_budget: SharedRequestBudget | None = None, allow_account: bool = False,
     allow_orders: bool = False, allow_live_orders: bool = False,
+    max_order_quantity: int | None = None, max_order_value: int | Decimal | None = None,
+    max_order_value_usd: int | Decimal | None = None,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -1641,6 +1657,11 @@ def connect(
     - ``allow_live_orders=True`` is required in addition to send orders to a live
       account, with real money. It is refused for ``"paper"``, so changing only
       the environment of a paper program never sends a live order.
+    - ``max_order_quantity`` (shares), ``max_order_value`` (won) and
+      ``max_order_value_usd`` are optional caps on **one** order. A new or
+      amended order above them, or one that cannot be compared with them, is
+      refused before it is sent. They count neither fees nor earlier orders.
+      Cancels are never refused.
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
@@ -1687,6 +1708,11 @@ def connect(
         raise InvalidParameter("live_orders_opt_in_without_live_orders")
     if allow_orders and environment == "live" and not allow_live_orders:
         raise InvalidParameter("live_orders_not_acknowledged")
+    limits = order_limits(max_order_quantity, max_order_value, max_order_value_usd)
+    if limits is None:
+        raise InvalidParameter("invalid_order_limit")
+    if limits != OrderLimits() and not allow_orders:
+        raise InvalidParameter("order_limits_without_orders")
     if request_budget is not None and (
         type(request_budget) is not SharedRequestBudget or not rate_limit
     ):
@@ -1721,5 +1747,5 @@ def connect(
         db_production_key_acknowledged=db_production_key_acknowledged,
         db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
         request_budget=request_budget, allow_account=allow_account,
-        allow_orders=allow_orders,
+        allow_orders=allow_orders, order_limits=limits,
     )

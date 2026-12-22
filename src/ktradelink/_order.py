@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from typing import Literal, cast
 
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
@@ -89,6 +90,45 @@ def dollars(price: object) -> str | None:
         digits = digits.rjust(1 - places, "0")
         text = f"{digits[:places]}.{digits[places:]}"
     return text if len(text) <= 12 else None
+
+
+@dataclass(frozen=True, slots=True)
+class OrderLimits:
+    """The caller's own caps on one order, compared before anything is sent (ADR 0049)."""
+
+    quantity: int | None = None
+    won: int | None = None
+    usd: Decimal | None = None
+
+    def refusal(self, action: str, venue: str, quantity: int | None,
+                price: int | Decimal | None) -> str | None:
+        """Why this order may not be sent, or ``None``. What cannot be compared is refused."""
+        valued = self.won is not None or self.usd is not None
+        if action == "cancel" or self.quantity is None and not valued:
+            return None
+        if quantity is None:
+            return "order_limit_needs_share_count"
+        if self.quantity is not None and quantity > self.quantity:
+            return "order_quantity_above_limit"
+        if not valued:
+            return None
+        limit = self.won if venue == "KRX" else self.usd
+        if limit is None:
+            return "order_value_limit_missing_for_currency"
+        if price is None:
+            return "market_order_value_unknown"
+        # Fractions: a Decimal product could be rounded down to the limit.
+        return "order_value_above_limit" if Fraction(price) * quantity > Fraction(limit) else None
+
+
+def order_limits(quantity: object, won: object, usd: object) -> OrderLimits | None:
+    """Checked limits, or ``None`` if one of them is not a usable amount. Never rounded."""
+    if quantity is not None and (type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT):
+        return None
+    amount, text = whole_won(won), dollars(usd)
+    if won is not None and amount is None or usd is not None and text is None:
+        return None
+    return OrderLimits(cast(int | None, quantity), amount, None if text is None else Decimal(text))
 
 
 def _plan_us_order(

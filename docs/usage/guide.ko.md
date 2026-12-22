@@ -635,7 +635,7 @@ broker.cancel_order(receipt.order_id, "KO", venue="US")
 - `order_held_by_warning`은 메리츠가 경고를 띄우고 **접수하지 않았다**는 뜻입니다. KTradeLink는 경고에 대신 동의하지 않습니다.
 - 정정하면 주문번호가 바뀝니다. 다음 정정이나 취소에는 새 번호를 쓰세요.
 - 미국 주문의 정정과 취소는 먼저 오늘의 미체결을 읽습니다. 목록에 없으면 보내지 않고 `order_not_in_open_list`를 냅니다.
-- 시세와 동떨어진 가격도 체결될 수 있습니다. 금액, 횟수, 손실 한도는 KTradeLink가 막아 주지 않습니다.
+- 시세와 동떨어진 가격도 체결될 수 있습니다. [주문 한도](#주문-한도)를 함께 정해 두세요.
 
 설계와 아직 모르는 점은 [ADR 0048](../decisions/0048-meritz-limit-orders.md)에 있습니다.
 
@@ -672,9 +672,38 @@ kt.open_broker("kiwoom", "live", account="1234",
 
 - **모의 코드에서 `"paper"`를 `"live"`로 바꾸기만 하면 주문되지 않습니다.** `live_orders_not_acknowledged`를 내고 멈춥니다.
 - `allow_live_orders=True`는 모의투자에 넣어도 오류입니다. 실전에서만, 필요할 때만 넣으세요.
-- **주문 금액, 수량, 횟수, 손실 한도는 KTradeLink가 막아 주지 않습니다.** 내 코드에서 직접 제한하세요.
+- **주문 한 건의 금액과 수량은 [한도](#주문-한도)를 정해야만 막아 줍니다.** 주문 횟수와 손실은 내 코드에서 직접 제한하세요.
 - 현금이 없어도 보유 주식을 파는 주문은 체결될 수 있습니다.
 - `OrderOutcomeUnknown`이 나오면 다시 보내지 말고 미체결, 체결과 증권사 화면을 먼저 확인하세요.
+
+### 주문 한도
+
+숫자를 잘못 넣은 주문이 나가지 않도록 **주문 한 건의 한도**를 정할 수 있습니다. 모의투자와 실전에서 똑같이 동작합니다.
+정하지 않으면 한도는 없습니다.
+
+```text
+kt.open_broker("kiwoom", "live", account="1234",
+               allow_account=True, allow_orders=True, allow_live_orders=True,
+               max_order_quantity=10,        # 한 번에 10주까지
+               max_order_value=1_000_000,    # 국내 주문은 한 번에 100만 원까지
+               max_order_value_usd=500)      # 미국 주문은 한 번에 500달러까지
+```
+
+한도를 넘으면 증권사에 보내지 않고 `InvalidParameter`를 냅니다. 새 주문과 정정에 적용하고, **취소는 막지 않습니다.**
+
+| 오류 이름 | 뜻 |
+| --- | --- |
+| `order_quantity_above_limit` | 수량이 한도를 넘음 |
+| `order_value_above_limit` | 가격 × 수량이 한도를 넘음 |
+| `market_order_value_unknown` | 금액 한도를 정하면 시장가는 보내지 않음. 체결 가격을 미리 알 수 없기 때문 |
+| `order_value_limit_missing_for_currency` | 원화 한도만 정하고 미국 주문을 내거나, 그 반대인 경우 |
+| `order_limit_needs_share_count` | 키움 미국 주문의 정정. 남은 수량을 보내지 않는 주문이라 비교할 수 없음. 취소하고 새로 주문하세요 |
+
+- **한 건씩만 봅니다.** 같은 주문을 열 번 보내면 열 번 다 나갑니다. 하루 합계와 손실은 내 코드에서 따로 제한하세요.
+- 수수료와 세금은 계산에 넣지 않습니다.
+- `BrokerEngine`에서는 `add_broker`에 같은 이름으로 넣습니다.
+
+설계는 [ADR 0049](../decisions/0049-order-limits.md)에 있습니다.
 
 ## 18. 미국 주식 시세
 
