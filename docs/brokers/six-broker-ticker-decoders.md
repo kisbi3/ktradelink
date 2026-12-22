@@ -11,15 +11,16 @@
 - Transport, HTTP request building, authentication, order placement, live
   entitlement, source venue verification, individual trades and WebSocket are
   **not included**.
-- We implement only field names/outer structures substantiated by the publisher
-  examples below. Missing source facts remain missing, not guessed.
+- We map field names and response structures from publisher examples.
+  [ADR 0031](../decisions/0031-kiwoom-quote-prices.md) records the inferred
+  Kiwoom sign convention and the maintainer's zero-price policy.
 
 ## Broker-owned evidence and deliberately narrow conversion
 
-| Broker ID | Publisher current-price evidence | Candidate response shape | Exact last field | Other evidenced fields | Deliberately NOT inferred |
+| Broker ID | Publisher current-price evidence | Candidate response shape | Exact last field | Other evidenced fields | Limits and interpretation |
 | --- | --- | --- | --- | --- | --- |
 | `kis` | [KIS domestic stock quote example](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_price/chk_inquire_price.py) (FHKST01010100) | `output` object | `stck_prpr` | `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `acml_vol` | Event timestamp; KIS response may not specify confirmed venue for every TR |
-| `kiwoom` | [Kiwoom REST ka10001 publisher example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/main/examples/%EA%B5%AD%EB%82%B4%EC%A3%BC%EC%8B%9D/%EC%A2%85%EB%AA%A9%EC%A0%95%EB%B3%B4/get_domestic_stock_info.py) | Root object | `cur_prc` | `open_pric`, `high_pric`, `low_pric`, `trde_qty`, optional `stk_cd` | Price magnitudes and zero handling per [ADR 0031](../decisions/0031-kiwoom-quote-prices.md) |
+| `kiwoom` | [Kiwoom REST ka10001 publisher example](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/%EA%B5%AD%EB%82%B4%EC%A3%BC%EC%8B%9D/%EC%A2%85%EB%AA%A9%EC%A0%95%EB%B3%B4/get_domestic_stock_info.py) | Root object | `cur_prc` | `open_pric`, `high_pric`, `low_pric`, `trde_qty`, optional `stk_cd` | No direction or halt inference. Price magnitudes and zeros follow [ADR 0031](../decisions/0031-kiwoom-quote-prices.md) |
 | `ls` | [LS API guide t1102 REST detail](https://openapi.ls-sec.co.kr/apiservice) (retrieved 2026-11-05, see [ledger](live-auth-transport-gates-2026-11-05.md)) | `t1102OutBlock` object; **required** root `rsp_cd` `00000` and echoed `shcode` | `price` (unsigned; direction in `sign`) | `volume` | `open`/`high`/`low` are `0` before the first trade in the publisher example, so they are **not mapped**; no venue field in the response |
 | `db` | [Official DB domestic quote Python sample](https://openapi.dbsec.co.kr/testbed-sample), `PRICE` | `Out` object; **required** root `rsp_cd`, exactly `00000` ([SDK `response.py` L78–85](https://github.com/DBsecurities/dbsec-open-api/blob/564b5100b80a3a785468b77ee8c0557f6edcfdeb/dbsec_sdk/response.py#L78-L85), ADR 0015) | `Prpr` | `Oprc`, `Hprc`, `Lprc` | `Sdpr` is a **reference/base price**, not proven previous session close; no volume in publisher example |
 | `toss` | [Server-owned canonical OpenAPI 3.1 v1.2.28](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json), `GET /api/v1/prices` | `result` array, match **exact requested symbol**, `currency=KRW` | `lastPrice` | `symbol`, `currency` | PriceResponse has **no volume/OHLC**; `timestamp` is ISO offset text; conversion deferred until semantics/coverage verified |
@@ -103,8 +104,8 @@ is **required** (ADR 0010, ADR 0015).
    Use their magnitudes and reject zero `cur_prc`.
 5. `None` means absent/null or a zero ka10001 open, high or low. Empty
    strings, negative quantities, floating-point quantities and malformed data fail.
-   A reported zero is kept literal; whether it means halt or sentinel is
-   **unverified** and must be examined with provider evidence before production.
+   A reported zero volume stays zero. No price or quantity alone establishes
+   that trading has halted.
 6. `bid`, `ask`, `previous_close`, `timestamp`, `retrieved_at` and
    `scope_description` are **None** unless separately supported by evidence.
    There is no hidden request for a bid/ask, guessed UTC time, request-receive
