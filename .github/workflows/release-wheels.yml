@@ -3,6 +3,7 @@ name: Release wheels
 # Builds and tests the wheels a release would contain. It never publishes.
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     paths:
       - ".github/workflows/release-wheels.yml"
