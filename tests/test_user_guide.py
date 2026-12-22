@@ -186,6 +186,29 @@ def test_guide_stops_before_authentication(run, index, change, ending):
     assert run(index, ending) == ([], [], True)
 
 
+@pytest.mark.parametrize("swapped,trigger", [
+    (("appkey",), "appkey"),
+    (("secretkey",), "appkey"),
+    (("secretkey",), "secretkey"),
+    (("appkey", "secretkey"), "appkey"),
+], ids=["key", "secret-early", "secret", "both"])
+@pytest.mark.parametrize("index", [1, 6])
+def test_guide_stops_if_a_checked_file_is_replaced(run, monkeypatch, index, swapped, trigger):
+    real_open, pending = Path.open, list(swapped)
+
+    def replace_then_open(path, *args, **kwargs):
+        # Swap in the other account's file after the check, just before an open.
+        if path.name == f"555501234_{trigger}.txt":
+            while pending:
+                kind = pending.pop()
+                (run.keys / f"555509999_{kind}.txt").replace(run.keys / f"555501234_{kind}.txt")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", replace_then_open)
+    assert run(index) == ([], [], True)
+    assert not pending
+
+
 def test_guide_accepts_uppercase_suffixes_and_ignores_backups(run):
     for kind in PAIR:
         path = run.keys / f"555501234_{kind}.txt"

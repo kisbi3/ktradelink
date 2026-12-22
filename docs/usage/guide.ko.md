@@ -89,6 +89,7 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir 
 아래 내용을 `common.py`로 저장하세요. 뒤의 예제는 모두 이 파일을 불러옵니다.
 
 ```python
+import os
 import re
 import stat
 from pathlib import Path
@@ -100,11 +101,25 @@ FOLDER = Path.home() / ".ktradelink" / "kiwoom-paper"
 KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt", re.IGNORECASE)
 
 
-def _is_plain(path):
+def _is_plain(info):
     """링크가 아닌 일반 파일인지 확인합니다. 링크는 다른 계좌의 키일 수 있습니다."""
-    info = path.lstat()
     link = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not link
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and info.st_ino != 0 and not link)
+
+
+def _read_files(app_path, secret_path):
+    """두 파일을 모두 확인한 뒤에 읽습니다. 그사이 파일이 바뀌었으면 멈춥니다."""
+    checked = [app_path.lstat(), secret_path.lstat()]
+    if not all(_is_plain(info) for info in checked):
+        return None
+    with app_path.open("rb") as app, secret_path.open("rb") as secret:
+        for before, file in zip(checked, (app, secret), strict=True):
+            opened = os.fstat(file.fileno())
+            if not _is_plain(opened) or not os.path.samestat(before, opened):
+                return None
+        keys = [file.read().decode("utf-8-sig").strip() for file in (app, secret)]
+    return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
 
 
 def _read_pair(ending):
@@ -119,11 +134,7 @@ def _read_pair(ending):
         return None
     if sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
         return None
-    paths = [path for _, path in sorted(found[0])]    # appkey, secretkey 순서
-    if not all(_is_plain(path) for path in paths):
-        return None
-    keys = [path.read_text(encoding="utf-8-sig").strip() for path in paths]
-    return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
+    return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
 
 
 def load_credentials(ending):
