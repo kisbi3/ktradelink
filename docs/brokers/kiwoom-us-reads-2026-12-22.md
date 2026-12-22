@@ -1,7 +1,7 @@
 # Kiwoom US quotes on the paper server · 2026-12-22
 
 Authorized market-data reads for [ADR 0042](../decisions/0042-us-quotes.md). One paper account,
-origin `https://mockapi.kiwoom.com`, Windows, before the New York open. Prices, account details, keys
+origin `https://mockapi.kiwoom.com`, Windows, before and just after the New York open. Prices, account details, keys
 and raw responses were not recorded. There was no account read and no order.
 
 | Time (KST) | SDK commit | Requests | Purpose |
@@ -9,6 +9,9 @@ and raw responses were not recorded. There was no account read and no order.
 | 22:40 | `41e1355a2e59fc12b1787fe4eda28482b39e22f4` | 12 | First version. Two answers decoded |
 | 22:42 | the same, with a local diagnostic | 9 | Shape of the answers |
 | 22:44 | `ef7db131b995ac838ece7defd46c5ca63799028d` | 13 | Corrected version. All as expected |
+| 23:12 | the same, with a local script | 6 | `usa10098`, the exchange of a symbol |
+| 23:24 | `f4ecfae27fe6d0da9ddb41e7c99600571eea726c` | see below | `venue="US"` |
+| 23:33 | `c8dc0629147f836df19978011a0f5db364e00df3` | 13 | Three minutes after the open |
 
 ## What the server did
 
@@ -22,6 +25,15 @@ and raw responses were not recorded. There was no account read and no order.
   were. Two listing requests failed with 429 even at 1.5 s, and that API is not used.
 - **Before the open**, ticker open, high and low were blank. The current daily bar had one value for
   all three, equal to the previous close, and a close outside them.
+- **After the open**, ticker open, high and low were filled. The current daily bar had its own open, high and
+  low with the close between them, and all three equaled Meritz's bar for NVDA and KO.
+
+## Checks with `venue="US"`
+
+At 23:24 KST the ticker and daily bars of NVDA, SPY, `BRK.B`, `BH.A`, `ALL-B`, `TFIN-`, `ABR-D` and `AAC.UN`
+decoded here and on Meritz's live server, with the same code. All 15 closed days compared for each symbol were
+equal in open, high, low, close and volume. SPY was NYSE here and AMEX at Meritz. A made-up symbol raised
+`us_symbol_not_found` at both.
 
 ## Checks on the corrected version
 
@@ -30,7 +42,7 @@ and raw responses were not recorded. There was no account read and no order.
 - NVDA from 2026-10-23 and KO from 2026-08-24, both through 2026-12-22, returned 42 and 85 bars. That is
   the number of weekdays without Labor Day and Thanksgiving.
 - All closed days in those two ranges equaled [Meritz's bars](meritz-us-reads-2026-12-22.md).
-- KO over 400 days stopped with `daily_more_pages_indicated`, as designed.
+- KO over 400 days stopped with `daily_more_pages_indicated`, as designed. The 23:33 run gave the same results.
 
 ## Not checked
 

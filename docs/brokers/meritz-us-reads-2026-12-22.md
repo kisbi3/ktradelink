@@ -1,7 +1,7 @@
 # Meritz US quotes on the live server · 2026-12-22
 
 Authorized market-data reads for [ADR 0042](../decisions/0042-us-quotes.md). Origin
-`https://openapi.imeritz.com:9443`, Windows, before the New York open. Prices, keys, the device address
+`https://openapi.imeritz.com:9443`, Windows, before and just after the New York open. Prices, keys, the device address
 and raw responses were not recorded. There was no account read and no order.
 
 ## Publisher evidence
@@ -25,6 +25,8 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 | 22:50 | `c9a2da4d70e8561bdcc422f6d44588a8aa22a3c2` | 16 | Ticker and book decoded. No daily bars |
 | 22:53 | the same, with a local diagnostic | 10 | Shape of the answers |
 | 22:55 | `c8dc0629147f836df19978011a0f5db364e00df3` | 16 | Corrected version. All as expected |
+| 23:24 | `f4ecfae27fe6d0da9ddb41e7c99600571eea726c` | not counted | `venue="US"`, see [Kiwoom's record](kiwoom-us-reads-2026-12-22.md) |
+| 23:33 | `c8dc0629147f836df19978011a0f5db364e00df3` | 16 | Three minutes after the open. All as expected |
 
 ## What the server did
 
@@ -37,6 +39,8 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
   Berkshire Hathaway class B was served as `BRK.B`, not as `BRKb` or `BRK/B`.
 - **Before the open**, ticker and current daily bar had their own open, high and low, different from
   Kiwoom's. They appear to include trades before the open.
+- **After the open**, the current daily bar's open, high and low equaled Kiwoom's for NVDA and KO. Close and
+  volume differed, as the two were read seconds apart.
 
 ## Checks on the corrected version
 
@@ -49,4 +53,4 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 
 ## Not checked
 
-The regular session, prices around a split, and whether closed bars use the official close.
+Later parts of the regular session, prices around a split, and whether closed bars use the official close.

@@ -27,12 +27,12 @@ for US stocks, first on Kiwoom, which has a paper server, and then on Meritz.
   - These are different questions, not retries. A refusal, a limit or a transport failure stops the call.
   - The requests of one such call wait for the local pace, within the deadline. Separate calls are still refused
     with `local_rate_limit`.
-- **One spelling with `venue="US"`:** `BRK.B` for a class share, `ALL-B` for a preferred series and `AAC.UN` for
+- **One spelling with `venue="US"`:** `BRK.B` for a class share, `ABR-D` for a preferred share and `AAC.UN` for
   a unit, as in Meritz's list. Kiwoom is asked for the given spelling first, because it uses `BH.A` itself.
-  Only if it has no such code is its own form tried: `BRKb` or `ALL_pb`. The result keeps the caller's spelling.
+  Only if it has no such code is its own form tried: `BRKb`, or `ALL_pb` for `ALL-B`. The result keeps the caller's spelling.
 - **With a named exchange nothing is translated or looked up.** The symbol is sent as given, with case.
 - **Daily bars are labeled with New York midnight** and `session="extended"`, the only value accepted.
-  The unfinished current bar contains trades before the open, and nothing says whether closed bars
+  Before the open, the unfinished current bar contains trades made so far, and nothing says whether closed bars
   use the official close.
 - **Prices are returned as sent.** The rule that low ≤ open, close ≤ high does not apply to US
   bars, because the current bar breaks it before the open. Korean bars keep the rule.
