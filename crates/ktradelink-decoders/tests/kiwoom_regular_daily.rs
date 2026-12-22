@@ -25,6 +25,15 @@ fn ka11081_binds_adjusted_krx_and_preserves_zero_volume_and_precision() {
 }
 
 #[test]
+fn ka11081_does_not_inherit_ka10001_signed_prices() {
+    for sign in ["+", "-"] {
+        let payload = PAGE.replace("11.0100", &format!("{sign}11.0100"));
+        let error = decode("005930", Venue::Krx, Adjustment::Adjusted, &payload).unwrap_err();
+        assert_eq!(error.field, "cur_prc");
+    }
+}
+
+#[test]
 fn ka11081_rejects_ambiguous_identifiers_and_other_routes() {
     for symbol in [
         "000001",

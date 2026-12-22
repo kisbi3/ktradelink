@@ -82,14 +82,22 @@ def test_price_decimal_scale_preserved_across_rust_and_python(broker: str) -> No
     assert quote.last.as_tuple() == Decimal(original).as_tuple()
 
 
-def test_no_implicit_venue_fallback_and_no_bad_signed_kiwoom_abs() -> None:
+def test_no_implicit_venue_fallback() -> None:
     payload = json.dumps(SYNTHETIC["kiwoom"])
     with pytest.raises(ValueError, match="venue"):
         decode_ticker_candidate("kiwoom", "005930", "NXT", payload)
     with pytest.raises(ValueError, match="venue"):
         decode_ticker_candidate("kiwoom", "005930", "BROKER_COMPOSITE", payload)
-    with pytest.raises(ValueError, match="cur_prc"):
-        decode_ticker_candidate("kiwoom", "005930", "KRX", '{"cur_prc":"-72000"}')
+
+
+def test_kiwoom_signed_decimal_preserves_precision_and_zero_rules() -> None:
+    raw = "9007199254740993.1234567890123456789000"
+    payload = json.dumps({"cur_prc": "-" + raw, "open_pric": "-0", "low_pric": "+0.0100"})
+    ticker = decode_ticker_candidate("kiwoom", "005930", "KRX", payload)
+    assert ticker.last.as_tuple() == Decimal(raw).as_tuple()
+    assert ticker.open is None and ticker.low.as_tuple() == Decimal("0.0100").as_tuple()
+    with pytest.raises(ValueError, match="cur_prc: InvalidPrice"):
+        decode_ticker_candidate("kiwoom", "005930", "KRX", '{"cur_prc":"000.00"}')
 
 
 def test_toss_exact_match_required_and_currency_rejected() -> None:

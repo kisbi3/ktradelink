@@ -12,8 +12,8 @@ pub use candle::{
 pub use order_book::{BookLevel, CoreOrderBook, OrderBookInput};
 
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Native Python-extension contract. Version 6 checks ticker identity and Meritz status.
-pub const CONTRACT_VERSION: u32 = 6;
+/// Native Python-extension contract. Version 7 applies Kiwoom quote price rules (ADR 0031).
+pub const CONTRACT_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {

@@ -59,14 +59,37 @@ fn missing_optional_and_invalid_present_field_are_not_confused() {
 }
 
 #[test]
-fn signed_kiwoom_prices_and_floating_point_inputs_are_not_guessed() {
-    for val in ["-72000", "+72000", "1e3", "-0", "NaN"] {
+fn ka10001_uses_price_magnitudes_and_treats_optional_zero_as_absent() {
+    let ticker = offline("kiwoom", r#"{"cur_prc":"-0072000.0100","open_pric":"+71000","high_pric":"-73000","low_pric":"+0.01","trde_qty":"0"}"#);
+    let prices = &ticker.input().prices;
+    assert_eq!(prices.last.as_ref().unwrap().as_str(), "0072000.0100");
+    assert_eq!(prices.open.as_ref().unwrap().as_str(), "71000");
+    assert_eq!(prices.high.as_ref().unwrap().as_str(), "73000");
+    assert_eq!(prices.low.as_ref().unwrap().as_str(), "0.01");
+    assert_eq!(ticker.input().volume, Some(0));
+    let ticker = offline("kiwoom", r#"{"cur_prc":"+1","open_pric":"-0","high_pric":"000","low_pric":"+00.00"}"#);
+    let prices = &ticker.input().prices;
+    assert!(prices.open.is_none() && prices.high.is_none() && prices.low.is_none());
+    for qty in ["+1", "-1"] {
+        let payload = format!(r#"{{"cur_prc":"1","trde_qty":"{qty}"}}"#);
+        let e = decode(Broker::Kiwoom, "005930", Venue::Krx, &payload).unwrap_err();
+        assert_eq!((e.field, e.kind), ("trde_qty", DecodeKind::InvalidField));
+    }
+}
+
+#[test]
+fn zero_last_malformed_prices_and_floating_point_inputs_are_rejected() {
+    for val in ["0", "+0.00", "-0", "000.000", "++1", "+-1", "-+1", "--1", "+", "-",
+                "1e3", "NaN", "-.1", "+1.", "- 1", " +1", "-１"] {
         let payload = format!(r#"{{"cur_prc":"{val}"}}"#);
         let e = decode(Broker::Kiwoom, "005930", Venue::Krx, &payload).unwrap_err();
-        assert_eq!(e.kind, DecodeKind::InvalidPrice);
+        assert_eq!((e.field, e.kind), ("cur_prc", DecodeKind::InvalidPrice));
         assert!(!e.to_string().contains(val));
     }
     for (id, payload) in [
+        ("kiwoom", r#"{"cur_prc":100}"#),
+        ("kiwoom", r#"{"cur_prc":"100","low_pric":"--0"}"#),
+        ("kis", r#"{"output":{"stck_prpr":"+72000"}}"#),
         ("kis", r#"{"output":{"stck_prpr":72000.25}}"#),
         ("ls", r#"{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","price":72000.25}}"#),
         ("db", r#"{"rsp_cd":"00000","Out":{"Prpr":72000.25}}"#),

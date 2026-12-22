@@ -200,7 +200,7 @@ def test_invalid_response_fails_with_no_retry(runner, quote, capsys):
     kt.TransportError(_MARKER, stage="token", delivery=kt.DeliveryState.UNKNOWN, detail=_MARKER),
     *(kt.ResponseSchemaError(code, stage="quote", delivery=kt.DeliveryState.RESPONSE_RECEIVED,
                              detail=_MARKER) for code in (
-        "quote_signed_price", "quote_signed_zero", "quote_api_id_mismatch", "quote_symbol_unverified"
+        "quote_rejected_by_decoder", "quote_api_id_mismatch", "quote_symbol_unverified"
     )),
 ])
 def test_failure_diagnostic_is_sanitised_and_no_retry(runner, error, capsys):

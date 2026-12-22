@@ -256,7 +256,7 @@ def test_no_silent_repair_or_truncation(broker, detail, native, https):
     if broker == "kis":
         data["output1"].update(bidp10="0", bidp_rsqn10="0")
     else:
-        data["sel_fpr_bid"] = "+70100"
+        data["sel_fpr_bid"] = "++70100"
     https.side_effect = [token(broker), connection(data)]
     with pytest.raises(kt.ResponseSchemaError) as caught:
         client(broker).fetch_order_book("005930", limit=1)
@@ -321,31 +321,56 @@ def test_book_must_not_accept_wrong_api_header(broker, header, echo, https, nati
     assert https.call_count == 2
 
 
-@pytest.mark.parametrize("field", ["sel_fpr_bid", "buy_fpr_bid", "sel_2th_pre_bid",
-                                    "buy_3th_pre_bid", "sel_10th_pre_bid", "buy_10th_pre_bid"])
-@pytest.mark.parametrize("price,reason", [
-    ("-0.00", "quote_signed_zero"), ("+00", "quote_signed_zero"),
-    ("-0.01", "quote_signed_price"), ("+71234", "quote_signed_price"),
+def test_kiwoom_signed_book_validates_all_levels_before_limit(native, https):
+    data = payload("kiwoom")
+    for field in data:
+        if field.endswith("_bid"):
+            data[field] = ("-" if field.startswith("sel") else "+") + data[field]
+    https.side_effect = [token("kiwoom"), connection(data)]
+    book = client("kiwoom", "paper").fetch_order_book("005930", limit=1)
+    assert book.asks == (OrderBookLevel(Decimal(70100), 9),)
+    assert book.bids == (OrderBookLevel(Decimal(70000), 12),)
+
+
+@pytest.mark.parametrize("price,quantity,kind", [
+    ("-0.00", "0", "UnverifiedEmptyLevel"), ("+00", "1", "InvalidPrice"),
+    ("+-69100", "1", "InvalidPrice"), ("--69100", "1", "InvalidPrice"),
 ])
-def test_signed_kiwoom_prices_are_diagnosed_beyond_output_limit(
-        field, price, reason, native, https, caplog):
+def test_kiwoom_invalid_book_price_beyond_limit(price, quantity, kind, native, https, caplog):
     from ktradelink.diagnostics import diagnose
 
     data = payload("kiwoom")
-    data[field] = price
+    data.update(buy_10th_pre_bid=price, buy_10th_pre_req=quantity)
     read = connection(data)
     https.side_effect = [token("kiwoom"), read]
     with pytest.raises(kt.ResponseSchemaError) as caught:
         client("kiwoom", "paper").fetch_order_book("005930", limit=1)
     error = caught.value
-    assert error.reason == reason and error.detail == f"{field}: InvalidPrice"
+    assert error.reason == "quote_rejected_by_decoder"
+    assert error.detail == f"buy_10th_pre_bid: {kind}"
     assert error.delivery is kt.DeliveryState.RESPONSE_RECEIVED and error.stage == "quote"
-    assert error.__context__ is None and diagnose(error).code == reason
+    assert error.__context__ is None and diagnose(error).code == error.reason
     assert price not in repr(error) + repr(vars(error)) + repr(diagnose(error)) + caplog.text
     assert read.request.call_count == 1 and https.call_count == 2
 
 
-def test_kiwoom_mismatched_header_cannot_be_diagnosed_as_signed_book(native, https):
+def test_kiwoom_unsigned_only_book_decoder_stops_before_token(native, monkeypatch, https):
+    decode = _native.decode_order_book_candidate
+
+    def stale(broker, symbol, venue, payload, *, limit):
+        for key, price in json.loads(payload).items():
+            if key.endswith("_bid") and price.startswith(("+", "-")):
+                raise ValueError(f"{key}: InvalidPrice")
+        return decode(broker, symbol, venue, payload, limit=limit)
+
+    monkeypatch.setattr(_native, "decode_order_book_candidate", stale)
+    with pytest.raises(kt.UnsupportedCapability, match="native_decoder_unavailable") as caught:
+        client("kiwoom", "paper").fetch_order_book("005930")
+    assert caught.value.delivery is kt.DeliveryState.NOT_SENT
+    https.assert_not_called()
+
+
+def test_kiwoom_mismatched_header_precedes_book_decoding(native, https):
     data = payload("kiwoom")
     data["sel_fpr_bid"] = "+71234"
     read = connection(data)

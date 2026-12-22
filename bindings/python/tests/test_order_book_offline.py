@@ -114,9 +114,12 @@ def test_missing_status_is_rejected(broker: str) -> None:
         decode_order_book_candidate(broker, "005930", "KRX", json.dumps(doc))
 
 
-def test_signed_kiwoom_price_is_rejected_not_abs() -> None:
+def test_kiwoom_book_accepts_one_price_sign_and_rejects_two() -> None:
     doc = json.loads(payload("kiwoom"))
-    doc["buy_fpr_bid"] = "-70000"
+    doc.update(buy_fpr_bid="-70000", sel_fpr_bid="+70100")
+    book = decode_order_book_candidate("kiwoom", "005930", "KRX", json.dumps(doc))
+    assert book.bids == BIDS and book.asks == ASKS
+    doc["buy_fpr_bid"] = "-+70000"
     with pytest.raises(ValueError, match="buy_fpr_bid: InvalidPrice") as caught:
         decode_order_book_candidate("kiwoom", "005930", "KRX", json.dumps(doc))
     assert "70000" not in str(caught.value)

@@ -9,7 +9,7 @@ use ktradelink_core::{BookLevel, CoreOrderBook, OrderBookInput, Price, Venue};
 use serde_json::{Map, Value};
 
 use super::{
-    child_object, error, object, required_identifier, required_status, Broker, DecodeError,
+    child_object, error, kiwoom_quote_price, object, required_identifier, required_status, Broker, DecodeError,
     DecodeKind, StrictJson, MAX_JSON_BYTES,
 };
 
@@ -21,6 +21,8 @@ pub const ORDER_BOOK_DEPTH: usize = 10;
 enum Wire {
     /// JSON string of unsigned ASCII digits (price may carry one '.').
     Text,
+    /// ka10004 permits one leading sign on prices only (ADR 0031).
+    KiwoomText,
     /// Unsigned JSON integer.
     Integer,
 }
@@ -113,7 +115,7 @@ const KIWOOM: Layout = Layout {
         ("buy_7th_pre_bid", "buy_7th_pre_req"), ("buy_8th_pre_bid", "buy_8th_pre_req"),
         ("buy_9th_pre_bid", "buy_9th_pre_req"), ("buy_10th_pre_bid", "buy_10th_pre_req"),
     ],
-    wire: Wire::Text,
+    wire: Wire::KiwoomText,
 };
 
 // LS t1101 t1101OutBlock: offerho{n}/offerrem{n}, bidho{n}/bidrem{n}.
@@ -133,15 +135,13 @@ const LS: Layout = Layout {
     wire: Wire::Integer,
 };
 
-/// Unsigned decimal text only. A sign ('+'/'-'), blank, space, exponent or
-/// float is rejected: Kiwoom documents its prices as "부호가 포함된 숫자"
-/// without stating what the sign means, so it is never stripped (no abs()).
 type Row = Map<String, Value>;
 
 fn level_price(row: &Row, key: &'static str, wire: Wire) -> Result<Price, DecodeError> {
     let text = match (row.get(key), wire) {
         (None | Some(Value::Null), _) => return Err(error(key, DecodeKind::MissingRequired)),
         (Some(Value::String(raw)), Wire::Text) => raw.clone(),
+        (Some(Value::String(raw)), Wire::KiwoomText) => return kiwoom_quote_price(raw, key),
         (Some(Value::Number(n)), Wire::Integer) if n.is_u64() => n.to_string(),
         _ => return Err(error(key, DecodeKind::InvalidPrice)),
     };
@@ -152,7 +152,7 @@ fn level_price(row: &Row, key: &'static str, wire: Wire) -> Result<Price, Decode
 fn level_quantity(row: &Row, key: &'static str, wire: Wire) -> Result<u64, DecodeError> {
     match (row.get(key), wire) {
         (None | Some(Value::Null), _) => Err(error(key, DecodeKind::MissingRequired)),
-        (Some(Value::String(raw)), Wire::Text)
+        (Some(Value::String(raw)), Wire::Text | Wire::KiwoomText)
             if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) =>
         {
             raw.parse::<u64>().map_err(|_| error(key, DecodeKind::InvalidField))

@@ -963,22 +963,62 @@ def test_ticker_id_must_identify_the_request(broker, header, echo, clock, monkey
     assert_clean(caught.value)
 
 
-@pytest.mark.parametrize("field", ["cur_prc", "open_pric", "high_pric", "low_pric"])
-@pytest.mark.parametrize("price,reason", [
-    ("-0", "quote_signed_zero"), ("+00.00", "quote_signed_zero"),
-    ("-0.01", "quote_signed_price"), ("+100", "quote_signed_price"),
+@pytest.mark.parametrize("sign", ["+", "-"])
+def test_kiwoom_prices_use_magnitudes(sign, clock, monkeypatch, native):
+    quote = connection(data=quote_body(
+        "kiwoom", cur_prc=sign + "72000.0100", open_pric=sign + "71900",
+        high_pric=sign + "72400", low_pric=sign + "71600", pred_pre="-150", flu_rt="-0.20",
+    ))
+    serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
+    ticker = client("kiwoom", "paper").fetch_ticker("005930")
+    assert ticker.last.as_tuple() == Decimal("72000.0100").as_tuple()
+    assert (ticker.open, ticker.high, ticker.low, ticker.volume) == (71900, 72400, 71600, 15)
+
+
+@pytest.mark.parametrize("zero", ["0", "00.00", "+0", "-0", "-000.000"])
+def test_kiwoom_optional_zero_prices_are_absent(zero, clock, monkeypatch, native):
+    quote = connection(data=quote_body("kiwoom", open_pric=zero, high_pric=zero, low_pric=zero))
+    serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
+    ticker = client("kiwoom", "paper").fetch_ticker("005930")
+    assert ticker.last == 72000 and ticker.open is ticker.high is ticker.low is None
+
+
+@pytest.mark.parametrize("field,price", [
+    ("cur_prc", "0"), ("cur_prc", "-0"), ("cur_prc", "+00.00"), ("cur_prc", "000.000"),
+    ("open_pric", "++1"), ("low_pric", "+-1"), ("high_pric", "-"), ("cur_prc", "+"),
 ])
-def test_kiwoom_price_sign_is_never_erased(field, price, reason, clock, monkeypatch, decoder_ready):
+def test_kiwoom_invalid_prices_fail_closed(field, price, clock, monkeypatch, native):
     quote = connection(data=quote_body("kiwoom", **{field: price}))
     serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
     with pytest.raises(ktradelink.ResponseSchemaError) as caught:
-        client("kiwoom").fetch_ticker("005930")
-    assert caught.value.reason == reason
+        client("kiwoom", "paper").fetch_ticker("005930")
+    assert caught.value.reason == "quote_rejected_by_decoder"
     assert caught.value.detail == f"{field}: InvalidPrice"
+    assert caught.value.delivery is DeliveryState.RESPONSE_RECEIVED
     assert_clean(caught.value)
 
 
-def test_unsigned_zero_is_still_a_price(clock, monkeypatch, native):
-    quote = connection(data=quote_body("kiwoom", cur_prc="0"))
-    serve(monkeypatch, connection(data=token_body("kiwoom")), quote)
-    assert client("kiwoom").fetch_ticker("005930").last == 0
+@pytest.mark.parametrize("failure", ["rejects_signs", "zero_open", "zero_last"])
+def test_kiwoom_incompatible_ticker_stops_before_token(failure, monkeypatch, no_network, native):
+    from dataclasses import replace
+
+    from ktradelink import _native
+
+    decode = _native.decode_ticker_candidate
+
+    def stale(broker, symbol, venue, payload):
+        last = json.loads(payload)["cur_prc"]
+        if failure == "rejects_signs" and last.startswith(("+", "-")):
+            raise ValueError("cur_prc: InvalidPrice")
+        if failure == "zero_last" and last == "0":
+            return ktradelink.models.Ticker(symbol, venue, broker, Decimal(0))
+        ticker = decode(broker, symbol, venue, payload)
+        if failure == "zero_open" and "open_pric" in payload:
+            return replace(ticker, open=Decimal(0))
+        return ticker
+
+    monkeypatch.setattr(_native, "decode_ticker_candidate", stale)
+    with pytest.raises(ktradelink.UnsupportedCapability, match="native_decoder_unavailable") as caught:
+        client("kiwoom", "paper").fetch_ticker("005930")
+    assert caught.value.delivery is DeliveryState.NOT_SENT
+    no_network.assert_not_called()
