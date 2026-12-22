@@ -72,7 +72,7 @@ def test_book(depth, limit, size, monkeypatch):
         assert result.bids[0] == OrderBookLevel(Decimal("99.25"), 7)
 
 
-@pytest.mark.parametrize("change", [{"askp3": "0.0000"}, {"bidp2": "99.2500"}, {"askp_rsqn1": None}])
+@pytest.mark.parametrize("change", [{"askp3": "0.0000"}, {"bidp2": "99.2500"}, {"askp_rsqn1": None}, {"prpr": "0.0000"}, {"prpr": ""}])
 def test_a_broken_book_is_refused(change, monkeypatch):
     replies(monkeypatch, answer(book(**change)))
     assert fails(client().fetch_order_book, "NVDA", venue="NASDAQ").reason == "quote_rejected_by_decoder"
@@ -84,13 +84,14 @@ def test_daily(monkeypatch):
     result = daily(client())
     assert request(quote) == ("GET", "/market/v1/overseas/candles/days", {
         "mrkt_div_code": "OV", "mrkt_cls_code": "OQ", "iscd": "NVDA", "dely_rltm_cls_code": "0",
-        "mod_stpr_cls_code": "0", "from": "20261216", "to": "20261222"})
+        "mod_stpr_cls_code": "0", "from": "20261202", "to": "20261222"})
     assert [bar.session_date for bar in result] == ["2026-12-21", "2026-12-22"]
     assert (result[-1].timestamp, result[-1].close, result[-1].volume) == (ms("20261222"), Decimal(201), 5)
 
 
 @pytest.mark.parametrize("rows,more,reason", [
     ([BAR], "1", "daily_more_pages_indicated"),
+    ([], "0", "daily_coverage_unproven"),
     ([{**BAR, "date": "20261223"}], "0", "daily_page_dates_invalid"),
     ([{**BAR, "oprc": "0.0000"}], "0", "quote_rejected_by_decoder"),
     ([BAR, BAR], "0", "quote_rejected_by_decoder"),
@@ -98,6 +99,11 @@ def test_daily(monkeypatch):
 def test_daily_problems(rows, more, reason, monkeypatch):
     replies(monkeypatch, answer(rows, tr_cont=more))
     assert fails(daily, client()).reason == reason
+
+
+def test_a_weekend_can_be_empty(monkeypatch):
+    replies(monkeypatch, answer([{**BAR, "date": "20261218"}]))
+    assert daily(client(), since="20261219", until="20261221") == ()
 
 
 def test_refusals_and_guards(monkeypatch):

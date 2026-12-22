@@ -10,7 +10,7 @@ unchanged. Prices are US dollars and are never converted.
 import json
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from ktradelink._account import (
@@ -35,6 +35,7 @@ _EXCHANGES = {
     "meritz": {"NASDAQ": "OQ", "NYSE": "NY", "AMEX": "AX"},
 }
 US_BROKERS = tuple(_EXCHANGES)
+_MERITZ_LEAD_DAYS = 14  # Longer than a holiday week, so an earlier bar always exists.
 _MERITZ_ROUTES = {
     "fetch_ticker": "/market/v1/overseas/prices",
     "fetch_order_book": "/market/v1/overseas/orderbook",
@@ -115,7 +116,10 @@ def plan_us(
         query = [("mrkt_div_code", "OV"), ("mrkt_cls_code", exchange), ("iscd", symbol),
                  ("dely_rltm_cls_code", "0")]
         if first is not None and last is not None:
-            query += [("mod_stpr_cls_code", "0"), ("from", first.strftime("%Y%m%d")),
+            # When the range includes today, the live server moves the oldest bar to a
+            # second page. An earlier start keeps every requested day on this one.
+            start = first - timedelta(days=_MERITZ_LEAD_DAYS)
+            query += [("mod_stpr_cls_code", "0"), ("from", start.strftime("%Y%m%d")),
                       ("to", last.strftime("%Y%m%d"))]
         return UsPlan(*common, _MERITZ_ROUTES[quote_method], (), None, "GET", tuple(query))
     api_id, path = _ROUTES[quote_method]
@@ -224,9 +228,11 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
         root = root.get("data")
         if type(root) is not dict:
             raise ValueError("data: MissingField")
-        # The book names no symbol or exchange, and the ticker no exchange.
+        # The book names no symbol or exchange, and the ticker no exchange. A wrong
+        # exchange gets a success code with blanks, so the last price must be there.
         if plan.quote_method == "fetch_ticker" and _need_text(root, "iscd") != plan.symbol:
             raise ValueError("iscd: SymbolMismatch")
+        _price(plan, root, "prpr")
     elif _need_text(root, "stex_tp") != _EXCHANGES["kiwoom"][plan.venue]:
         raise ValueError("stex_tp: ExchangeMismatch")
     return _ticker(plan, root) if plan.quote_method == "fetch_ticker" else _book(plan, root)
@@ -245,6 +251,9 @@ def select_us_daily(
     assert plan.since_ms is not None and plan.until_ms is not None
     if page and page[-1].timestamp >= plan.until_ms:
         raise ResponseSchemaError("daily_page_dates_invalid", delivery=received, stage="quote")
+    # Meritz answers a wrong exchange or symbol with a success code and no rows.
+    if not page and plan.broker == "meritz":
+        raise IncompleteMarketData("daily_coverage_unproven", delivery=received, stage="quote")
     # An older page can only be ruled out once this one reaches past the start.
     if continuation is DailyContinuation.MORE and (
             not page or page[0].timestamp > plan.since_ms):
