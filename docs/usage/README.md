@@ -42,7 +42,7 @@ topics offline. It does not establish a WebSocket connection.
 | **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | — | 6 ASCII digits (`[0-9]`) |
 | **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | `documented_candidate` (live only, five ranks) | — | 6 ASCII `[0-9A-Z]` |
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
-| **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | — | — | 6 ASCII `[0-9A-Z]` |
+| **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | [`documented_candidate`](../brokers/meritz-reads-2026-12-22.md) (live only) | — | 6 ASCII `[0-9A-Z]` |
 
 Toss and Kiwoom also offer [listings by board](market-data-controls.md). Kiwoom has
 [minute bars](guide.ko.md#13-분봉과-종목-목록). Toss has explicit

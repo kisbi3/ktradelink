@@ -2,8 +2,8 @@
 
 `BrokerClient.fetch_order_book(symbol, *, venue="KRX", limit=None, params=None)`
 returns a `ktradelink.models.OrderBook`. KIS and Kiwoom REST have KRX
-routes for live and paper configurations. DB KRX and Toss composite routes
-are live candidates only. DB requires both existing acknowledgements.
+routes for live and paper configurations. DB KRX, Meritz KRX and Toss composite
+routes are live candidates only. DB requires both existing acknowledgements.
 Testing used mocked HTTPS and synthetic prices. One
 [Kiwoom paper book](../brokers/kiwoom-paper-reads-2026-12-22.md) was decoded but not
 compared with the broker's screen. No other gateway has been tried.
@@ -52,7 +52,9 @@ ticker request cannot substitute for the native book decoder check.
 - Toss requires `venue="BROKER_COMPOSITE"`. Its KRX + NXT book can be
   crossed or one-sided. The optional timestamp is the last update.
   Other public routes leave it unset. No retrieval time is inferred.
-- LS and Meritz clients raise `UnsupportedCapability` before sending a book request. No automatic fallback or retry occurs.
+- [Meritz](../brokers/meritz-reads-2026-12-22.md) needs the explicit device value and a
+  response that echoes the symbol. An empty rank is rejected.
+- LS clients raise `UnsupportedCapability` before sending a book request. No automatic fallback or retry occurs.
 
 [Scope and evidence](../brokers/market-data-controls-2026-12-19.md) ·
 [Design and status](../decisions/0021-public-fetch-order-book.md) ·

@@ -19,7 +19,7 @@ the client's network gate, shared token lifecycle and redacted errors.
 - Only KIS and Kiwoom KRX, live and paper configurations, are
   `documented_candidate`. LS lacks a KRX selector for its decoded route.
   DB, Toss and Meritz have no enabled book route. Meritz remains blocked
-  at connect. The draft capability matrix stays a design artifact.
+  at connect ([ADR 0037](0037-meritz-order-book.md) enables Meritz live). The draft capability matrix stays a design artifact.
 - Discovery now lists rows for both methods. The two ticker rows remain
   first in `capabilities(broker)`, followed by two book rows. The client
   returns both rows for its own environment. Key by method and environment.

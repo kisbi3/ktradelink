@@ -95,11 +95,33 @@ def kiwoom_rest_marker(message: object) -> str | None:
 _SHOWN_DETAIL = re.compile(
     r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
     r"|(?:ord_no|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
+    r"|rsp_cd: (?:[A-Z]{3}[0-9]{5}|[0-9]{4,5})"
 )
 
 
 def shown_detail(detail: object) -> str | None:
     return detail if type(detail) is str and _SHOWN_DETAIL.fullmatch(detail) else None
+
+
+# The publisher places the cause of an error in these root fields only.
+_MERITZ_ERROR_KEYS = frozenset(("rsp_cd", "rsp_msg", "rsp_sub_msg"))
+
+
+def meritz_error_code(root: object) -> str | None:
+    """``rsp_cd`` of a strict Meritz error envelope. The messages are never read out."""
+    if (type(root) is not dict or not root.keys() <= _MERITZ_ERROR_KEYS
+            or any(type(root.get(key, "")) is not str for key in ("rsp_msg", "rsp_sub_msg"))):
+        return None
+    code = root.get("rsp_cd")
+    if (type(code) is not str or not 1 <= len(code) <= 8 or not code.isascii()
+            or not code.isalnum() or code == "0000"):
+        return None
+    return code
+
+
+def meritz_refusal_code(root: object) -> str | None:
+    """``rsp_cd: IGW50024`` for display only, and only for a code of a published form."""
+    return shown_detail(f"rsp_cd: {meritz_error_code(root)}")
 
 
 _KIWOOM_BUSINESS_MARKER = re.compile(r"\(RC([0-9]{4}):")
@@ -150,14 +172,13 @@ def classify_quote_body_error(
             business = _KIWOOM_BUSINESS_CODES.get(_kiwoom_business_code(message) or "")
             return _KIWOOM_BODY_CODES.get(code, business or _DEFAULT_REJECTION)
         return _DEFAULT_REJECTION
-    if broker == "meritz" and root.keys() <= {"rsp_cd", "rsp_msg"}:
-        code = root.get("rsp_cd")
-        if type(code) is str and type(root.get("rsp_msg", "")) is str:
-            if code in ("EGW00121", "EGW00123"):
-                reason = "broker_token_expired" if code == "EGW00123" else "broker_token_rejected"
-                return BodyErrorDecision(AuthenticationError, reason, drop_token=True)
-            if code == "EGW00200":
-                return BodyErrorDecision(RateLimitExceeded, "broker_rate_limit_exceeded")
+    if broker == "meritz":
+        code = meritz_error_code(root)
+        if code in ("EGW00121", "EGW00123"):
+            reason = "broker_token_expired" if code == "EGW00123" else "broker_token_rejected"
+            return BodyErrorDecision(AuthenticationError, reason, drop_token=True)
+        if code in ("EGW00200", "EGW00201"):
+            return BodyErrorDecision(RateLimitExceeded, "broker_rate_limit_exceeded")
     # LS has no documented REST throttle or token-invalid body code (G-E16).
     return _DEFAULT_REJECTION
 

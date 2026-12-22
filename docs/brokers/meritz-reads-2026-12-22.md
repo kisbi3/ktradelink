@@ -1,0 +1,49 @@
+# Meritz order book and error envelope
+
+Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
+[ticker evidence](meritz-ticker-2026-12-19.md). Public documents only. No token or
+quote request has been sent to Meritz, so everything here is untested against its server.
+
+## Sources
+
+| Source | Revision seen |
+| --- | --- |
+| [REST export](https://openapi.imeritz.com/api-spec/download/json) | `generatedAt` 2026-12-22 17:59:01, SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df` |
+| [llms-full.txt](https://openapi.imeritz.com/llms-full.txt), the portal's own summary and FAQ | SHA-256 `a1662ad30404df4642a357bd79fbdee0ca6b6cae164f1f85581ec31fca27b234` |
+
+## No paper environment
+
+The portal FAQ "Open API 모의투자 기능 있나요?" (post dated 2026-09-17, read again on
+2026-12-22) says Meritz does not offer Open API mock trading. The
+[publisher README](https://github.com/meritz-securities/open-api/blob/9195cdcfbec8e27934f39a688c288837a40c9fe9/README.md#L155)
+says the account behind an app key is a real one. The paper environment stays closed.
+
+## Order book `ohhts_1001_005r`
+
+- `GET /market/v1/orderbook` with `mrkt_div_code=J` (KRX) and `iscd`, plus the same
+  `authorization` and `mac_address` headers as the ticker.
+- `data` holds ten ranks as JSON numbers: `askp`, `askp2` … `askp10`, `bidp` … `bidp10` and
+  `askp_rsqn1` … `bidp_rsqn10`. The first price has no digit.
+- An unregistered code can still answer `0000`. The publisher says to check `shrn_iscd`, so
+  a missing or different echo is rejected.
+- `prpr_hour` has a time without a date and is not used as a timestamp.
+- The export does not say how an empty rank looks. A zero price is rejected, not guessed.
+
+## Errors
+
+- Every error is HTTP 500 with `rsp_cd`, `rsp_msg` and sometimes `rsp_sub_msg`. The previous
+  parser accepted only the first two, so an error with `rsp_sub_msg` became a plain server
+  failure. An expired token reported that way would have been kept.
+- The FAQ defines `EGW00201` as exceeding the calls per second. It now maps to
+  `RateLimitExceeded` along with `EGW00200`.
+- The FAQ states 20 REST calls per second in total. The pinned OpenAPI file gives 10 for the
+  ticker. The optional local pacing stays at 100 ms per read.
+- `detail` shows a code of the forms seen in publisher material: three capitals and five
+  digits, or four to five digits. Messages are never kept.
+
+## Candles are not enabled
+
+- Daily `ohhts_1002_003r`: `J` includes trading after the regular session, whatever
+  `exch_use_yn` says. A regular close needs `TJ` with `Y`, which mixes KRX and NXT. Neither
+  is the KRX regular session that `fetch_ohlcv` promises.
+- Minutes `ohhts_kapi_005r`: a bar has `cntg_hour` (HHMMSS) and no date.

@@ -78,7 +78,7 @@ def test_real_decoder_get_only_with_pinned_origin_and_reuse(monkeypatch):
             assert (result.broker, result.venue, result.symbol) == ("meritz", "KRX", "005930")
             assert DEVICE not in repr((c, result))
         with pytest.raises(kt.UnsupportedCapability):
-            c.fetch_order_book("005930")
+            c.fetch_ohlcv("005930", since=0, until=1, adjustment="adjusted")
     assert factory.call_count == 3
     for call in factory.call_args_list:
         assert call.args == ("openapi.imeritz.com",)
@@ -94,16 +94,17 @@ def test_real_decoder_get_only_with_pinned_origin_and_reuse(monkeypatch):
 @pytest.mark.parametrize("status", [500, 200])
 @pytest.mark.parametrize("code,kind,drop", [
     ("EGW00121", kt.AuthenticationError, True), ("EGW00123", kt.AuthenticationError, True),
-    ("EGW00200", kt.RateLimitExceeded, False), ("ZZZ99999", kt.BrokerRejected, False),
+    ("EGW00200", kt.RateLimitExceeded, False), ("EGW00201", kt.RateLimitExceeded, False),
+    ("ZZZ99999", kt.BrokerRejected, False),
 ])
 def test_rejections_never_retry_or_expose_values(monkeypatch, ready, code, kind, drop, status):
-    rejection = {"rsp_cd": code, "rsp_msg": MESSAGE + DEVICE}
+    rejection = {"rsp_cd": code, "rsp_msg": MESSAGE + DEVICE, "rsp_sub_msg": MESSAGE}
     factory = serve(monkeypatch, connection(data=body(TOKEN)), connection(status, body(rejection)))
     c = client(deadline_ms=5000)
     with pytest.raises(kind) as failed:
         c.fetch_ticker("005930")
     clean(failed.value)
-    assert failed.value.stage == "quote"
+    assert failed.value.stage == "quote" and failed.value.detail == f"rsp_cd: {code}"
     assert failed.value.delivery is kt.DeliveryState.RESPONSE_RECEIVED
     assert factory.call_count == 2
     assert bool(c._reusable_token()) is not drop
@@ -112,7 +113,7 @@ def test_rejections_never_retry_or_expose_values(monkeypatch, ready, code, kind,
 @pytest.mark.parametrize("payload", [
     b"NOT JSON", b'{"rsp_cd":"EGW00123","rsp_cd":"EGW00121"}',
     b'{"rsp_cd":"EGW00121","data":{}}', b'{"rsp_cd":"0000"}', b'{"rsp_cd":123}',
-    b"X" * (wire.MAX_RESPONSE_BYTES + 1),
+    b'{"rsp_cd":"EGW00121","rsp_sub_msg":1}', b"X" * (wire.MAX_RESPONSE_BYTES + 1),
 ])
 def test_untrusted_500_envelope_cannot_select_auth_failure(monkeypatch, ready, payload):
     serve(monkeypatch, connection(data=body(TOKEN)), connection(500, payload))
@@ -156,3 +157,67 @@ def test_unverified_success_never_becomes_a_ticker(monkeypatch, change):
     with pytest.raises(kt.ResponseSchemaError) as caught:
         client().fetch_ticker("005930")
     clean(caught.value)
+
+
+def book_payload(**change):
+    data = {"shrn_iscd": "005930", "prpr_hour": "153000"}
+    for rank in range(1, 11):
+        suffix = "" if rank == 1 else str(rank)
+        data |= {f"askp{suffix}": 71000 + 100 * rank, f"bidp{suffix}": 71000 - 100 * rank,
+                 f"askp_rsqn{rank}": rank, f"bidp_rsqn{rank}": 0}
+    return {"rsp_cd": "0000", "rsp_msg": MESSAGE, "data": data | change}
+
+
+def test_order_book_is_one_pinned_krx_get(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    token, quote = connection(data=body(TOKEN)), connection(data=body(book_payload()))
+    factory = serve(monkeypatch, token, quote)
+    with client(deadline_ms=5000) as c:
+        book = c.fetch_order_book("005930", limit=2)
+    assert [(level.price, level.quantity) for level in book.asks] == [(71100, 1), (71200, 2)]
+    assert [(level.price, level.quantity) for level in book.bids] == [(70900, 0), (70800, 0)]
+    assert (book.broker, book.venue, book.symbol, book.timestamp) == (
+        "meritz", "KRX", "005930", None)
+    assert quote.request.call_args.args == (
+        "GET", "/market/v1/orderbook?mrkt_div_code=J&iscd=005930")
+    assert quote.request.call_args.kwargs["headers"] == {
+        "authorization": "Bearer " + TOKEN["access_token"], "mac_address": DEVICE,
+    }
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("change", [
+    # An unregistered code still answers "0000", with an empty echo and zeros.
+    {"shrn_iscd": ""}, {"shrn_iscd": "000660"}, {"askp10": 0, "askp_rsqn10": 0},
+    {"askp": "71100"}, {"askp": -71100}, {"bidp_rsqn1": -1}, {"askp2": 71100}, {"bidp10": None},
+])
+def test_order_book_rejects_untrusted_rows(monkeypatch, change):
+    pytest.importorskip("_ktradelink_native")
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(book_payload(**change))))
+    with client() as c:
+        with pytest.raises(kt.ResponseSchemaError) as failed:
+            c.fetch_order_book("005930")
+        clean(failed.value)
+
+
+@pytest.mark.parametrize("code,shown", [
+    ("IGW50024", "rsp_cd: IGW50024"), ("2611", "rsp_cd: 2611"),
+    ("12345678", None), ("TESTKEY1", None), ("egw00201", None),
+])
+@pytest.mark.parametrize("deadline", [None, 5000])
+def test_only_published_code_forms_are_shown(monkeypatch, ready, code, shown, deadline):
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(500, body({"rsp_cd": code})))
+    with client(deadline_ms=deadline) as c:
+        with pytest.raises(kt.BrokerRejected) as failed:
+            c.fetch_ticker("005930")
+    clean(failed.value)
+    assert failed.value.detail == shown
+
+
+def test_paper_stays_closed():
+    with pytest.raises(kt.UnsupportedCapability):
+        kt.connect("meritz", environment="paper", credentials=credentials(), allow_network=True,
+                   accept_unverified=True)
+    rows = {(c.method, c.environment): c.state for c in kt.capabilities("meritz")}
+    assert {key for key, state in rows.items() if state != "unsupported"} == {
+        ("fetch_ticker", "live"), ("fetch_order_book", "live")}

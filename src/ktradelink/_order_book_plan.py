@@ -3,7 +3,8 @@
 KIS (``FHKST01010200``), Kiwoom REST (``ka10004``) and DB HOGA are planned. Their
 publisher examples select the KRX book explicitly. LS ``t1101`` can be decoded
 offline but is NOT planned, because its request documents no exchange
-selector (see docs/brokers/order-book-evidence-2026-11-05.md). Meritz stays offline only.
+selector (see docs/brokers/order-book-evidence-2026-11-05.md). Meritz
+``ohhts_1001_005r`` is planned for its production server only (ADR 0037).
 Toss requires explicit BROKER_COMPOSITE and provides variable depth.
 
 Plans contain only public, non-secret values. This module never sends a
@@ -26,7 +27,7 @@ from ktradelink.models import OrderBook
 #: Default depth of the ten-rank routes.
 ORDER_BOOK_DEPTH = 10
 
-_PLANNED = ("kis", "kiwoom", "db", "toss")
+_PLANNED = ("kis", "kiwoom", "db", "toss", "meritz")
 
 
 def book_depth(broker: str) -> int:
@@ -107,6 +108,12 @@ def plan_order_book_request(
         method = "GET"
         path = "/api/v1/orderbook"
         query = (("symbol", code),)
+        public_headers = ()
+    elif broker == "meritz":
+        # J = KRX. The device header is added with the credentials, never here.
+        method = "GET"
+        path = "/market/v1/orderbook"
+        query = (("mrkt_div_code", "J"), ("iscd", code))
         public_headers = ()
     elif broker == "db":
         method = "POST"

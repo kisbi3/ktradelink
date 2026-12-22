@@ -1,0 +1,27 @@
+# ADR 0037 — Meritz live order book
+
+Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). Extends
+[ADR 0021](0021-public-fetch-order-book.md) and [ADR 0026](0026-six-broker-tickers.md).
+[Evidence](../brokers/meritz-reads-2026-12-22.md).
+
+## Decision
+
+- Enable `fetch_order_book` for Meritz, live only, as a `documented_candidate`. It uses the
+  existing gates: `allow_network`, `accept_unverified` and an explicit device value.
+- Send one GET for KRX. No fallback to NXT or the combined market, no retry.
+- Keep the existing native decoder. It needs all ten ranks and a matching symbol echo.
+  The native contract stays 7.
+- Allow the device header on ticker and order book plans only.
+- Accept `rsp_sub_msg` in the error envelope and treat `EGW00201` as throttling.
+- Put the short `rsp_cd` in `detail`. Without it a first connection cannot be diagnosed.
+  The messages are still discarded, because they could repeat request data.
+
+## Not included
+
+Accounts, orders, candles and WebSocket. Meritz has no paper environment, so any of these
+would first run against a real account and needs its own decision.
+
+## Unverified
+
+No request has reached Meritz. Token issue, device check, empty ranks, the venue of the
+returned book and the behavior outside trading hours are unknown.

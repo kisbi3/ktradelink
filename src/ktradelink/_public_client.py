@@ -40,7 +40,7 @@ from ktradelink._daily_history import (
     plan_regular_daily,
     select_daily,
 )
-from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes
+from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes, meritz_refusal_code
 from ktradelink._https_transport import (
     HttpsTransport,
     build_quote_request,
@@ -77,6 +77,7 @@ from ktradelink._request_plan import (
 )
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
+from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -172,6 +173,7 @@ _FETCH_ORDER_BOOK = {
     "kiwoom": QuoteStatus("return_code", 0),
     "db": QuoteStatus("rsp_cd", "00000"),
     "toss": QuoteStatus(None, None),
+    "meritz": QuoteStatus("rsp_cd", "0000"),
 }
 _FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0)}
 _ACCOUNT = {"kiwoom": QuoteStatus("return_code", 0)}
@@ -357,7 +359,7 @@ def _from_transport(error: _transport.TransportError, stage: str,
         return RequestFailure(ResponseSchemaError, "quote_response_unbound",
                               "quote", DeliveryState.UNKNOWN)
     cls = _TRANSPORT_CLASSES.get(error.kind, TransportError)
-    return RequestFailure(cls, error.kind.value, stage, error.delivery)
+    return RequestFailure(cls, error.kind.value, stage, error.delivery, error.detail)
 
 
 # Reasons that only a non-zero Kiwoom ``return_code`` produces: a clear refusal.
@@ -492,6 +494,16 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"sel_{part}_req"] = str(rank)
             levels[f"buy_{part}_req"] = str(rank - 1)
         last_price, last_size = "sel_9th_pre_bid", "sel_9th_pre_req"
+    elif broker == "meritz":
+        root = {"rsp_cd": "0000", "data": levels}
+        levels["shrn_iscd"] = "005930"
+        for rank in range(1, ORDER_BOOK_DEPTH + 1):
+            suffix = "" if rank == 1 else str(rank)
+            levels[f"askp{suffix}"] = 100 + rank
+            levels[f"bidp{suffix}"] = 100 - rank
+            levels[f"askp_rsqn{rank}"] = rank
+            levels[f"bidp_rsqn{rank}"] = rank - 1
+        last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
     else:
         return False
     try:
@@ -520,7 +532,7 @@ def _book_decoder_preflight(broker: str) -> bool:
                 return False
         except Exception:
             return False
-    levels[last_price] = levels[last_size] = "0"
+    levels[last_price] = levels[last_size] = 0 if broker == "meritz" else "0"
     try:
         decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
     except ValueError as error:
@@ -1178,7 +1190,9 @@ class BrokerClient:
             raise status_result.error_cls(
                 status_result.reason, delivery=received, stage="quote",
                 detail=(kiwoom_refusal_codes(text) if type(plan) in (AccountPlan, OrderPlan)
-                        else None),
+                        else meritz_refusal_code(parse_wire_json(text))
+                        if self._broker == "meritz"
+                        and status_result.error_cls is not ResponseSchemaError else None),
             )
         if type(plan) is AccountPlan and plan.account_method != "fetch_balance":
             if response.daily_continuation is DailyContinuation.MORE:

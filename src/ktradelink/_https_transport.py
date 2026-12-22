@@ -3,7 +3,7 @@
 This module can assemble KIS/Kiwoom/LS/DB/Toss/Meritz *candidate* token/quote
 requests from publisher evidence, but actual broker contract/provenance is
 NOT verified.
-Meritz requires an operator-supplied device field and supports ticker reads only.
+Meritz requires an operator-supplied device field and supports ticker and order book reads only.
 Network I/O is disabled by default and never exercised in CI. No redirects,
 proxies, retries, account calls or orders. Not a public fetch_ticker adapter.
 """
@@ -42,6 +42,7 @@ from ktradelink._daily_history import (
     plan_regular_daily,
 )
 from ktradelink._diagnostics import GatewayStatus, PaperStatus, gateway_status, paper_code
+from ktradelink._error_codes import meritz_error_code, meritz_refusal_code
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._minute import MinutePlan, plan_minutes
@@ -76,6 +77,7 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
+_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 
@@ -351,7 +353,7 @@ class WireRequest:
             if self.source.broker == "kis":
                 expected_headers += (("appkey", pair.client_key), ("appsecret", pair.client_secret))
             if self.source.broker == "meritz":
-                if type(self.source) is not QuoteRequestPlan or pair.meritz_mac_address is None:
+                if type(self.source) not in _MERITZ_PLANS or pair.meritz_mac_address is None:
                     _reject(TransportFailure.EVIDENCE_MISSING)
                 expected_headers += (("mac_address", pair.meritz_mac_address),)
             expected_body = (self.source.json_body.encode("utf-8")
@@ -445,7 +447,7 @@ def build_quote_request(
     headers.append(("authorization", f"Bearer {lease.access_token}"))
     if plan.broker == "meritz":
         device = credential.pair.meritz_mac_address
-        if device is None or type(plan) is not QuoteRequestPlan:
+        if device is None or type(plan) not in _MERITZ_PLANS:
             _reject(TransportFailure.EVIDENCE_MISSING)
         headers.append(("mac_address", device))
     if plan.broker == "kis":
@@ -527,25 +529,22 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
         return _TOKEN_ATTESTATIONS.get(response)
 
 
-def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
-    """Read a bounded HTTP 500 envelope. Preserve no message, device or unknown code."""
+def _meritz_failure(response: http.client.HTTPResponse) -> tuple[TransportFailure, str | None]:
+    """Classify a bounded HTTP 500 envelope, with its short code but never a message."""
     try:
         body = read_bounded_body(response, MAX_RESPONSE_BYTES)
         root = parse_wire_json(body.decode("utf-8"))
-        if (type(root) is not dict or not root.keys() <= {"rsp_cd", "rsp_msg"}
-                or type(root.get("rsp_msg", "")) is not str):
-            return TransportFailure.SERVER
-        code = root.get("rsp_cd")
-        if (type(code) is not str or not 1 <= len(code) <= 8
-                or not code.isascii() or not code.isalnum() or code == "0000"):
-            return TransportFailure.SERVER
+        code = meritz_error_code(root)
+        if code is None:
+            return TransportFailure.SERVER, None
         return {
             "EGW00121": TransportFailure.MERITZ_INVALID,
             "EGW00123": TransportFailure.MERITZ_EXPIRED,
             "EGW00200": TransportFailure.MERITZ_THROTTLED,
-        }.get(code, TransportFailure.MERITZ_REJECTED)
+            "EGW00201": TransportFailure.MERITZ_THROTTLED,
+        }.get(code, TransportFailure.MERITZ_REJECTED), meritz_refusal_code(root)
     except Exception:
-        return TransportFailure.SERVER
+        return TransportFailure.SERVER, None
 
 
 def _redactions(request: WireRequest) -> tuple[str, ...]:
@@ -699,7 +698,7 @@ class _Attempt:
         try:
             result = sender._send_once(request, self._receipt, self)
         except TransportError as exc:
-            result = TransportError(exc.kind, exc.delivery, exc.diagnostic,
+            result = TransportError(exc.kind, exc.delivery, exc.diagnostic, detail=exc.detail,
                                     unauthorized=exc.unauthorized or self._unauthorized)
         except Exception:
             result = TransportError(TransportFailure.RESPONSE, self._state,
@@ -965,6 +964,7 @@ class HttpsTransport:
         before_write_ms: int | None = None
         before_write_ns: int | None = None
         diagnostic: GatewayStatus | None = None
+        detail: str | None = None
         failure: TransportFailure | None = None
         state = DeliveryState.NOT_SENT
         conn = self._connect(parsed.hostname, parsed.port, attempt, scope)
@@ -1043,7 +1043,7 @@ class HttpsTransport:
                             receipt.received(request, failure)
                         if (failure is TransportFailure.SERVER and response_status == 500
                                 and request.source.broker == "meritz"):
-                            failure = _meritz_failure(response)
+                            failure, detail = _meritz_failure(response)
                             observer.received(request, failure)
                         elif (self._diagnostics and self._paper_status is None and failure is not None
                               and failure is not TransportFailure.RESPONSE):
@@ -1093,7 +1093,7 @@ class HttpsTransport:
         # Outside except handlers: prevent original URL/header/payload exceptions
         # from being retained by the public error via __context__.
         if failure is not None:
-            raise TransportError(failure, state, diagnostic)
+            raise TransportError(failure, state, diagnostic, detail=detail)
         assert response_status is not None and response_body is not None
         received = WireResponse(
             request, response_status, response_body,
