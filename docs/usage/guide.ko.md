@@ -456,25 +456,34 @@ import ktradelink as kt
 from common import open_kiwoom
 
 SYMBOL = "005930"
+QUANTITY = 1
 
 with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
     book = engine.fetch_order_book("kiwoom", SYMBOL)
     try:
         order = engine.create_order(
-            "kiwoom", SYMBOL, "buy", 1, order_type="limit", price=book.bids[0].price,
+            "kiwoom", SYMBOL, "buy", QUANTITY, order_type="limit", price=book.bids[0].price,
         )
         print("접수", order.order_id)
 
         time.sleep(1)
-        for row in engine.fetch_open_orders("kiwoom", SYMBOL):
-            if row.order_id == order.order_id:
-                engine.cancel_order("kiwoom", row.order_id, SYMBOL, row.remaining)
-                print("취소 접수", row.remaining, "주")
+        rows = [row for row in engine.fetch_open_orders("kiwoom", SYMBOL)
+                if row.order_id == order.order_id]
+        # 내 주문이 정확히 한 줄이고 내용도 맞을 때만, 한 번 취소합니다.
+        if (len(rows) == 1 and rows[0].symbol == SYMBOL and rows[0].side == "buy"
+                and 1 <= rows[0].remaining <= QUANTITY):
+            engine.cancel_order("kiwoom", order.order_id, SYMBOL, rows[0].remaining)
+            print("취소 접수", rows[0].remaining, "주")
+        elif rows:
+            print("미체결 내용이 주문과 다릅니다. 증권사 화면에서 확인하세요.")
 
         time.sleep(1)
-        for fill in engine.fetch_fills("kiwoom", SYMBOL):
-            if fill.order_id == order.order_id:
-                print("체결", fill.quantity, "주", fill.price)
+        fills = [fill for fill in engine.fetch_fills("kiwoom", SYMBOL)
+                 if fill.order_id == order.order_id]
+        for fill in fills:
+            print("체결", fill.quantity, "주", fill.price)
+        if not rows and not fills:
+            print("미체결에도 체결에도 없습니다. 증권사 화면에서 확인하세요.")
     except kt.OrderOutcomeUnknown:
         print("접수됐을 수도 있습니다. 다시 보내지 말고 미체결과 체결을 확인하세요.")
     except kt.BrokerRejected as error:
@@ -490,7 +499,9 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 - 가격은 원 단위 정수입니다. 호가 단위가 맞는지는 검사하지 않으므로, 맞지 않으면 키움이 거절합니다.
 - 정정은 `amend_order("kiwoom", 주문번호, 종목, 수량, price=새가격)`입니다. 정정하면 **새 주문번호**가
   나오니 다음 정정이나 취소에는 새 번호를 쓰세요.
-- 주문번호는 앞의 0까지 그대로 쓰는 문자열입니다.
+- 주문번호는 앞의 0까지 그대로 쓰는 일곱 자리 문자열입니다. 자릿수가 다르면 보내지 않고
+  `invalid_order_id`를 냅니다.
+- 같은 주문이 여러 줄로 오거나 내용이 다르면 예제처럼 취소하지 말고 직접 확인하세요.
 - 장이 끝난 뒤에는 `broker_paper_market_closed`로 거절됩니다.
 - 체결 한 줄이 체결 한 번인지 주문 전체의 합계인지는 키움 문서에 없습니다. 더하기 전에
   직접 확인하세요.
