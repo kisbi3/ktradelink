@@ -975,7 +975,8 @@ def test_kiwoom_saturated_volume_preserves_quote(raw, expected, clock, monkeypat
     assert factory.call_count == 2
 
 
-def test_legacy_ticker_volume_stops_before_send(native, monkeypatch, no_network):
+@pytest.mark.parametrize("failure", ["reports_marker", "drops_all_volumes"])
+def test_legacy_ticker_volume_stops_before_send(failure, native, monkeypatch, no_network):
     from dataclasses import replace
 
     from ktradelink import _native
@@ -984,6 +985,8 @@ def test_legacy_ticker_volume_stops_before_send(native, monkeypatch, no_network)
 
     def legacy(broker, symbol, venue, payload):
         ticker = decode(broker, symbol, venue, payload)
+        if failure == "drops_all_volumes":
+            return replace(ticker, volume=None)
         if json.loads(payload).get("trde_qty") == "4294967295":
             return replace(ticker, volume=4294967295)
         return ticker

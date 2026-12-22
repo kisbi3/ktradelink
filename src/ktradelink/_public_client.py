@@ -17,7 +17,7 @@ import json
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timezone
 from decimal import Decimal
 from os import getpid
@@ -109,9 +109,8 @@ _FETCH_TICKER = {
         "rt_cd", "0", '{"rt_cd":"0","output":{"stck_prpr":"72000","acml_vol":"0"}}'),
     "kiwoom": _FetchTickerProfile(
         "return_code", 0,
-        '{"return_code":0,"stk_cd":"005930","cur_prc":"-72000","trde_qty":"4294967295",'
+        '{"return_code":0,"stk_cd":"005930","cur_prc":"-72000","trde_qty":"0",'
         '"open_pric":"-0","high_pric":"+72100","low_pric":"-71900"}',
-        preflight_volume=None,
         negative_preflight='{"return_code":0,"stk_cd":"005930","cur_prc":"0"}'),
     "ls": _FetchTickerProfile(
         "rsp_cd", "00000",
@@ -352,9 +351,15 @@ def _decoder_preflight(broker: str) -> bool:
                 and ticker.last == Decimal("72000")
                 and ticker.volume == profile.preflight_volume):
             return False
-        if broker == "kiwoom" and (ticker.open is not None
-                                    or ticker.high != 72100 or ticker.low != 71900):
-            return False
+        if broker == "kiwoom":
+            if ticker.open is not None or ticker.high != 72100 or ticker.low != 71900:
+                return False
+            # Distinguish a real zero from saturation and from dropping all volume.
+            saturated = json.loads(profile.preflight)
+            saturated["trde_qty"] = "4294967295"
+            probe = decode_ticker_candidate(broker, "005930", "KRX", json.dumps(saturated))
+            if type(probe) is not Ticker or probe != replace(ticker, volume=None):
+                return False
     except Exception:
         return False
     if profile.negative_preflight is not None:
