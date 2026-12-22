@@ -13,6 +13,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _https_transport as transport
+from ktradelink._pacing import SharedRequestBudget, _policy
 from ktradelink._us_equity import is_us_symbol, plan_us
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
@@ -117,11 +118,12 @@ def test_a_broken_book_is_refused(change, https):
 
 
 def test_daily_bars_use_new_york_days_and_keep_values_as_sent(https):
-    quote = reply(bars("20261222", "20261221", "20261215"), "usa06012", flag="Y", key="next")
+    quote = reply(bars("20261222", "20261221", "20261215"), "usa06012", flag="Y",
+                  key="AB  NVDA            20261215.000001")
     https.side_effect = [token(), quote]
     result = daily(client())
     assert sent(quote) == (("POST", "/api/us/chart"), "usa06012", {
-        "stex_tp": "ND", "stk_cd": "NVDA", "strt_dt": "20261216", "upd_stkpc_tp": "1", "exrt_appl_tp": "0"})
+        "stex_tp": "ND", "stk_cd": "NVDA", "strt_dt": "20261222", "upd_stkpc_tp": "1", "exrt_appl_tp": "0"})
     assert [bar.session_date for bar in result] == ["2026-12-21", "2026-12-22"]
     last = result[-1]
     assert (last.close, last.high, last.volume) == (Decimal("201.3612"), Decimal("200.04"), 431663)
@@ -152,8 +154,11 @@ def test_daily_pages(https):
     ):
         https.side_effect = [reply(data, "usa06012")]
         assert len(daily(session, **options)) == days
-    https.side_effect = [reply(bars("20261222"), "usa06012", flag="Y", key="")]
-    assert failure(daily, session).reason == "daily_continuation_invalid"
+    for key in ("", "a,b", "a\n", "x" * 51):
+        https.side_effect = [reply(bars("20261222"), "usa06012", flag="Y", key=key)]
+        assert failure(daily, session).reason == "daily_continuation_invalid"
+    https.side_effect = [reply(bars("20261223", "20261222"), "usa06012")]
+    assert failure(daily, session).reason == "daily_page_dates_invalid"
     for data in (bars("20261222", "20261222"), bars("20261322"), bars("20261222", cur_prc=""), dict(OK)):
         https.side_effect = [reply(data, "usa06012")]
         assert failure(daily, session).reason == "quote_rejected_by_decoder"
@@ -216,9 +221,18 @@ def test_network_and_plan_guards(https):
     assert json.loads(plan.json_body)["stk_cd"] == "NVDA"
 
 
+def test_us_reads_have_their_own_pace():
+    quote, chart = (_policy("kiwoom", "paper", "quote", f"/api/us/{name}") for name in ("mrkcond", "chart"))
+    assert (quote, chart) == (("us_quote", 1200), ("us_chart", 1200))
+    budget = SharedRequestBudget()
+    for path in ("/api/us/mrkcond", "/api/us/chart", "/api/dostk/stkinfo"):
+        assert budget.allows("kiwoom", "paper", "quote", path, reserve=True)
+        assert not budget.allows("kiwoom", "paper", "quote", path)
+
+
 @pytest.mark.parametrize("symbol,ok", [
-    ("A", True), ("GOOGL", True), ("BRK.B", True), ("BRK/B", True), ("", False), ("A B", False),
-    ("NVDA\n", False), ("BRK.", False), ('A"', False), (1, False),
+    ("A", True), ("GOOGL", True), ("BRK.B", True), ("BRK/B", True), ("BRKb", True), ("ALL_pb", True), ("ABR-D", True), ("", False), ("A B", False),
+    ("NVDA\n", False), ("nvda", False), ("NVDA,", False), ("A" * 13, False), ('A"', False), (1, False),
 ])
 def test_symbol_grammar(symbol, ok):
     assert is_us_symbol(symbol) is ok

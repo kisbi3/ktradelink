@@ -26,8 +26,9 @@ _ROUTES = {
     "fetch_order_book": ("usa20101", "/api/us/mrkcond"),
     "fetch_ohlcv": ("usa06012", "/api/us/chart"),
 }
-# Library grammar, not a publisher rule: a ticker with an optional class suffix.
-_SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,7}(?:[./-][A-Z0-9]{1,4})?")
+# Library bound, not a publisher rule. Kiwoom's own codes include BRKb, ABR-D,
+# AAC.UN and ALL_pb, so case matters and is never changed.
+_SYMBOL = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
 _DATE = re.compile("[0-9]{8}")
 assert set(_EXCHANGES) == US_VENUES
 
@@ -72,7 +73,9 @@ def plan_us(
         if bounds is None:
             return None
         first, last = bounds
-        body |= {"strt_dt": first.strftime("%Y%m%d"), "upd_stkpc_tp": "1", "exrt_appl_tp": "0"}
+        # Published as a start date, but the paper server answers with this day
+        # as the newest bar and goes back from it.
+        body |= {"strt_dt": last.strftime("%Y%m%d"), "upd_stkpc_tp": "1", "exrt_appl_tp": "0"}
     elif since_ms is not None or until_ms is not None:
         raise QuotePlanUnavailable("Only daily bars take an interval")
     elif limit is not None and (quote_method != "fetch_order_book" or type(limit) is not int
@@ -167,14 +170,19 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
 def select_us_daily(
     plan: UsPlan, page: tuple[Candle, ...], continuation: DailyContinuation,
 ) -> tuple[Candle, ...]:
-    """Bars inside the interval. There is no US calendar to prove each day."""
+    """Bars inside the interval. There is no US calendar to prove each day.
+
+    One page holds about 100 bars, ending on the requested day.
+    """
     received = DeliveryState.RESPONSE_RECEIVED
     if continuation is DailyContinuation.INVALID:
         raise ResponseSchemaError("daily_continuation_invalid", delivery=received, stage="quote")
     assert plan.since_ms is not None and plan.until_ms is not None
+    if page and page[-1].timestamp >= plan.until_ms:
+        raise ResponseSchemaError("daily_page_dates_invalid", delivery=received, stage="quote")
     # An older page can only be ruled out once this one reaches past the start.
     if continuation is DailyContinuation.MORE and (
             not page or page[0].timestamp > plan.since_ms):
         raise IncompleteMarketData("daily_more_pages_indicated", delivery=received, stage="quote")
-    bars = tuple(bar for bar in page if plan.since_ms <= bar.timestamp < plan.until_ms)
+    bars = tuple(bar for bar in page if bar.timestamp >= plan.since_ms)
     return bars if plan.limit is None else bars[:plan.limit]

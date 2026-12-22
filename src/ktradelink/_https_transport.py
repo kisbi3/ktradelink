@@ -1100,7 +1100,8 @@ class HttpsTransport:
                             )
                         if type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan, UsPlan):
                             daily_continuation = continuation_hint(
-                                response.getheader("cont-yn"), response.getheader("next-key")
+                                response.getheader("cont-yn"), response.getheader("next-key"),
+                                spaces=type(request.source) is UsPlan,
                             )
                         response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
                         if (request.source.broker == "meritz"
