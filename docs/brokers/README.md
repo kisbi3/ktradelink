@@ -33,4 +33,5 @@ the current official specification and sanitized authorized responses. See
 
 These contracts use synthetic inputs. They do not grant account access
 or introduce an order transport. The opt-in Kiwoom paper balance reads are
-described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md).
+described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md), the paper orders in
+[ADR 0035](../decisions/0035-kiwoom-paper-orders.md).

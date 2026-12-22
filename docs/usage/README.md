@@ -5,14 +5,15 @@
 > documentation and tested against mocked HTTPS. Apart from a
 > [small set of Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md), live and paper
 > gateways remain unverified. Network
-> access is disabled by default. [Kiwoom paper balance reads](guide.ko.md#12-모의-계좌-잔고) need a
-> separate opt-in. No live account, order or WebSocket operations are exposed.
+> access is disabled by default. [Kiwoom paper balance reads](guide.ko.md#12-모의-계좌-잔고) and
+> [paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in. No live account, live
+> order or WebSocket operations are exposed.
 
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
 
 **[한국어 사용 가이드](guide.ko.md)** walks through installation, keys, quotes,
-daily candles, errors and known data limits with Kiwoom paper examples.
+daily and minute candles, balance, orders, errors and known data limits with Kiwoom paper examples.
 
 [한국어 설치·점검 가이드](preflight.ko.md) includes runnable examples for
 `ktradelink.catalog.MarketCatalog` and `ktradelink.diagnostics.diagnose`.
@@ -37,17 +38,18 @@ topics offline. It does not establish a WebSocket connection.
 | Broker | Public `fetch_ticker` (KRX) | Offline quote / token wire | KRX `fetch_order_book` | KRX `fetch_ohlcv` | Symbol grammar (ADR 0016) |
 | --- | --- | --- | --- | --- | --- |
 | **KIS** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | — | 6 ASCII `[0-9A-Z]` |
-| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | `documented_candidate` (adjusted daily, live and paper) | 6 ASCII digits (`[0-9]`) |
+| **Kiwoom REST** | `documented_candidate` (`live`, `paper`) | Implemented | `documented_candidate` (`live`, `paper`) | `documented_candidate` (adjusted daily, live and paper) | 6 ASCII `[0-9A-Z]` |
 | **LS** | `documented_candidate` (`live` only) | Implemented (`live`) | `unsupported` (offline decoder only) | — | 6 ASCII digits (`[0-9]`) |
 | **DB** | `documented_candidate` (`live` only, acks required) | Implemented (ADR 0015) | `documented_candidate` (live only, five ranks) | — | 6 ASCII `[0-9A-Z]` |
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
 | **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | — | — | 6 ASCII `[0-9A-Z]` |
 
-Toss also offers [active listings by board](market-data-controls.md) and
-explicit BROKER_COMPOSITE books in live configurations only. A dash means
-the corresponding KRX route is unavailable. Discovery returns twelve rows per
+Toss and Kiwoom also offer [listings by board](market-data-controls.md). Kiwoom has
+[minute bars](guide.ko.md#13-분봉과-종목-목록). Toss has explicit
+BROKER_COMPOSITE books in live configurations only. A dash means
+the corresponding KRX route is unavailable. Discovery returns 24 rows per
 broker, two per method. Filter by both `method` and `environment`, including
-when selecting ticker rows. Each client's `capabilities` contains the six
+when selecting ticker rows. Each client's `capabilities` contains the twelve
 rows for its environment.
 
 ```python

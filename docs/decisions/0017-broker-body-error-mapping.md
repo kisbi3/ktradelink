@@ -67,7 +67,8 @@ through HTTP 429/401/403 alone:
    and [marker syntax](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L8-L26).
    Only ASCII digits in a three-to-five-digit bracketed code are considered.
    Bare numbers, WebSocket `CODE=`, other wrapped codes and other fields
-   do not qualify. No upstream message is copied into any exception.
+   do not qualify. [ADR 0035](0035-kiwoom-paper-orders.md) later added wrapped 8031 and 8103, three
+   `RC` codes and numeric refusal details for account and order requests. No upstream message is copied into any exception.
 3. **In-body token drop with zero retries (G-E3, G-E5).** When a mapped
    body error has `drop_token=True` (KIS `EGW00123`, Kiwoom
    `8005` (including the wrapper above), `8031` or `8103`), `BrokerClient._decode` revokes that exact

@@ -26,9 +26,14 @@ with kt.connect(
 For a separately authorized client with the [usual network gates](public-fetch-ticker.md),
 `client.load_markets(market="KOSDAQ")` returns an immutable tuple of
 `ktradelink.models.Market`. Choose KOSPI or KOSDAQ explicitly. The result
-describes the broker's ACTIVE listing universe for that board. Each row has
+describes Toss's ACTIVE listing universe for that board. Each row has
 `broker`, `market`, `symbol`, `name`, `security_type`, `is_common_share` and
 `isin`. A listing does not guarantee execution eligibility or venue.
+
+Kiwoom works the same way, live and paper. It reports no ISIN or common-share
+flag, so both are `None`, and `security_type` is set only for products such as ETF, ETN and
+REIT. `type_label` and `status_label` keep its own Korean text. See
+[ADR 0036](../decisions/0036-kiwoom-minutes-listings-symbols.md).
 
 A cache hit costs no token or data request. A miss uses one data request and
 at most one token request. Snapshots expire after 24 elapsed hours or on

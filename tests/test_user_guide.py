@@ -14,6 +14,7 @@ import pytest
 
 from ktradelink._krx_calendar import known_closure
 from tests.test_account_reads import CASH, ROW, holdings
+from tests.test_kiwoom_bundle import BAR, CHANGED, FILL, LISTED, OK, OPEN
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES
 
@@ -68,6 +69,12 @@ def run(monkeypatch, tmp_path, capsys):
                 "ka11081": lambda: _daily(sent["base_dt"]),
                 "kt00001": lambda: CASH,
                 "kt00018": lambda: holdings(ROW),
+                "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
+                "ka10099": lambda: {**OK, "list": [LISTED]},
+                "kt10000": lambda: {**OK, "ord_no": OPEN["ord_no"]},
+                "kt10003": lambda: CHANGED,
+                "ka10075": lambda: {**OK, "oso": [OPEN]},
+                "ka10076": lambda: {**OK, "cntr": [{**FILL, "ord_no": OPEN["ord_no"]}]},
             }[api]()
             response = conn.getresponse.return_value
             response.status, response.length = 200, None
@@ -116,7 +123,7 @@ TOKEN = ("au10001", None)
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 8
+    assert len(BLOCKS) == 10
 
 
 @pytest.mark.parametrize("index,expected", [
@@ -127,6 +134,8 @@ def test_guide_has_only_the_tested_examples():
     (5, [("ka11081", "005930")]),
     (6, [("ka10001", "005930")]),
     (7, [("kt00001", None), ("kt00018", None)]),
+    (8, [("ka10080", "005930"), ("ka10099", None)]),
+    (9, [(api, "005930") for api in ("ka10004", "kt10000", "ka10075", "kt10003", "ka10076")]),
 ])
 def test_guide_example_runs_with_one_token(run, index, expected):
     output, calls, stopped = run(index)
@@ -138,6 +147,10 @@ def test_guide_example_runs_with_one_token(run, index, expected):
         assert output == ["단기 상승"]
     if index == 7:
         assert output[0] == "예수금 17534 D+2 12550" and output[2] == "005930 가상전자 3 주"
+    if index == 8:
+        assert output == ["12-22 09:05 100 110 90 105 7", "ETF 1 개"]
+    if index == 9:
+        assert output == ["접수 0000069", "취소 접수 3 주", "체결 1 주 910"]
 
 
 def _link(kind, make):

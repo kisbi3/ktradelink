@@ -43,7 +43,8 @@ field (`return_msg` or `msg1`) may accompany those fields. Text is searched
 only for the wrapped Kiwoom row, using the [ADR 0017 marker](../decisions/0017-broker-body-error-mapping.md).
 That row also tolerates `token`, `token_type` and `expires_dt` when each is an
 empty string or null. This is a conservative SDK rule tested offline. The
-paper read did not establish the JSON type or field set. Other wrapped codes stay schema errors. A malformed failure, mixed success and error, or unknown failure
+paper read did not establish the JSON type or field set. [ADR 0035](../decisions/0035-kiwoom-paper-orders.md) extended the rule to `return_code` 2 or 3
+and the codes in this table. Any other wrapped code stays a schema error. A malformed failure, mixed success and error, or unknown failure
 remains a schema error. KIS gateway status fields on a token success are
 rejected. Non-200 status handling and ADR 0017 quote mappings are unchanged,
 including Kiwoom 8031 invalidating the matching rejected quote lease.

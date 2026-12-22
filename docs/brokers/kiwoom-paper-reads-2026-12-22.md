@@ -66,6 +66,28 @@ native module.
 | 2026-12-21 and 22, rejected earlier | Two bars, both volumes above 4294967295 |
 | 2026-09-07 through 2026-12-22 | 73 bars. Exactly 4294967295 on 2026-09-07 through 11, on no later date |
 
+## Response shapes, 16:48 KST
+
+Same account and origin, SDK `be782352bc9e42e601b578982479d39b9c2a76a6`. An operator script
+sent seven market-data requests, once each. All returned HTTP 200, the requested API ID and
+`return_code` 0. It recorded only counts, field names, codes and time labels.
+
+| Request | Observation |
+| --- | --- |
+| ka10099 `mrkt_tp=0` | 2,503 rows, 814,380 bytes, no continuation. 382 codes contain letters. `marketCode` 8 (1,207 rows), 0 (909), 60 (353), 6 (22), 90 (8), 2 (2), 4 and 70 (1 each) |
+| ka10099 `mrkt_tp=10` | 1,840 rows, 625,966 bytes, no continuation. 74 codes contain letters. All `marketCode` 10 |
+| ka10001, ka10004 with `0000D0` | Accepted. The ticker echoed the code |
+| ka10080 005930, 1 and 5 minutes | 900 rows, continuation indicated, symbol echoed, newest first |
+| ka10080 with `base_dt` | Rows run backwards from that date |
+
+- All listed codes were unique and had six characters. No name was empty. There is
+  no ISIN field.
+- The newest five-minute label at 16:48 was 16:45 and the first of the day was 09:00, so
+  labels look like bar starts.
+- Labels ran to 19:59 on a finished day. The five-minute volumes of 2026-12-21 added up
+  to more than the regular daily volume. The venue of the late trades is unknown.
+- 431 one-minute rows covered 469 minutes. Minutes can be missing.
+
 ## What this does not establish
 
 - Capability states stay `documented_candidate`. One account and
