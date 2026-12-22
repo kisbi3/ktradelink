@@ -110,10 +110,25 @@ each sent once. 18 succeeded and the unlisted code was refused as intended.
 The 60-minute bar labeled 15:00 probably includes trades after the regular session. That is an
 inference from the volumes.
 
+## Live server, 22:01 and 22:04 KST
+
+A live account of the maintainer, origin `https://api.kiwoom.com`, after the close. Each read was sent once per run.
+
+| SDK | Reads | Result |
+| --- | --- | --- |
+| `5c8f3e98272631e3ccebf9751811200886e3d0a3` | 005930 ticker, order book, daily, 100 five-minute bars, KOSPI list | All accepted |
+| `a7d031041c6d3a709a8b6d27affc860a1ebf2314` | The same, and balance, holdings, open orders, fills | All accepted. No balance field was missing |
+
+- In both runs the ticker, order book, 16 daily bars, 100 five-minute bars and 2,503 listings were equal to those
+  read from the paper server seconds later. This was one instrument after the close.
+- Amounts, holdings and the number of rows are not recorded here, so the account lists prove only that the
+  requests are accepted.
+- Both runs used `open_broker` on Windows with key files. No order was enabled.
+
 ## What this does not establish
 
 - Capability states stay `documented_candidate`. One account and
-  session do not verify a method in general, and no live gateway was used.
+  session do not verify a method in general.
 - The volume match supports KRX-only daily data for that one bar. It does not
   establish the source of the ticker or the order book.
 - The meaning of a price sign ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md))

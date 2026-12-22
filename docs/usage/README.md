@@ -3,7 +3,7 @@
 > **Status: pre-alpha (offline / `documented_candidate`).** KTradeLink provides
 > experimental ticker, listing, order-book and daily candle methods based on publisher
 > documentation and tested against mocked HTTPS. Apart from a
-> [small set of Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md) and
+> [small set of Kiwoom reads](../brokers/kiwoom-paper-reads-2026-12-22.md) and
 > a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes),
 > gateways remain unverified. Network
 > access is disabled by default. [Kiwoom](guide.ko.md#12-모의-계좌-잔고) and

@@ -35,5 +35,6 @@ kt00018, ka10075, ka10076 and kt10000 to kt10003.
 - An account without cash can still sell what it holds.
 - Reasons named `broker_paper_...` come from messages seen for paper accounts. Other refusals are
   `order_refused_by_broker` with the broker's short codes in `detail`.
-- No live account read or live order has been made with this SDK. The first live order needs its
+- Live account reads were [accepted once](../brokers/kiwoom-paper-reads-2026-12-22.md#live-server-2201-and-2204-kst). Their values were
+  not compared with the broker's screen. No live order has been made. The first live order needs its
   own approval that names the instrument, side, share count and price.
