@@ -56,17 +56,20 @@ def _offset(text: str) -> timezone:
     return timezone(timedelta(minutes=minutes))
 
 
-def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool]:
+def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool, bool]:
     parser = _Parser(prog="paper_smoke.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("--broker", choices=tuple(_ORIGINS), action="append", required=True)
     parser.add_argument("--book", action="count", default=0,
                         help="select one order book read instead of the default ticker")
     parser.add_argument("--send-paper", action="count", default=0,
                         help="request an interactive paper-only run after authorization")
+    parser.add_argument("--show-price", action="count", default=0,
+                        help="with --send-paper, print decoded prices to compare with the broker's screen")
     parser.add_argument("--kis-expiry-offset", action="append", default=[], metavar="±HH:MM",
                         help="operator-confirmed UTC offset for KIS token expiry")
     args = parser.parse_args(argv)
     if (len(args.broker) != 1 or args.send_paper > 1 or args.book > 1
+            or args.show_price > 1 or (args.show_price and not args.send_paper)
             or len(args.kis_expiry_offset) > 1):
         raise _UsageError
     broker = args.broker[0]
@@ -75,7 +78,7 @@ def _options(argv: list[str] | None) -> tuple[str, bool, timezone | None, bool]:
         broker == "kis" and args.send_paper and zone is None
     ):
         raise _UsageError
-    return broker, bool(args.send_paper), zone, bool(args.book)
+    return broker, bool(args.send_paper), zone, bool(args.book), bool(args.show_price)
 
 
 def _route_ready(broker: str, book: bool) -> bool:
@@ -140,7 +143,14 @@ def _credentials() -> kt.Credentials:
     return kt.Credentials(key, secret)
 
 
-def _run(broker: str, send: bool, zone: timezone | None, book: bool, status: PaperStatus) -> int:
+def _prices(**values: Decimal | None) -> str:
+    return "price " + " ".join(
+        f"{name}={'none' if value is None else format(value, 'f')}" for name, value in values.items()
+    )
+
+
+def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
+         status: PaperStatus) -> int:
     if send and not _interactive():
         print("blocked interactive_terminal_required_outside_ci")
         return 2
@@ -181,6 +191,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, status: Pap
                 print("failed book_contract")
                 return 1
             print(f"passed broker={broker} environment=paper book_contract=ok")
+            if show:
+                print(_prices(best_bid=snapshot.bids[0].price, best_ask=snapshot.asks[0].price))
             return 0
         quote = engine.fetch_ticker(broker, "005930", venue="KRX")
     if (type(quote) is not Ticker
@@ -189,6 +201,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, status: Pap
         print("failed ticker_contract")
         return 1
     print(f"passed broker={broker} environment=paper ticker_contract=ok")
+    if show:
+        print(_prices(last=quote.last, open=quote.open, high=quote.high, low=quote.low))
     return 0
 
 

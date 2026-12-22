@@ -70,6 +70,7 @@ def test_default_checks_only_local_plan_and_decoder(runner, broker, capsys):
     ["--broker", _MARKER], _SEND + ["--app-key", _MARKER], _SEND + ["--live"],
     _SEND + ["--yes"], _SEND + ["--send-paper"], _SEND + ["--broker", "kis"],
     _SEND + ["--symbol", "000660"], _SEND + ["--kis-expiry-offset=+00:00"],
+    ["--broker", "kiwoom", "--show-price"], _SEND + ["--show-price", "--show-price"],
     ["--broker", "kiwoom", "--send-p"], _KIS, _KIS + ["--kis-expiry-offset=" + _MARKER],
     _KIS + ["--kis-expiry-offset=+14:01"], _KIS + ["--kis-expiry-offset=-12:01"],
     _KIS + ["--kis-expiry-offset=+00:60"], _KIS + ["--kis-expiry-offset=+９:００"],
@@ -436,6 +437,52 @@ def test_kiwoom_marker_needs_a_failure_and_no_secret_overlap(code, secrets):
 
     body = json.dumps({"return_code": code, "return_msg": "[8030:x]"}).encode()
     assert paper_code("kiwoom", body, secrets) == str(code)
+
+
+@pytest.mark.parametrize("sign", ["", "+", "-"])
+def test_show_price_prints_decoded_ticker_magnitudes(runner, sign, monkeypatch, capsys):
+    pytest.importorskip("_ktradelink_native")
+    import http.client
+
+    from ktradelink._public_client import connect
+    from tests.test_public_fetch_order_book import connection, token
+    from tests.test_public_fetch_ticker import QUOTE_BODIES
+
+    monkeypatch.setattr(runner.kt, "connect", connect)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 1798815600000)
+    quote = {**QUOTE_BODIES["kiwoom"], "cur_prc": f"{sign}72000", "open_pric": "-0",
+             "high_pric": f"{sign}0072100.50", "low_pric": f"{sign}71900"}
+    factory = MagicMock(side_effect=[token("kiwoom"), connection(quote)])
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    assert runner.main([*_SEND, "--show-price"]) == 0
+    lines = _output(capsys).splitlines()
+    assert lines[-2:] == [
+        "passed broker=kiwoom environment=paper ticker_contract=ok",
+        "price last=72000 open=none high=72100.50 low=71900",
+    ]
+    assert factory.call_count == 2
+
+
+def test_show_price_prints_only_the_best_book_level(runner, capsys):
+    from ktradelink.models import OrderBook, OrderBookLevel
+
+    runner._book_decoder_preflight = Mock(return_value=True)
+    runner.input.return_value = "READ PAPER BOOK kiwoom 005930"
+    client = runner.kt.connect.return_value
+    client.fetch_order_book.return_value = OrderBook(
+        "005930", "KRX", "kiwoom",
+        (OrderBookLevel(Decimal("70000"), 1),), (OrderBookLevel(Decimal("70100"), 2),),
+    )
+    assert runner.main([*_SEND, "--book", "--show-price"]) == 0
+    assert _output(capsys).splitlines()[-1] == "price best_bid=70000 best_ask=70100"
+    client.fetch_order_book.assert_called_once_with("005930", venue="KRX", limit=1, params=None)
+
+
+@pytest.mark.parametrize("quote", [None, replace(_QUOTE, symbol="000660"), replace(_QUOTE, last=Decimal(0))])
+def test_show_price_never_prints_an_unaccepted_quote(runner, quote, capsys):
+    runner.kt.connect.return_value.fetch_ticker.return_value = quote
+    assert runner.main([*_SEND, "--show-price"]) == 1
+    assert "price last=" not in _output(capsys)
 
 
 @pytest.mark.parametrize("drift", ["legacy_query", "missing_headers", "wrong_customer"])
