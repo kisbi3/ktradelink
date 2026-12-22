@@ -90,6 +90,14 @@ from ktradelink._request_plan import (
 )
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
+from ktradelink._us_equity import (
+    BOOK_DEPTH,
+    UsPlan,
+    decode_us,
+    is_us_symbol,
+    plan_us,
+    select_us_daily,
+)
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -124,6 +132,7 @@ from ktradelink.models import (
     Position,
     Ticker,
 )
+from ktradelink.models._validation import US_VENUES
 from ktradelink.models.candle import _session_anchor
 
 KNOWN_BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
@@ -134,7 +143,7 @@ UNSUPPORTED = "unsupported"
 # lifetime left is not reused, so it does not expire while a quote is in flight.
 TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
-_SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE")
+_SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE", "NASDAQ", "NYSE", "AMEX")
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
 
 
@@ -268,6 +277,8 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
     """State by method, venue and environment for the selected broker.
 
     Anything not listed is unsupported. Toss books are composite only.
+    One row per method and environment describes Korean venues. Kiwoom's US
+    ticker, order book and daily bars (ADR 0042) have no row of their own.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -788,10 +799,15 @@ class BrokerClient:
                      params: Mapping[str, object] | None = None) -> Ticker:
         """Current quote for one six-character KRX stock code, as a ``Ticker``.
 
+        Kiwoom also reads US shares in dollars: ``fetch_ticker("NVDA", venue="NASDAQ")``,
+        with ``"NYSE"`` and ``"AMEX"`` as the other exchanges.
+
         Sends at most one token request (only when no reusable token is
         cached) and one quote request. Never retries. ``params`` must be
         ``None`` or empty. ``retrieved_at``/``timestamp`` are ``None``.
         """
+        if type(venue) is str and venue in US_VENUES:
+            return cast(Ticker, self._us_quote("fetch_ticker", symbol, venue, params))
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, params)
         self._require_network()
@@ -810,7 +826,13 @@ class BrokerClient:
 
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
+        Kiwoom also reads ten US ranks with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
         """
+        if type(venue) is str and venue in US_VENUES:
+            if limit is not None and (type(limit) is not int or not 1 <= limit <= BOOK_DEPTH):
+                raise InvalidParameter("order_book_limit_out_of_range")
+            return cast(OrderBook, self._us_quote("fetch_order_book", symbol, venue, params,
+                                                  limit=limit))
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, params, composite_book=self._broker == "toss")
         if limit is not None and (type(limit) is not int or not 1 <= limit <= book_depth(self._broker)):
@@ -843,7 +865,17 @@ class BrokerClient:
         required labels returns () without any network access. One page
         must prove the earliest requested bars or raise IncompleteMarketData.
         Dates outside the snapshot remain required, including weekends.
+
+        Kiwoom also reads US shares with ``venue="NASDAQ"``, ``"NYSE"`` or ``"AMEX"``.
+        Labels are then New York midnight, only ``session="extended"`` is
+        accepted, and missing days are not detected: there is no US calendar.
         """
+        if type(venue) is str and venue in US_VENUES:
+            if self._broker == "kiwoom" and (timeframe, adjustment, session) != (
+                    "1d", "adjusted", "extended"):
+                raise UnsupportedCapability("daily_route_not_enabled")
+            return cast(tuple[Candle, ...], self._us_quote(
+                "fetch_ohlcv", symbol, venue, params, limit=limit, since_ms=since, until_ms=until))
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, params)
         if any(type(value) is not str for value in (timeframe, adjustment, session)):
@@ -907,6 +939,30 @@ class BrokerClient:
         self._require_network()
         self._ensure_token(plan, end)
         return cast(tuple[MinuteCandle, ...], self._fetch_quote(plan, end))
+
+    def _us_quote(self, method: str, symbol: object, venue: str, params: object,
+                  **window: int | None) -> object:
+        end = self._deadline()
+        if self._broker != "kiwoom":
+            raise UnsupportedCapability("venue_not_supported")
+        if not is_us_symbol(symbol):
+            raise InvalidSymbol("invalid_us_symbol")
+        _check_params(params)
+        try:
+            plan = plan_us(self._broker, self._environment, method, cast(str, symbol), venue,
+                           **window)
+        except QuotePlanUnavailable:
+            invalid = True
+        else:
+            invalid = False
+        if invalid:
+            raise InvalidParameter("invalid_daily_interval_or_limit")
+        if plan is None:
+            self._require_open()
+            return ()
+        self._require_network()
+        self._ensure_token(plan, end)
+        return cast(object, self._fetch_quote(plan, end))
 
     def _account_plan(self, method: str, symbol: object = None) -> AccountPlan:
         if _capability(self._broker, self._environment, method).state != DOCUMENTED_CANDIDATE:
@@ -1154,7 +1210,7 @@ class BrokerClient:
     def _fetch_quote(self, plan: MarketPlan, end: int | None = None) -> tuple[Market, ...]: ...
 
     @overload
-    def _fetch_quote(self, plan: AccountPlan | MinutePlan | OrderPlan,
+    def _fetch_quote(self, plan: AccountPlan | MinutePlan | OrderPlan | UsPlan,
                      end: int | None = None) -> _Result: ...
 
     def _fetch_quote(self, plan: _transport._QuotePlan, end: int | None = None) -> _Result:
@@ -1217,6 +1273,8 @@ class BrokerClient:
             profile = _METHODS["fetch_minute_ohlcv"][self._broker]
         elif type(plan) is AccountPlan:
             profile = _METHODS[plan.account_method][self._broker]
+        elif type(plan) is UsPlan:
+            profile = _METHODS[plan.quote_method][self._broker]
         elif type(plan) is OrderPlan:
             profile = _ACCOUNT[self._broker]
         elif type(plan) is OrderBookRequestPlan:
@@ -1225,7 +1283,9 @@ class BrokerClient:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) else plan.symbol,
+            # US daily bars carry no symbol, so only the request ID binds them.
+            symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) or (
+                type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv") else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan,
         )
         if status_result is not None:
@@ -1237,7 +1297,7 @@ class BrokerClient:
             raise status_result.error_cls(
                 status_result.reason, delivery=received, stage="quote",
                 detail=(kiwoom_refusal_codes(text)
-                        if self._broker == "kiwoom" and type(plan) in (AccountPlan, OrderPlan)
+                        if self._broker == "kiwoom" and type(plan) in (AccountPlan, OrderPlan, UsPlan)
                         else meritz_refusal_code(parse_wire_json(text))
                         if self._broker == "meritz"
                         and status_result.error_cls is not ResponseSchemaError else None),
@@ -1275,6 +1335,8 @@ class BrokerClient:
                 result = decode_minutes(plan, text)
             elif type(plan) is OrderPlan:
                 result = decode_receipt(plan, text)
+            elif type(plan) is UsPlan:
+                result = cast(_Result, decode_us(plan, text))
             elif type(plan) is OrderBookRequestPlan:
                 result = decode_offline_order_book_response(
                     plan, http_status=response.status, json_text=text
@@ -1297,7 +1359,10 @@ class BrokerClient:
                                 continuation=extended_continuation(text))
         if type(plan) is MarketPlan:
             return cast(tuple[Market, ...], result)
-        if type(plan) in (AccountPlan, MinutePlan, OrderPlan):
+        if type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv":
+            return select_us_daily(plan, cast(tuple[Candle, ...], result),
+                                   response.daily_continuation)
+        if type(plan) in (AccountPlan, MinutePlan, OrderPlan, UsPlan):
             return result
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (not isinstance(result, (Ticker, OrderBook)) or type(result) is not expected_type

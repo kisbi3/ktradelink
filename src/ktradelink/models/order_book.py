@@ -10,6 +10,7 @@ from ktradelink.models._validation import (
     validate_integer,
     validate_price,
     validate_provenance,
+    venue_currency,
 )
 
 
@@ -65,6 +66,11 @@ class OrderBook:
         validate_integer("timestamp", self.timestamp)
         validate_integer("retrieved_at", self.retrieved_at)
         object.__setattr__(self, "info", freeze_info(self.info))
+
+    @property
+    def currency(self) -> str:
+        """``"USD"`` on a US exchange, otherwise ``"KRW"``. Prices are never converted."""
+        return venue_currency(self.venue)
 
     def __hash__(self) -> int:
         return hash((

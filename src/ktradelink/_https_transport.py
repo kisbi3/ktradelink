@@ -62,14 +62,15 @@ from ktradelink._transport_status import (
     TransportFailure,
     http_failure,
 )
+from ktradelink._us_equity import UsPlan, plan_us
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
-                MinutePlan, OrderPlan, ExtendedDailyPlan)
+                MinutePlan, OrderPlan, ExtendedDailyPlan, UsPlan)
 _QuotePlan = (
     QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
-    | MinutePlan | OrderPlan | ExtendedDailyPlan
+    | MinutePlan | OrderPlan | ExtendedDailyPlan | UsPlan
 )
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
@@ -243,6 +244,12 @@ class WireRequest:
                         self.source.broker, self.source.environment, self.source.symbol,
                         self.source.minutes, until_date=self.source.until_date,
                         limit=self.source.limit,
+                    )
+                elif type(self.source) is UsPlan:
+                    canonical = plan_us(
+                        self.source.broker, self.source.environment, self.source.quote_method,
+                        self.source.symbol, self.source.venue, limit=self.source.limit,
+                        since_ms=self.source.since_ms, until_ms=self.source.until_ms,
                     )
                 elif type(self.source) is OrderPlan:
                     canonical = plan_order(
@@ -1091,7 +1098,7 @@ class HttpsTransport:
                             regular_daily_api_matched = (
                                 type(api_id) is str and api_id == REGULAR_DAILY_API_ID
                             )
-                        if type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan):
+                        if type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan, UsPlan):
                             daily_continuation = continuation_hint(
                                 response.getheader("cont-yn"), response.getheader("next-key")
                             )

@@ -71,16 +71,16 @@ class RegularDailyPlan:
 
 
 def daily_bounds(
-    since_ms: int | None, until_ms: int | None, limit: int | None,
+    since_ms: int | None, until_ms: int | None, limit: int | None, *, zone: str = "Asia/Seoul",
 ) -> tuple[date, date] | None:
-    """Inclusive Seoul midnight labels in a half-open UTC millisecond interval."""
+    """Inclusive local midnight labels in a half-open UTC millisecond interval."""
     if (type(since_ms) is not int or type(until_ms) is not int or not 0 <= since_ms < until_ms
             or (limit is not None and (type(limit) is not int or limit < 1))):
         raise QuotePlanUnavailable("Invalid daily interval or limit")
     try:
-        seoul = ZoneInfo("Asia/Seoul")
-        start = (_EPOCH + timedelta(milliseconds=since_ms)).astimezone(seoul)
-        last = (_EPOCH + timedelta(milliseconds=until_ms - 1)).astimezone(seoul).date()
+        local = ZoneInfo(zone)
+        start = (_EPOCH + timedelta(milliseconds=since_ms)).astimezone(local)
+        last = (_EPOCH + timedelta(milliseconds=until_ms - 1)).astimezone(local).date()
         first = start.date()
         if start.time() != time.min:
             if first == last:

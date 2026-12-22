@@ -10,7 +10,13 @@ _SENSITIVE_KEY_FRAGMENTS = (
     "token", "secret", "password", "account", "authorization",
     "credential", "cookie", "apikey", "appkey", "acnt", "acct", "seckey",
 )
-_VENUES = frozenset({"KRX", "NXT", "BROKER_COMPOSITE"})
+US_VENUES = frozenset({"NASDAQ", "NYSE", "AMEX"})
+_VENUES = frozenset({"KRX", "NXT", "BROKER_COMPOSITE"}) | US_VENUES
+
+
+def venue_currency(venue: str) -> str:
+    """Every other venue in this package is Korean."""
+    return "USD" if venue in US_VENUES else "KRW"
 
 
 def validate_provenance(
