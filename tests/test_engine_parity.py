@@ -100,6 +100,12 @@ def test_other_typed_reads(monkeypatch):
     assert type(markets[0]) is Market
 
 
+@pytest.mark.parametrize("method", ["fetch_balance", "fetch_positions"])
+def test_live_account_reads_never_write(monkeypatch, method):
+    result = compare(monkeypatch, "kiwoom", tuple, method, "kiwoom")
+    assert result[:3] == (kt.UnsupportedCapability, None, kt.DeliveryState.NOT_SENT)
+
+
 @pytest.mark.parametrize("method", ["fetch_ticker", "fetch_order_book", "fetch_ohlcv"])
 def test_invalid_request_never_writes(monkeypatch, method):
     extra = {"adjustment": "adjusted"} if method == "fetch_ohlcv" else {}

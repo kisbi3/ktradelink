@@ -32,6 +32,7 @@ __all__ = [
     "BrokerUnavailable",
     "ClientClosed",
     "DeliveryState",
+    "IncompleteAccountData",
     "IncompleteMarketData",
     "InvalidParameter",
     "InvalidSymbol",
@@ -107,6 +108,10 @@ class InvalidVenue(KTradeLinkError):
 
 class InvalidParameter(KTradeLinkError):
     """An argument is malformed, unknown or not accepted yet (e.g. ``params``)."""
+
+
+class IncompleteAccountData(KTradeLinkError):
+    """The broker indicated more holdings than the single page that was read."""
 
 
 class IncompleteMarketData(KTradeLinkError):

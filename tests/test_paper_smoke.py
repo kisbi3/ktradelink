@@ -176,6 +176,7 @@ def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, of
         kis_expiry_timezone=None if offset is None else timezone(timedelta(minutes=offset)),
         allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000, request_budget=None,
         db_production_key_acknowledged=False, db_no_prior_token_acknowledged=False,
+        allow_account=False,
     )
     client.fetch_ticker.assert_called_once_with("005930", venue="KRX", params=None)
     client.close.assert_called_once_with()

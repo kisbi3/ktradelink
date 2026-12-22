@@ -24,6 +24,7 @@ from time import monotonic_ns as _elapsed_ns
 from typing import Never
 from urllib.parse import urlencode, urlsplit
 
+from ktradelink._account import AccountPlan, plan_account
 from ktradelink._credential_runtime import (
     BearerLease,
     CredentialError,
@@ -60,8 +61,10 @@ from ktradelink._transport_status import (
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState
 
-_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan)
-_QuotePlan = QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan
+_QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan)
+_QuotePlan = (
+    QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
+)
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
 
@@ -211,6 +214,10 @@ class WireRequest:
                 if type(self.source) is MarketPlan:
                     canonical = plan_markets(
                         self.source.broker, self.source.environment, self.source.market
+                    )
+                elif type(self.source) is AccountPlan:
+                    canonical = plan_account(
+                        self.source.broker, self.source.environment, self.source.account_method
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
@@ -1026,7 +1033,7 @@ class HttpsTransport:
 
                 if failure is None:
                     try:
-                        if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan))
+                        if (isinstance(request.source, (QuoteRequestPlan, OrderBookRequestPlan, AccountPlan))
                                 and request.source.broker in ("kis", "kiwoom")):
                             # Kiwoom requires the response ID. Check any KIS echo
                             # defensively. Duplicate headers join with commas and fail.
@@ -1044,6 +1051,7 @@ class HttpsTransport:
                             regular_daily_api_matched = (
                                 type(api_id) is str and api_id == REGULAR_DAILY_API_ID
                             )
+                        if type(request.source) in (RegularDailyPlan, AccountPlan):
                             daily_continuation = continuation_hint(
                                 response.getheader("cont-yn"), response.getheader("next-key")
                             )

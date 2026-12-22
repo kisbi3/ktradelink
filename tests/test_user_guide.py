@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ktradelink._krx_calendar import known_closure
+from tests.test_account_reads import CASH, ROW, holdings
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES
 
@@ -65,6 +66,8 @@ def run(monkeypatch, tmp_path, capsys):
                 "ka10001": lambda: {**QUOTE_BODIES["kiwoom"], "stk_cd": sent["stk_cd"]},
                 "ka10004": lambda: payload("kiwoom"),
                 "ka11081": lambda: _daily(sent["base_dt"]),
+                "kt00001": lambda: CASH,
+                "kt00018": lambda: holdings(ROW),
             }[api]()
             response = conn.getresponse.return_value
             response.status, response.length = 200, None
@@ -113,7 +116,7 @@ TOKEN = ("au10001", None)
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 7
+    assert len(BLOCKS) == 8
 
 
 @pytest.mark.parametrize("index,expected", [
@@ -123,6 +126,7 @@ def test_guide_has_only_the_tested_examples():
     (4, [("ka11081", "005930")]),
     (5, [("ka11081", "005930")]),
     (6, [("ka10001", "005930")]),
+    (7, [("kt00001", None), ("kt00018", None)]),
 ])
 def test_guide_example_runs_with_one_token(run, index, expected):
     output, calls, stopped = run(index)
@@ -132,6 +136,8 @@ def test_guide_example_runs_with_one_token(run, index, expected):
         assert (output[0][:10], output[-1][:10]) == ("2026-12-08", "2026-12-21")
     if index == 5:
         assert output == ["단기 상승"]
+    if index == 7:
+        assert output[0] == "예수금 17534 D+2 12550" and output[2] == "005930 가상전자 3 주"
 
 
 def _link(kind, make):

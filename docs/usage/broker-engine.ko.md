@@ -3,7 +3,8 @@
 `ktradelink.engine.BrokerEngine`은 같은 환경에서 여러 증권사의 연결을 관리합니다.
 등록한 증권사마다 인증 정보와 토큰, 요청 간격, 종목 목록 캐시를 분리합니다.
 시세는 기존 SDK의 `Ticker`, `OrderBook`, `Candle`, `Market`으로 받습니다.
-계좌 조회와 주문은 제공하지 않습니다.
+[키움 모의 계좌의 잔고](guide.ko.md#12-모의-계좌-잔고)는 별도 동의 후 읽을 수 있습니다.
+실전 계좌 조회와 주문은 제공하지 않습니다.
 
 ## 키 없이 먼저 확인하기
 
@@ -31,7 +32,7 @@ python tools/paper_smoke.py --broker kis --book
 | 증권사 | 실전 설정에서 구현한 조회 | 공식 모의투자 설정에서 구현한 조회 |
 | --- | --- | --- |
 | 한국투자 `kis` | 현재가, 호가 | 현재가, 호가 |
-| 키움 `kiwoom` | 현재가, 호가, 정규장 수정 일봉 | 현재가, 호가, 정규장 수정 일봉 |
+| 키움 `kiwoom` | 현재가, 호가, 정규장 수정 일봉 | 현재가, 호가, 정규장 수정 일봉, 잔고 |
 | LS `ls` | 현재가 | REST 서버 선택 방식 미확인 |
 | DB `db` | 현재가, 호가 | 공용 서버에서 키에 따른 환경 구분 미확인 |
 | 토스 `toss` | 현재가, 통합 호가, 시장별 종목 목록 | 별도 모의 서버 근거 부족 |
@@ -118,6 +119,8 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
   명시합니다. 호가의 종목과 시장 필드는 요청에 근거할 수 있습니다.
 - [키움 일봉](public-fetch-ohlcv.md)은 `fetch_ohlcv("kiwoom", symbol, since=...,
   until=..., adjustment="adjusted")`로 요청합니다. 양쪽 경계는 UTC 밀리초입니다.
+- [키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)는 `fetch_balance("kiwoom")`와
+  `fetch_positions("kiwoom")`로 읽습니다. `add_broker`에 `allow_account=True`가 필요합니다.
 - [토스 종목 목록](market-data-controls.md)은 `load_markets("toss", market="KOSPI")`
   또는 `market="KOSDAQ"`으로 구분합니다.
 

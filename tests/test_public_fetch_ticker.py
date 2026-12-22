@@ -158,7 +158,8 @@ def assert_clean(error):
 def test_public_all_is_exact_and_resolvable():
     assert sorted(ktradelink.__all__) == sorted([
         "AuthenticationError", "BrokerClient", "BrokerRejected", "BrokerUnavailable",
-        "Capability", "ClientClosed", "Credentials", "DeliveryState", "IncompleteMarketData",
+        "Capability", "ClientClosed", "Credentials", "DeliveryState", "IncompleteAccountData",
+        "IncompleteMarketData",
         "InvalidParameter",
         "InvalidSymbol", "InvalidVenue", "KTradeLinkError", "NetworkDisabled",
         "PermissionDenied", "RateLimitExceeded", "ResponseSchemaError", "TransportError",

@@ -52,9 +52,19 @@ Prices are omitted here.
   gateway stopped capping new rows after 2026-09-11, but older rows keep the marker.
 - A request for 2026-12-21 and 22 alone was still rejected because of those older rows.
   [ADR 0033](../decisions/0033-kiwoom-volume-saturation.md) was then revised to return volumes as
-  received. The gateway has not been read with that change.
+  received. The last section records a read with that change.
 - The maintainer checked the broker's chart and agreed that the 2026-09-11 volume is truncated.
   The other 107 marker rows were not compared with another source.
+
+## 252670 after the volume change, 16:21 KST
+
+Same account and origin, SDK `be782352bc9e42e601b578982479d39b9c2a76a6` with a rebuilt
+native module.
+
+| Daily request | Result |
+| --- | --- |
+| 2026-12-21 and 22, rejected earlier | Two bars, both volumes above 4294967295 |
+| 2026-09-07 through 2026-12-22 | 73 bars. Exactly 4294967295 on 2026-09-07 through 11, on no later date |
 
 ## What this does not establish
 

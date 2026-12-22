@@ -5,8 +5,8 @@
 > documentation and tested against mocked HTTPS. Apart from a
 > [small set of Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md), live and paper
 > gateways remain unverified. Network
-> access is disabled by default; no account, order or WebSocket operations are
-> exposed.
+> access is disabled by default. [Kiwoom paper balance reads](guide.ko.md#12-모의-계좌-잔고) need a
+> separate opt-in. No live account, order or WebSocket operations are exposed.
 
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.
@@ -45,9 +45,9 @@ topics offline. It does not establish a WebSocket connection.
 
 Toss also offers [active listings by board](market-data-controls.md) and
 explicit BROKER_COMPOSITE books in live configurations only. A dash means
-the corresponding KRX route is unavailable. Discovery returns eight rows per
+the corresponding KRX route is unavailable. Discovery returns twelve rows per
 broker, two per method. Filter by both `method` and `environment`, including
-when selecting ticker rows. Each client's `capabilities` contains the four
+when selecting ticker rows. Each client's `capabilities` contains the six
 rows for its environment.
 
 ```python
@@ -171,7 +171,7 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 ## 5. Architecture, evidence & collaboration docs
 
 - **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
-  (ADR 0001–0021)
+  (ADR 0001–0034)
 - **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
 - **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
 - **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)

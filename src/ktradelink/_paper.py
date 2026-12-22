@@ -1,7 +1,8 @@
-"""Private offline paper readiness checks, scoped to KR equity market data.
+"""Private offline paper readiness checks, scoped to KR equity market data
+and Kiwoom account reads.
 
-See docs/brokers/paper-readiness-2026-12-19.md. No account, credential, token,
-or transport operations. A candidate is neither verification nor permission.
+See docs/brokers/paper-readiness-2026-12-19.md and ADR 0034.
+No credential, token or transport operations. A candidate is neither verification nor permission.
 """
 
 import json
@@ -20,7 +21,9 @@ from ktradelink._request_plan import (
 # never widen this private readiness check without a fresh evidence review.
 _CANDIDATES = {
     "kis": ("https://openapivts.koreainvestment.com:29443", ("fetch_ticker", "fetch_order_book")),
-    "kiwoom": ("https://mockapi.kiwoom.com", ("fetch_ticker", "fetch_order_book", "fetch_ohlcv")),
+    "kiwoom": ("https://mockapi.kiwoom.com", (
+        "fetch_ticker", "fetch_order_book", "fetch_ohlcv", "fetch_balance", "fetch_positions",
+    )),
 }
 _BLOCKERS = {
     "ls": "paper_rest_routing_unverified",
@@ -49,9 +52,10 @@ def paper_profile(broker: str, method: str = "fetch_ticker") -> PaperProfile:
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise QuotePlanUnavailable("Unknown broker")
     if type(method) is not str or method not in (
-        "fetch_ticker", "fetch_order_book", "fetch_ohlcv", "load_markets"
+        "fetch_ticker", "fetch_order_book", "fetch_ohlcv", "load_markets",
+        "fetch_balance", "fetch_positions",
     ):
-        raise QuotePlanUnavailable("Unknown market data method")
+        raise QuotePlanUnavailable("Unknown read method")
     if broker in _BLOCKERS:
         return PaperProfile(broker, method, "blocked", _BLOCKERS[broker])
     if broker == "db" and method in _DB_ROUTES:

@@ -6,8 +6,9 @@ DB, Toss and Meritz, ``fetch_order_book`` for KIS, Kiwoom and DB, and bounded ad
 Tests use synthetic inputs and mocked HTTPS. The separate simulation module
 replays local data with no credential or network path.
 Live and paper gateways remain unverified.
-Network access is off by default. There are no account, order or streaming
-operations.
+Network access is off by default. ``fetch_balance`` and ``fetch_positions``
+read a Kiwoom paper account after a separate opt-in. There are no live account,
+order or streaming operations.
 """
 
 from ktradelink._public_client import (
@@ -23,6 +24,7 @@ from ktradelink.errors import (
     BrokerUnavailable,
     ClientClosed,
     DeliveryState,
+    IncompleteAccountData,
     IncompleteMarketData,
     InvalidParameter,
     InvalidSymbol,
@@ -47,6 +49,7 @@ __all__ = [
     "ClientClosed",
     "Credentials",
     "DeliveryState",
+    "IncompleteAccountData",
     "IncompleteMarketData",
     "InvalidParameter",
     "InvalidSymbol",
