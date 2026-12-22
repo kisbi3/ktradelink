@@ -13,3 +13,7 @@ crate-type = ["cdylib"]
 ktradelink-core = { path = "../../crates/ktradelink-core" }
 ktradelink-decoders = { path = "../../crates/ktradelink-decoders" }
 pyo3 = "=0.29.0"
+
+[features]
+# One release wheel per platform for CPython 3.11 and newer.
+abi3 = ["pyo3/abi3-py311"]
