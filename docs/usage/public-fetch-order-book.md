@@ -38,10 +38,10 @@ ticker request cannot substitute for the native book decoder check.
   DB requires five. Toss depth varies. Cap each side locally with an integer
   from 1 through 10 (DB through 5). Invalid limits, including booleans, raise
   `InvalidParameter` before sending. `params` must be empty or omitted.
-- All supplied and required ranks must validate even for `limit=1`. Missing levels, a
-  zero-price placeholder and signed Kiwoom prices raise `ResponseSchemaError`.
-  The publisher has not explained the signs. Real signed responses and thin
-  books may therefore fail.
+- Kiwoom ka10004 accepts one optional leading sign on prices at all ten
+  ranks per side and returns each magnitude ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)).
+  Sizes remain unsigned. Missing levels, zero prices (including signed zero)
+  and malformed prices raise `ResponseSchemaError` even beyond `limit=1`.
 - The symbol follows ADR 0016. KIS accepts six ASCII uppercase letters or
   digits in the planner, as do DB and Toss. Kiwoom requires six digits.
   KRX is the default. Symbol and scope are request context.

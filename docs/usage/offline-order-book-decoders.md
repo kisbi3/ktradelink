@@ -9,7 +9,7 @@ existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-off
 | Broker | Source shape | Decoder | Offline plan |
 | --- | --- | --- | --- |
 | `kis` | `FHKST01010200` `output1`, string values | yes | yes (live/paper) |
-| `kiwoom` | `ka10004` root, string values, **unsigned prices only** | yes | yes (live/mock) |
+| `kiwoom` | `ka10004` root, strings, one optional sign on prices | yes | yes (live/mock) |
 | `ls` | `t1101` `t1101OutBlock`, JSON integers, `shcode` echo | yes | **no**: t1101 has no venue selector |
 | `db` | HOGA Out, five ranks, strings | yes | yes (live) |
 | `toss` | variable-depth result, BROKER_COMPOSITE | yes | yes (live) |
@@ -19,7 +19,7 @@ See [additional source evidence](../brokers/market-data-controls-2026-12-19.md).
 
 ## Requirements
 
-The decoder lives in the optional native extension (contract version 6):
+The decoder lives in the optional native extension (contract version 7):
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"
@@ -69,8 +69,9 @@ decoder runs.
   `UnverifiedEmptyLevel`; a zero price with a quantity is `InvalidPrice`.
   Fixed-depth routes require every rank. Toss arrays may be empty and
   reject zero prices as invalid.
-- Missing, `null`, blank, signed or wrongly typed fields are errors. They
-  are never read as an empty level.
+- Only ka10004 prices may have a leading `+` or `-` ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)).
+  The decoder checks magnitudes at every rank. Missing, `null`, blank,
+  malformed or wrongly typed fields fail. Quantities stay unsigned.
 - `limit` is per side, `1..10` (DB `1..5`). Above that cap it raises `DepthExceeded` and is
   never clamped. Ordering is checked on the full book first.
 - A status is required: KIS `rt_cd "0"`, Kiwoom `return_code 0`, LS and DB

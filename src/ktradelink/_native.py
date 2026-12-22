@@ -6,7 +6,7 @@ from types import ModuleType
 from ktradelink.models import Candle, OrderBook, Ticker
 
 _MODULE = "_ktradelink_native"
-_CONTRACT_VERSION = 6  # Enforces updated ticker identity and Meritz status checks.
+_CONTRACT_VERSION = 7  # Kiwoom quote price magnitudes and ticker zeros (ADR 0031).
 
 
 class NativeCoreUnavailable(ImportError):

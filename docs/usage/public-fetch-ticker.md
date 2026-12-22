@@ -11,8 +11,13 @@ Design and limits: [ADR 0013](../decisions/0013-public-fetch-ticker-surface.md).
 [Current response checks](../brokers/ticker-identity-2026-12-19.md)
 require matching KIS and Kiwoom ticker codes. Missing or conflicting
 codes give `quote_symbol_unverified`. Missing Kiwoom API IDs and mismatched
-TR echoes give `quote_api_id_mismatch`. Signed Kiwoom decimal strings
-give `quote_signed_price` or `quote_signed_zero`. Use native contract 6.
+TR echoes give `quote_api_id_mismatch`. Use native contract 7.
+
+For Kiwoom ka10001, [ADR 0031](../decisions/0031-kiwoom-quote-prices.md) takes the magnitude of
+`cur_prc`, `open_pric`, `high_pric` and `low_pric`. One leading `+` or `-` is
+optional. A zero last price or malformed price raises `ResponseSchemaError`
+with `quote_rejected_by_decoder`. Zero open, high or low becomes `None`,
+including `-0`. Signed volume remains invalid.
 
 ## Offline: nothing is sent
 
@@ -135,7 +140,7 @@ uses local intervals and cannot guarantee the broker’s changing quota.
 
 Everything about the real gateways: whether they accept these exact
 requests, the KIS expiry time zone, the full set of status codes, rate
-limits, Kiwoom's signed prices, and whether a quote really comes from KRX.
+limits, agreement with Kiwoom's displayed prices, and KRX provenance.
 See the [2026-11-05 ledger](../brokers/live-auth-transport-gates-2026-11-05.md).
 Quote data is broker market data; its redistribution terms are not
 established here.

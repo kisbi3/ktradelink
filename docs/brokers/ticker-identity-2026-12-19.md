@@ -11,7 +11,7 @@ synthetic responses. No paper or live account was used.
 | Broker | Private Rust ticker decoder | Remaining limitation |
 | --- | --- | --- |
 | KIS | Check `output.stck_shrn_iscd` when present. | Older synthetic inputs can omit the code. |
-| Kiwoom REST | Check root `stk_cd` when present. | Older synthetic inputs can omit the code. Signed prices remain rejected. |
+| Kiwoom REST | Check root `stk_cd` when present. | Older synthetic inputs can omit the code. |
 | LS | Require `t1102OutBlock.shcode` and root `rsp_cd` equal to `"00000"`. | A code match does not identify the trading venue. |
 | DB | Require root `rsp_cd` equal to `"00000"` and use the requested symbol. | Single-symbol `PRICE` has no documented response code identifying the instrument. |
 | Toss | Select exactly one matching `result[].symbol` and require `currency` equal to `KRW`. | Currency does not identify the venue. |
@@ -105,9 +105,8 @@ the request, including a non-string value. Absence remains acceptable.
 Matching these optional extra fields does not establish book provenance.
 Neither method infers a venue from an API ID.
 
-For Kiwoom ticker price strings, the SDK separates signed zero from other
-signed decimal values in diagnostics. It accepts neither as an unsigned
-price. A leading sign could have broker-specific meaning. No magnitude,
-direction or missing-value rule has been verified on an account. Plain
-unsigned zero remains distinct from a missing price. The private native
-contract is now 6 so an older decoder cannot bypass the new symbol checks.
+Native contract 7 retains the symbol checks from contract 6 and applies
+[ADR 0031](../decisions/0031-kiwoom-quote-prices.md) to Kiwoom quotes. One leading sign is
+optional. Use the magnitude for mapped prices. A zero last price fails and
+zero open, high or low becomes `None`. The [evidence and limits](prepaper-wire-2026-12-19.md)
+still require confirmation against the broker's display.

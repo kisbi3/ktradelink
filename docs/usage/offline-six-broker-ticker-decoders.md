@@ -14,7 +14,7 @@ Publisher response-shaped JSON (six native envelopes)
 crates/ktradelink-decoders/
     - JSON syntax and duplicate-key validation
     - broker-specific field extraction
-    - no guess about native signs or venue
+    - apply only the mapped price rules, preserve venue
     |
     v
 crates/ktradelink-core/         <-- still dependency-free
@@ -60,17 +60,17 @@ broker sent it.
 - Six broker *candidate* profiles are `kis`, `kiwoom`, `ls`, `db`,
   `toss`, `meritz`. For `ls`, this is the published t1102 `t1102OutBlock`
   shape (ADR 0010), not a gateway-verified decoder.
-- Price parsing is exact unsigned fixed-decimal text; only LS t1102 also
-  accepts a JSON unsigned **integer** for `price`.
+- Prices use exact fixed-decimal text. Kiwoom ka10001 accepts one optional
+  leading sign on its four mapped prices and returns the magnitude
+  ([ADR 0031](../decisions/0031-kiwoom-quote-prices.md)). A zero `cur_prc` fails and zero open,
+  high or low becomes `None`, including signed zero.
 - Broker output fields and wrappers are **not interchangeable**. DB `Sdpr`
-  is never assigned to `previous_close`. Signed Kiwoom `cur_prc` strings
-  fail until its native semantics are documented; no `abs()`.
+  is never assigned to `previous_close`.
 - Toss `result` is a *list*: select the exact symbol, reject duplicates or
   wrong currency. ISO source timestamp is not converted at this phase; it is
   `None` in the normalized model until a separately validated time mapping.
 - If no evidenced field is present, the corresponding value is `None`.
-  A valid literal zero stays 0. Empty or malformed present fields fail rather
-  than being silently replaced. Never infer bid/ask from separate endpoints.
+  Malformed present fields fail. Never infer bid/ask from separate endpoints.
 - Caller symbol is validated before JSON parsing in ALL six profiles.
   Toss required symbol/currency fields distinguish missing/null from
   malformed type; optional Kiwoom/LS identifiers distinguish wrong type

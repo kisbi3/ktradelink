@@ -1,21 +1,10 @@
-"""Check quote envelopes, symbol echoes and ambiguous prices before decoding."""
+"""Check quote envelopes and symbol echoes before native price decoding."""
 
-import re
 from dataclasses import dataclass
 
 from ktradelink._error_codes import BodyErrorDecision, classify_quote_body_error, kis_quote_failure
-from ktradelink._order_book_plan import ORDER_BOOK_DEPTH
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import BrokerRejected, ResponseSchemaError
-
-_KIWOOM_TICKER_PRICES = ("cur_prc", "open_pric", "high_pric", "low_pric")
-_KIWOOM_BOOK_PRICES = ("sel_fpr_bid", "buy_fpr_bid") + tuple(
-    f"{side}_{rank}th_pre_bid"
-    for rank in range(2, ORDER_BOOK_DEPTH + 1)
-    for side in ("sel", "buy")
-)
-_SIGNED_PRICE = re.compile(r"[+-][0-9]+(?:[.][0-9]+)?")
-_SIGNED_ZERO = re.compile(r"[+-]0+(?:[.]0+)?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,15 +67,4 @@ def status_failure(
         return BodyErrorDecision(ResponseSchemaError, "quote_symbol_unverified")
     if not success:
         return classify_quote_body_error(broker, root)
-    if broker == "kiwoom" and symbol is not None:
-        # The field tables allow signed text but do not define its meaning.
-        # Check the entire source depth, including levels beyond the output cap.
-        fields = _KIWOOM_BOOK_PRICES if order_book else _KIWOOM_TICKER_PRICES
-        for field in fields:
-            price = root.get(field)
-            if (type(price) is str and price.startswith(("+", "-"))
-                    and _SIGNED_PRICE.fullmatch(price)):
-                reason = "quote_signed_zero" if _SIGNED_ZERO.fullmatch(price) else "quote_signed_price"
-                return BodyErrorDecision(ResponseSchemaError, reason,
-                                         detail=f"{field}: InvalidPrice")
     return None

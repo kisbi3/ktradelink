@@ -200,6 +200,33 @@ fn price(
         .map_err(|_| error(key, DecodeKind::InvalidPrice))
 }
 
+/// ADR 0031: only mapped ka10001 and ka10004 prices carry a direction sign.
+/// Strip at most one sign and let the strict decimal parser validate the rest.
+fn kiwoom_quote_price(raw: &str, key: &'static str) -> Result<Price, DecodeError> {
+    let magnitude = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    Price::parse(magnitude, key).map_err(|_| error(key, DecodeKind::InvalidPrice))
+}
+
+fn kiwoom_ticker_price(
+    record: &Map<String, Value>,
+    key: &'static str,
+    required: bool,
+) -> Result<Option<Price>, DecodeError> {
+    let price = match record.get(key) {
+        None | Some(Value::Null) if !required => return Ok(None),
+        None | Some(Value::Null) => return Err(error(key, DecodeKind::MissingRequired)),
+        Some(Value::String(raw)) => kiwoom_quote_price(raw, key)?,
+        _ => return Err(error(key, DecodeKind::InvalidPrice)),
+    };
+    if !price.is_zero() {
+        Ok(Some(price))
+    } else if required {
+        Err(error(key, DecodeKind::InvalidPrice))
+    } else {
+        Ok(None)
+    }
+}
+
 fn volume(record: &Map<String, Value>, key: &'static str) -> Result<Option<u64>, DecodeError> {
     let value = match record.get(key) {
         None | Some(Value::Null) => return Ok(None),
@@ -360,11 +387,10 @@ pub fn decode_ticker_candidate(
         Broker::Kiwoom => {
             status(root, "return_code", StatusSpec::IntegerZero)?;
             matching_identifier(root, "stk_cd", symbol)?;
-            // DO NOT abs() signed Kiwoom price strings until source rules are verified.
-            prices.last = price(root, "cur_prc", true, false)?;
-            prices.open = price(root, "open_pric", false, false)?;
-            prices.high = price(root, "high_pric", false, false)?;
-            prices.low = price(root, "low_pric", false, false)?;
+            prices.last = kiwoom_ticker_price(root, "cur_prc", true)?;
+            prices.open = kiwoom_ticker_price(root, "open_pric", false)?;
+            prices.high = kiwoom_ticker_price(root, "high_pric", false)?;
+            prices.low = kiwoom_ticker_price(root, "low_pric", false)?;
             qty = volume(root, "trde_qty")?;
         }
         Broker::Ls => {

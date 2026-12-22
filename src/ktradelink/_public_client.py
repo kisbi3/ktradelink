@@ -109,7 +109,9 @@ _FETCH_TICKER = {
         "rt_cd", "0", '{"rt_cd":"0","output":{"stck_prpr":"72000","acml_vol":"0"}}'),
     "kiwoom": _FetchTickerProfile(
         "return_code", 0,
-        '{"return_code":0,"stk_cd":"005930","cur_prc":"72000","trde_qty":"0"}'),
+        '{"return_code":0,"stk_cd":"005930","cur_prc":"-72000","trde_qty":"0",'
+        '"open_pric":"-0","high_pric":"+72100","low_pric":"-71900"}',
+        negative_preflight='{"return_code":0,"stk_cd":"005930","cur_prc":"0"}'),
     "ls": _FetchTickerProfile(
         "rsp_cd", "00000",
         '{"rsp_cd":"00000","t1102OutBlock":{"shcode":"005930","price":72000,"volume":0}}'),
@@ -349,15 +351,17 @@ def _decoder_preflight(broker: str) -> bool:
                 and ticker.last == Decimal("72000")
                 and ticker.volume == profile.preflight_volume):
             return False
+        if broker == "kiwoom" and (ticker.open is not None
+                                    or ticker.high != 72100 or ticker.low != 71900):
+            return False
     except Exception:
         return False
     if profile.negative_preflight is not None:
-        # Reject older native builds that still accept a missing required status
-        # (PR #35 L1, ADR 0018).
+        # Probe missing status (ADR 0018) or a zero Kiwoom last price (ADR 0031).
         try:
             decode_ticker_candidate(broker, "005930", "KRX", profile.negative_preflight)
-        except ValueError:
-            return True
+        except ValueError as error:
+            return broker != "kiwoom" or str(error) == "cur_prc: InvalidPrice"
         except Exception:
             return False
         return False
@@ -417,8 +421,8 @@ def _book_decoder_preflight(broker: str) -> bool:
         root = levels
         for rank in range(1, ORDER_BOOK_DEPTH + 1):
             part = "fpr" if rank == 1 else f"{rank}th_pre"
-            levels[f"sel_{part}_bid"] = str(100 + rank)
-            levels[f"buy_{part}_bid"] = str(100 - rank)
+            levels[f"sel_{part}_bid"] = f"+{100 + rank}"
+            levels[f"buy_{part}_bid"] = f"-{100 - rank}"
             levels[f"sel_{part}_req"] = str(rank)
             levels[f"buy_{part}_req"] = str(rank - 1)
         last_price = f"buy_{ORDER_BOOK_DEPTH}th_pre_bid"
@@ -916,8 +920,7 @@ class BrokerClient:
         if status_result is not None:
             if status_result.drop_token:
                 self._drop_token(request.bearer_lease)
-            raise status_result.error_cls(status_result.reason, delivery=received, stage="quote",
-                                          detail=status_result.detail)
+            raise status_result.error_cls(status_result.reason, delivery=received, stage="quote")
         result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
         detail = None
         try:

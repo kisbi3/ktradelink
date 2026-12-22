@@ -193,9 +193,36 @@ fn missing_or_null_level_fields_are_errors_not_empty_levels() {
 }
 
 #[test]
-fn level_values_accept_only_the_documented_unsigned_wire_type() {
-    // KIS/Kiwoom: strings; LS: JSON integers. Signs are never stripped.
-    let text_bad_prices = [json!("+70100"), json!("-70100"), json!(""), json!(" 70100"),
+fn ka10004_accepts_one_sign_at_every_rank_but_still_validates_beyond_limit() {
+    let signed = edited(Broker::Kiwoom, KIWOOM, |r| {
+        for (ask, sign) in [(true, "+"), (false, "-")] {
+            for n in 1..=ORDER_BOOK_DEPTH {
+                let (p, _) = keys(Broker::Kiwoom, ask, n);
+                let price = r[&p].as_str().unwrap();
+                r.insert(p, json!(format!("{sign}{price}")));
+            }
+        }
+    });
+    let book = ok(Broker::Kiwoom, &signed, None);
+    assert_eq!(book.input().bids[9].price().as_str(), "69100");
+    assert_eq!(book.input().asks[9].price().as_str(), "71000");
+    for (price, qty, kind) in [
+        ("-0.00", "0", DecodeKind::UnverifiedEmptyLevel),
+        ("+0", "1", DecodeKind::InvalidPrice),
+        ("+-69100", "1", DecodeKind::InvalidPrice),
+    ] {
+        let bad = edited(Broker::Kiwoom, &signed, |r| {
+            r.insert("buy_10th_pre_bid".into(), json!(price));
+            r.insert("buy_10th_pre_req".into(), json!(qty));
+        });
+        let e = decode(Broker::Kiwoom, "005930", Venue::Krx, &bad, Some(1)).unwrap_err();
+        assert_eq!((e.field, e.kind), ("buy_10th_pre_bid", kind));
+    }
+}
+
+#[test]
+fn level_values_accept_only_the_documented_wire_type() {
+    let text_bad_prices = [json!("++70100"), json!("-"), json!(""), json!(" 70100"),
         json!("7e4"), json!("70100 "), json!(70100), json!(true), json!({})];
     let int_bad_prices = [json!("70100"), json!(-70100), json!(70100.5), json!(true), json!([])];
     let text_bad_qty = [json!("-1"), json!("+1"), json!("1.5"), json!(""), json!(" 1"),
@@ -219,8 +246,12 @@ fn level_values_accept_only_the_documented_unsigned_wire_type() {
             assert_eq!((e.field, e.kind), (q.as_str(), DecodeKind::InvalidField), "{broker:?} {value}");
         }
     }
-    // Lossless decimal text and leading zeroes survive for text brokers.
-    let payload = edited(Broker::Kiwoom, KIWOOM, |r| { r.insert("sel_fpr_bid".into(), json!("0070050.50")); });
+    for sign in ["+", "-"] {
+        let payload = edited(Broker::Kis, KIS, |r| { r.insert("askp1".into(), json!(format!("{sign}70100"))); });
+        assert_eq!(err(Broker::Kis, &payload).kind, DecodeKind::InvalidPrice);
+    }
+    // Lossless decimal text and leading zeroes survive the sign removal.
+    let payload = edited(Broker::Kiwoom, KIWOOM, |r| { r.insert("sel_fpr_bid".into(), json!("-0070050.50")); });
     assert_eq!(ok(Broker::Kiwoom, &payload, None).input().asks[0].price().as_str(), "0070050.50");
 }
 
