@@ -1,0 +1,18 @@
+name: 기능 제안
+description: 새 기능이나 증권사 지원 요청
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "**앱 키, 시크릿, 토큰, 계좌번호, MAC 주소는 적지 마세요.** 이 글은 누구나 볼 수 있습니다."
+  - type: textarea
+    id: need
+    attributes:
+      label: 무엇을 하고 싶은가요?
+    validations:
+      required: true
+  - type: input
+    id: evidence
+    attributes:
+      label: 증권사 공식 문서 주소
+      description: 증권사 기능이라면 공식 문서가 있어야 구현할 수 있습니다.

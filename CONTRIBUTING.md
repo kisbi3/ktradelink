@@ -32,6 +32,24 @@ Broker contributions should provide the official documentation links, supported
 capability declaration, sanitized response fixtures, normalization examples,
 and failure-mode tests. Do not commit credentials or personal financial data.
 
+## 처음 기여한다면
+
+버그 신고와 문서 수정도 환영합니다. 이슈에 먼저 남겨 주시면 겹치는 작업을 줄일 수 있습니다.
+실제 키, 토큰, 계좌번호, 증권사 응답 원문은 이슈, 코드, 테스트에 넣지 마세요. 테스트에는 가짜 값만 씁니다.
+
+## Development setup
+
+Python 3.11 or newer.
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q
+python -m ruff check .
+```
+
+These run the Python checks. Tests that need the Rust decoders are skipped until the
+[native module](docs/usage/guide.ko.md#2-설치) is built.
+
 ## Current state
 
 The pre-alpha package has experimental market-data clients. Run the

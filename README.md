@@ -1,167 +1,71 @@
 # KTradeLink
 
-**One API. Every Korean Broker.**
+**한국 증권사 Open API를 같은 Python 코드로 씁니다.**
 
-KTradeLink is an open-source, Python-native project to provide one consistent
-interface to the Open APIs of Korean securities brokers. It takes inspiration
-from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
+증권사마다 다른 요청 방식, 필드 이름, 오류 코드를 하나의 사용법으로 맞추는 오픈 소스 라이브러리입니다.
+[CCXT](https://github.com/ccxt/ccxt)의 통합 API 방식을 참고했습니다.
 
-> **Pre-alpha.** Five experimental market-data methods are available through
-> `ktradelink.connect(...)`. [`fetch_ticker`](docs/usage/public-fetch-ticker.md)
-> covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](docs/usage/public-fetch-order-book.md)
-> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books.
-> [`load_markets`](docs/usage/market-data-controls.md) provides Toss and Kiwoom
-> listings by board. [`fetch_ohlcv`](docs/usage/public-fetch-ohlcv.md)
-> covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv`](docs/usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
-> `documented_candidate` and tested with mocked HTTPS. The only gateway
-> evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md)
-> and a few [Meritz live reads](docs/brokers/meritz-reads-2026-12-22.md#wider-live-quotes).
-> Everything else remains unverified. Network access is
-> off by default. [`open_broker`](docs/decisions/0040-declared-broker.md) declares a broker and
-> an environment once and turns it on for that client. Separate opt-ins enable reading a
-> [Kiwoom account](docs/decisions/0034-kiwoom-paper-account-reads.md), sending it
-> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md) or, with one more,
-> [live orders](docs/decisions/0041-kiwoom-live-account-and-orders.md), and reading a
-> [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders are
-> tested with mocked HTTPS only. No live order has been sent. No streaming operations exist.
-> Before any paper access, rebuild the extension for native contract 7.
-> Run the [offline checks](docs/usage/paper-smoke.md) or the
-> [six-broker simulator](docs/usage/simulator.md) without keys.
+> **시험 단계(pre-alpha)입니다.** 사용법이 바뀔 수 있고, 실제 서버에서 확인한 범위가 아직 좁습니다.
+> 실전 주문 기능은 실제 계좌에서 확인하지 않았습니다. 투자 결과의 책임은 사용자에게 있습니다.
 
-> **[처음이라면: 한국어 사용 가이드](docs/usage/guide.ko.md)** · [통합 엔진 사용법](docs/usage/broker-engine.ko.md) · [모의투자 신청과 시세 조회](docs/usage/paper-smoke.md) · [연결 전 진단과 성능 측정](docs/usage/prepaper.ko.md) · [Usage hub](docs/usage/README.md)
+```python
+import ktradelink as kt
 
-Use `from ktradelink.engine import BrokerEngine` for multiple brokers in one
-explicit environment. Each broker has its own session and opt-in. An explicit
-ticker batch preserves broker identity and reports failures separately.
-
-## First offline check
-
-[6개사 로컬 시세 재생 가이드](docs/usage/six-brokers.ko.md) shows how to use
-`ktradelink.simulation.connect` with a synthetic ticker or typed local frames.
-The simulation client takes no credentials and cannot send requests.
-
-[한국어 설치·점검 가이드](docs/usage/preflight.ko.md) · [증권사 접속 전 SDK 검증 계획](docs/roadmap/offline-verification.ko.md) · [API guide](docs/usage/README.md)
-
-From a checkout with the matching [native module](docs/usage/rust-core-foundation.md)
-installed, run `python tools/check_connection.py`. It exercises eight synthetic
-ticker routes and checks four blocked configurations. No keys are needed.
-Use `--broker kiwoom --environment paper --json` for one offline result.
-The tool cannot contact a gateway.
-
-See [local symbol lookup](docs/usage/preflight.ko.md#종목-검색),
-[diagnostics](docs/usage/preflight.ko.md#api와-오류-확인) and
-[optional read deadlines](docs/usage/market-data-controls.md#one-budget-across-token-and-data-requests).
-
-## Mission
-
-Users should be able to change broker adapters without rewriting their
-application's market-data and account workflows, provided that the capability
-is actually supported by both brokers.
-
-The first intended integrations are **Korea Investment & Securities (KIS)** and
-**Kiwoom Securities**. Additional brokers, real-time data, and trading APIs are
-planned but not promised for a particular release.
-
-## Principles
-
-- **Unified, not misleading:** expose common semantics; never silently emulate
-  an unsupported broker capability.
-- **Native escape hatch:** retain a documented route to broker-specific features.
-- **Safe by default:** do not place real orders implicitly; keep credentials out
-  of logs, source control, and LLM review materials.
-- **Evidence-driven:** map each broker adapter to official API documentation and
-  contract tests; mark undocumented assumptions explicitly.
-- **Traceability:** make small, meaningful, tested commits and preserve their
-  history through non-squash pull-request merges.
-
-## Scope
-
-**Near term:** Python package foundation, unified domestic-equity market-data
-specification, KIS and Kiwoom adapters with tests.
-
-**Later:** live accounts, paper-trading-verified order workflows, WebSocket event
-streams, additional brokers, and other asset classes.
-
-**Not in scope for the core library:** strategy hosting, portfolio management
-UI, backtesting engine, centralized brokerage credentials, or custody.
-
-## Architecture
-
-KTradeLink separates Python request/auth/transport orchestration from strict
-Rust decoding and a pure-Rust domain core (`#![forbid(unsafe_code)]`). The Rust
-and PyO3 layers have no network, credential, or token access.
-
-```mermaid
-flowchart TB
-    User["Caller: ktradelink.connect(...).fetch_ticker('005930')"]
-
-    subgraph PY["Python orchestration layer (src/ktradelink)"]
-        direction TB
-        Pub["Public client (_public_client.py, errors.py)"]
-        Plan["Request planners (_request_plan, _order_book_plan, _daily_history)"]
-        Auth["In-memory credentials & token cache (_credential_runtime, _token_codec)"]
-        Http["HTTPS transport (_https_transport.py: TLS required, zero retries)"]
-        Err["Body error classifier (_error_codes.py: ADR 0017)"]
-        Native["Native loader (_native.py: CONTRACT_VERSION = 7)"]
-        Models["Public immutable models (Ticker, OrderBook, Candle, Market)"]
-    end
-
-    Broker["Broker REST gateways (KIS, Kiwoom, LS, DB, Toss, Meritz)"]
-
-    subgraph PYO3["PyO3 bridge (bindings/python)"]
-        Bridge["_ktradelink_native extension"]
-    end
-
-    subgraph RSDEC["Rust decoders (crates/ktradelink-decoders)"]
-        Dec["Strict JSON decoders (lib.rs ticker, order_book.rs, candle.rs)"]
-    end
-
-    subgraph RSCORE["Pure Rust core (crates/ktradelink-core)"]
-        Core["Domain invariants (Price, Venue, CoreTicker, CoreOrderBook, CoreCandle)"]
-    end
-
-    User --> Pub
-    Pub -->|"1. Validate args & build plan"| Plan
-    Pub -->|"2. Check or save token"| Auth
-    Plan --> Http
-    Auth --> Http
-    Http <-->|"3. Single HTTPS send (opt-in only)"| Broker
-    Http -->|"4. Root status & body error check"| Err
-    Err -->|"5. Valid JSON payload"| Native
-    Native --> Bridge
-    Bridge --> Dec
-    Dec --> Core
-    Core -->|"6. Validated values"| Bridge
-    Bridge -->|"7. Ticker, OrderBook or typed tuple"| Models
-    Models --> User
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계좌번호 끝자리
+    print(broker.fetch_ticker("005930").last)
 ```
 
-## Development installation
+증권사를 바꿔도 `fetch_ticker`를 쓰는 코드는 그대로입니다. `open_broker`는 키를 내 컴퓨터의 폴더에서 읽어 그 증권사에만 보냅니다.
 
-Python 3.11 or newer is required.
+**[한국어 사용 가이드](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md)** · [모든 문서](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/README.md) · [질문과 버그 신고](https://github.com/kisbi3/ktradelink/issues)
 
-```bash
-python -m pip install -e ".[dev]"
-python -m pytest -q
-python -m ruff check .
-```
+## 지원 범위
 
-These commands run the Python checks. Native tests require the matching extension. Production and live-account use is **not supported**.
+| 증권사 | 구현한 기능 | 실제 서버 확인 |
+| --- | --- | --- |
+| 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전). 주문은 아직 |
+| 메리츠 | 현재가, 호가, 일봉, 잔고 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
+| 한국투자 | 현재가, 호가 | 아직 |
+| DB | 현재가, 호가 | 아직 |
+| 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |
+| LS | 현재가 | 아직 |
 
-## Collaboration
+국내 주식만 다룹니다. 실시간 시세(WebSocket)는 없습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 
-GitHub is the source of truth. ChatGPT and Claude Code implement changes on
-separate topic branches and independently review each other's pull requests
-at a fixed commit SHA; Gemini Web review is paused. The human maintainer
-approves merges. See [AGENTS.md](AGENTS.md) and
-[CONTRIBUTING.md](CONTRIBUTING.md).
+## 설치
 
-## Safety and licensing
+아직 PyPI에 올리지 않았습니다. 지금은 소스에서 설치하며 Python 3.11 이상과 Rust가 필요합니다.
+[설치 방법](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#2-설치)을 따라 하세요.
 
-KTradeLink is software infrastructure, not investment advice. Future users are
-responsible for complying with broker API contracts, exchange market-data terms,
-and applicable regulations. No broker credentials should appear in public
-issues or pull requests.
+키 없이 먼저 써 보려면 [시뮬레이터](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/simulator.md)를 쓰세요. 외부로 아무것도 보내지 않습니다.
 
-MIT licensed. See [LICENSE](LICENSE).
+## 안전장치
+
+- 모의투자(`"paper"`)와 실전(`"live"`)은 꼭 직접 적어야 합니다. 서로 대신 쓰지 않습니다.
+- 잔고 조회와 주문은 각각 따로 허용해야 하고, 실전 주문은 하나를 더 허용해야 합니다.
+- 주문은 최대 한 번만 보내고 자동으로 다시 보내지 않습니다. 결과가 불확실하면 `OrderOutcomeUnknown`으로 알립니다.
+- 키, 토큰, 계좌번호는 오류 메시지에 나오지 않습니다.
+- **주문 금액, 횟수, 손실 한도는 막아 주지 않습니다.** 내 코드에서 직접 제한하세요.
+
+## 주의
+
+이 프로젝트는 개인이 만드는 비공식 라이브러리이며, 어떤 증권사와도 제휴하지 않았습니다. 투자 권유나 조언이 아닙니다.
+소프트웨어 오류, 시세 지연, 잘못된 주문으로 손실이 생길 수 있으니 모의투자에서 충분히 시험하세요.
+증권사 API 약관과 시세 재배포 조건은 사용자가 확인하고 지켜야 합니다.
+
+**앱 키, 토큰, 계좌번호를 이슈나 PR에 올리지 마세요.** 보안 문제는 [신고 방법](https://github.com/kisbi3/ktradelink/blob/main/SECURITY.md)을 따라 주세요.
+
+## 참여하기
+
+[기여 안내](https://github.com/kisbi3/ktradelink/blob/main/CONTRIBUTING.md)와 [설계와 현재 상태](https://github.com/kisbi3/ktradelink/blob/main/docs/architecture/README.md)를 먼저 읽어 주세요.
+코드는 AI 도구(Claude Code, ChatGPT)가 작성하고 서로 검토하며, 관리자가 병합을 승인합니다.
+
+## English
+
+KTradeLink is an unofficial, pre-alpha Python library that gives Korean securities brokers' Open APIs one
+interface. It covers Korean equities only. Kiwoom and Meritz reads have been checked on real servers in a small
+number of cases. Everything else, including all orders, is tested with synthetic data only. The main guide is in Korean. See the
+[usage hub](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/README.md) and the [design and status page](https://github.com/kisbi3/ktradelink/blob/main/docs/architecture/README.md).
+Not investment advice. Use it at your own risk.
+
+[MIT License](https://github.com/kisbi3/ktradelink/blob/main/LICENSE)
