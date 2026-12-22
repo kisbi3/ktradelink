@@ -236,8 +236,11 @@ def test_missing_last_label_needs_full_coverage_without_limit(https, native):
     assert https.call_count == 2
 
 
-def test_daily_auth_rejection_drops_token_but_never_replays(https, native):
-    https.side_effect = [token(), connection({"return_code": 8005}), token(),
+@pytest.mark.parametrize("error", [
+    {"return_code": 8005}, {"return_code": 3, "return_msg": "[8005:SYNTHETIC]"},
+])
+def test_daily_auth_rejection_drops_token_but_never_replays(https, native, error):
+    https.side_effect = [token(), connection(error), token(),
                          connection(page("20261102", "20261103"))]
     c = client()
     with pytest.raises(kt.AuthenticationError):

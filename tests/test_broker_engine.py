@@ -266,6 +266,16 @@ def test_book_accepts_a_matching_optional_symbol(monkeypatch, broker, native):
     assert factory.call_count == 2
 
 
+@pytest.mark.parametrize("wrong_id", [False, True])
+def test_kiwoom_wrapped_rejection_must_match_request(monkeypatch, wrong_id):
+    data = {"return_code": 3, "return_msg": "[8005:SYNTHETIC]", "stk_cd": "000660"}
+    quote = response(data)
+    if wrong_id:
+        quote.getresponse.return_value.getheader.side_effect = {"api-id": "ka10004"}.get
+    _reject_untrusted_quote(monkeypatch, "kiwoom", "fetch_ticker", quote,
+                            "quote_api_id_mismatch" if wrong_id else "quote_symbol_unverified")
+
+
 @pytest.mark.parametrize("broker", ["kis", "kiwoom"])
 def test_rejection_for_a_different_symbol_cannot_revoke(monkeypatch, broker):
     if broker == "kis":

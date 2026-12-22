@@ -224,6 +224,9 @@ def test_token_is_shared_but_decoder_readiness_is_per_method(ticker_first, nativ
     ("kiwoom", 200, {"return_code": 8104}, kt.UnsupportedCapability, False),
     ("kiwoom", 200, {"return_code": 99999}, kt.BrokerRejected, False),
     ("kiwoom", 200, {"return_code": 8005}, kt.AuthenticationError, True),
+    ("kiwoom", 200, {"return_code": 3, "return_msg": f"[8005:{MESSAGE}]"},
+     kt.AuthenticationError, True),
+    ("kiwoom", 200, {"return_code": 3, "return_msg": "CODE=8005"}, kt.BrokerRejected, False),
     ("kis", 200, {"rt_cd": "1", "msg_cd": "EGW00123"}, kt.AuthenticationError, True),
     ("kis", 401, {}, kt.AuthenticationError, True),
     ("kiwoom", 429, {}, kt.RateLimitExceeded, False),
@@ -233,7 +236,7 @@ def test_error_delivery_and_token_eviction_without_retry(
     broker, status, data, error, drop, https, monkeypatch, caplog,
 ):
     monkeypatch.setattr(_public_client, "_book_decoder_preflight", lambda broker: True)
-    reject = connection({**data, "msg1": MESSAGE, "return_msg": MESSAGE}, status)
+    reject = connection({"msg1": MESSAGE, "return_msg": MESSAGE, **data}, status)
     https.side_effect = [token(broker), reject]
     c = client(broker)
     with pytest.raises(error) as caught:

@@ -89,8 +89,11 @@ def _assert_clean_error(error: ktradelink.KTradeLinkError, expected_reason: str)
      AuthenticationError, "broker_environment_mismatch", False),
     ("kiwoom", {"return_code": 8104, "return_msg": UPSTREAM},
      UnsupportedCapability, "broker_paper_route_unsupported", False),
-    # Kiwoom return_code=3 with prose mentioning 8005 must NOT parse free text.
     ("kiwoom", {"return_code": 3, "return_msg": "[8005:Token이 유효하지 않습니다]"},
+     AuthenticationError, "broker_token_rejected", True),
+    ("kiwoom", {"return_code": "3", "return_msg": "[8005:x]"},
+     BrokerRejected, "quote_status_not_success", False),
+    ("kiwoom", {"return_code": 4, "return_msg": "[8005:x]"},
      BrokerRejected, "quote_status_not_success", False),
     ("kiwoom", {"return_code": True},
      BrokerRejected, "quote_status_not_success", False),
@@ -120,6 +123,16 @@ def test_classify_quote_body_error(
     assert decision.error_cls is expected_cls
     assert decision.reason == expected_reason
     assert decision.drop_token is expected_drop
+
+
+@pytest.mark.parametrize("message", [
+    None, 8005, ["[8005:x]"], "8005", "CODE=8005", "[8005]", "8005:x]",
+    "[8005 :x]", "[80050:x]", "[08005:x]", "[８００５:x]", "[8031:x]",
+    "[8030:x] [8005:y]",
+])
+def test_kiwoom_unverified_wrappers_cannot_revoke(message):
+    decision = classify_quote_body_error("kiwoom", {"return_code": 3, "return_msg": message})
+    assert decision.error_cls is BrokerRejected and not decision.drop_token
 
 
 # --- mocked-HTTPS BrokerClient integration tests ----------------------------
@@ -168,6 +181,8 @@ def test_public_fetch_ticker_maps_non_token_body_errors_and_keeps_token(
     ("kis", {"rt_cd": "1", "msg_cd": "EGW00123", "msg1": UPSTREAM},
      "broker_token_expired"),
     ("kiwoom", {"return_code": 8005, "return_msg": UPSTREAM},
+     "broker_token_rejected"),
+    ("kiwoom", {"return_code": 3, "return_msg": f"인증 실패 [8005:{UPSTREAM}]"},
      "broker_token_rejected"),
     ("kiwoom", {"return_code": 8031, "return_msg": UPSTREAM},
      "broker_token_rejected"),
