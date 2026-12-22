@@ -51,6 +51,8 @@ Prices are omitted here.
   and the ticker volume on 2026-12-22 was uncapped too. This suggests that the
   gateway stopped capping new rows after 2026-09-11, but older rows keep the marker.
 - A request for 2026-12-21 and 22 alone was still rejected because of those older rows.
+  [ADR 0033](../decisions/0033-kiwoom-volume-saturation.md) was then revised to return volumes as
+  received. The gateway has not been read with that change.
 - The maintainer checked the broker's chart and agreed that the 2026-09-11 volume is truncated.
   The other 107 marker rows were not compared with another source.
 

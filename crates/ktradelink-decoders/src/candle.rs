@@ -13,7 +13,7 @@ use ktradelink_core::{
 use serde_json::{Map, Value};
 
 use super::{
-    error, kiwoom_volume, object, required_identifier, required_status, Broker, DecodeError, DecodeKind,
+    error, object, required_identifier, required_status, Broker, DecodeError, DecodeKind,
     StrictJson, MAX_JSON_BYTES,
 };
 
@@ -217,8 +217,7 @@ fn decode_page(
                 strict_text_price(row, "high_pric")?,
                 strict_text_price(row, "low_pric")?,
                 strict_text_price(row, "cur_prc")?,
-                Some(kiwoom_volume(strict_text_u64(row, "trde_qty")?)
-                    .ok_or_else(|| error("trde_qty", DecodeKind::SaturatedVolume))?),
+                Some(strict_text_u64(row, "trde_qty")?),
             ),
             Broker::Ls => (
                 yyyymmdd_date(row, "date")?,

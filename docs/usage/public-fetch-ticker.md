@@ -20,9 +20,9 @@ optional. A zero last price or malformed price raises `ResponseSchemaError`
 with `quote_rejected_by_decoder`. Zero open, high or low becomes `None`,
 including `-0`. Signed volume remains invalid.
 
-For Kiwoom only, `trde_qty=4294967295` yields `volume=None` while the price
-remains available. Zero volume stays zero. Rebuild the native module for
-the [volume check](../decisions/0033-kiwoom-volume-saturation.md).
+Volume is returned as received. Kiwoom can send `4294967295` when the true
+volume is larger ([ADR 0033](../decisions/0033-kiwoom-volume-saturation.md)).
+Rebuild the native module, since an older build fails the preflight.
 
 ## Offline: nothing is sent
 
