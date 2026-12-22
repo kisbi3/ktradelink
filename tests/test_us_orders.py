@@ -203,13 +203,9 @@ def test_orders_and_reads_need_their_own_opt_in(https):
 
 
 @pytest.mark.parametrize("method", READS)
-def test_live_and_meritz_accounts_have_no_us_reads(method, https):
+def test_live_accounts_have_no_us_reads(method, https):
     assert failure(getattr(client(environment="live", orders=False), method),
                    venue="US").reason == "us_account_and_orders_paper_only"
-    if method in ("fetch_balance", "fetch_positions"):
-        meritz = kt.connect("meritz", environment="live", allow_account=True, credentials=kt.Credentials(
-            KEY, SECRET, meritz_mac_address="0123456789AB"), allow_network=True, accept_unverified=True)
-        assert failure(getattr(meritz, method), venue="US").reason == "venue_not_supported"
     with pytest.raises(QuotePlanUnavailable):
         plan_account("kiwoom", "live", method, venue="US")
     https.assert_not_called()

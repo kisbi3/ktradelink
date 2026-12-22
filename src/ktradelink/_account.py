@@ -1,5 +1,5 @@
-"""Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035), Meritz
-live account reads (ADR 0038) and US reads of a Kiwoom paper account (ADR 0045).
+"""Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035), Meritz live
+account reads (ADR 0038, 0046) and US reads of a Kiwoom paper account (ADR 0045).
 
 The token selects the account. No account number is sent, read or returned,
 although each ka10075 row contains one.
@@ -34,6 +34,11 @@ _MERITZ_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "fetch_balance": ("/accounts/v1/me/deposit", ()),
     "fetch_positions": ("/accounts/v1/me/holdings", (("nthn_rmnd_incu_yn", "N"),)),
 }
+# N: without the won and other currencies that integrated margin would count as dollars.
+_MERITZ_US_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    "fetch_balance": ("/trading/v1/overseas/orders/estimate", (("intg_marg_iqry_yn", "N"),)),
+    "fetch_positions": ("/accounts/v1/me/overseas/holdings", ()),
+}
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
 _SIDES: dict[str | None, Literal["buy", "sell"]] = {"매수": "buy", "매도": "sell"}
@@ -41,6 +46,7 @@ AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[F
 # Kiwoom leaves out the zero before the point in some US amounts, as in "-.0346".
 _NUMBER = re.compile(r"[+-]?(?:[0-9]{1,18}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
 _WHOLE = re.compile(r"[+-]?[0-9]{1,18}")
+_SHARES = re.compile(r"[+-]?(?:[0-9]{1,18}(?:\.[0-9]{1,10})?|\.[0-9]{1,10})")
 _CODE = re.compile(r"[A-Z]?([0-9A-Z]{6})")
 
 
@@ -61,6 +67,14 @@ class AccountPlan:
 
 def plan_account(broker: str, environment: str, account_method: str,
                  symbol: str | None = None, *, venue: str = "KRX") -> AccountPlan:
+    if (broker, environment, venue) == ("meritz", "live", "US"):
+        if type(account_method) is not str or account_method not in _MERITZ_US_REQUESTS:
+            raise QuotePlanUnavailable("account route not enabled")
+        if symbol is not None:
+            raise QuotePlanUnavailable("account read takes no symbol")
+        path, query = _MERITZ_US_REQUESTS[account_method]
+        return AccountPlan(broker, environment, account_method, None,
+                           _origin(broker, environment), (), None, "GET", path, query, venue)
     if venue != "KRX":
         if ((broker, environment, venue) != ("kiwoom", "paper", "US") or symbol is not None
                 or type(account_method) is not str or account_method not in _US_REQUESTS):
@@ -222,6 +236,48 @@ def _decode_meritz(plan: AccountPlan, root: dict) -> AccountResult:
     )
 
 
+def _meritz_shares(row: dict, field: str) -> int | Decimal | None:
+    """Text with ten decimals. Whole counts become ``int``, a fractional holding stays exact."""
+    text = _text(row, field)
+    if text is None:
+        return None
+    if not _SHARES.fullmatch(text):
+        raise ValueError(f"{field}: InvalidNumber")
+    count = Decimal(text)
+    return int(count) if count == count.to_integral_value() else count
+
+
+def _meritz_us_position(plan: AccountPlan, row: dict) -> Position:
+    quantity = _meritz_shares(row, "rmnd_dqty")
+    if quantity is None:
+        raise ValueError("rmnd_dqty: MissingField")
+    return Position(
+        plan.broker, plan.environment, _need_text(row, "iscd"), _text(row, "ovrs_stck_symb_iscd"),
+        _text(row, "isnm"), quantity, _meritz_shares(row, "seln_able_dqty"),
+        average_price=_meritz_number(row, "avrg_unpr"), last=_meritz_number(row, "psnt_prc"),
+        value=_meritz_number(row, "frcr_vltn_amt"), profit=_meritz_number(row, "vltn_prls_camt"),
+        profit_rate=_meritz_number(row, "vltn_ert"), currency="USD",
+    )
+
+
+def _decode_meritz_us(plan: AccountPlan, root: dict) -> AccountResult:
+    empty = root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA
+    rows = [] if empty else _rows(root, "data")
+    dollars = [row for row in rows if _need_text(row, "crcd") == "USD"]
+    if plan.account_method == "fetch_positions":
+        return tuple(_meritz_us_position(plan, row) for row in dollars)
+    if len(dollars) != 1:
+        raise ValueError("crcd: DuplicateField" if dollars else "data: NoDollarRow")
+    deposit = _meritz_number(dollars[0], "stnd_deps_camt")
+    if deposit is None:
+        raise ValueError("stnd_deps_camt: MissingField")
+    return Balance(
+        plan.broker, plan.environment, deposit, None, None,
+        orderable_amount=_meritz_number(dollars[0], "oder_crnc_oder_able_camt"),
+        withdrawable_amount=None, currency="USD",  # The publisher reports no withdrawable amount.
+    )
+
+
 def meritz_account_continuation(text: str) -> DailyContinuation:
     """Meritz marks a next page in the body, with code 5762 and ``tr_cont``."""
     root = parse_wire_json(text)
@@ -357,7 +413,7 @@ def decode_account(plan: AccountPlan, text: str) -> AccountResult:
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
     if plan.broker == "meritz":
-        return _decode_meritz(plan, root)
+        return _decode_meritz(plan, root) if plan.venue == "KRX" else _decode_meritz_us(plan, root)
     if plan.venue != "KRX":
         return _decode_us(plan, root)
     if plan.account_method == "fetch_positions":

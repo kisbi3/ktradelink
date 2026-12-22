@@ -1057,7 +1057,8 @@ class BrokerClient:
         if not self._account:
             raise UnsupportedCapability("account_access_not_enabled")
         if venue == ANY_US:
-            self._require_us_account()
+            if self._broker != "meritz":
+                self._require_us_account()
             if symbol is not None:
                 raise InvalidParameter("us_account_read_takes_no_symbol")
         else:
@@ -1079,7 +1080,7 @@ class BrokerClient:
 
         Requires ``allow_account=True``. Sends at most one token request and
         one account request. Never retries. ``venue="US"`` reads the dollars of
-        a Kiwoom paper account.
+        a Meritz account or a Kiwoom paper account.
         """
         end = self._deadline()
         plan = self._account_plan("fetch_balance", venue=venue)
@@ -1093,7 +1094,8 @@ class BrokerClient:
         Raises ``IncompleteAccountData`` when the broker indicates more pages
         and never returns part of the holdings. Meritz also lists overseas
         shares. Those rows are left out, because their prices are not in KRW.
-        ``venue="US"`` reads the US shares of a Kiwoom paper account.
+        ``venue="US"`` reads the shares priced in dollars of a Meritz account or
+        a Kiwoom paper account.
         """
         end = self._deadline()
         plan = self._account_plan("fetch_positions", venue=venue)

@@ -25,7 +25,8 @@ Details moved from the front page on 2026-12-22.
 > [paper orders](../decisions/0035-kiwoom-paper-orders.md) or, with one more,
 > [live orders](../decisions/0041-kiwoom-live-account-and-orders.md), and reading a
 > [Meritz live account](../decisions/0038-meritz-daily-and-account-reads.md). The paper account also has
-> [US limit orders and account reads](../decisions/0045-kiwoom-us-paper-orders.md). Orders are
+> [US limit orders and account reads](../decisions/0045-kiwoom-us-paper-orders.md), and Meritz has
+> [US account reads](../decisions/0046-meritz-us-account-reads.md). KRX orders are
 > tested with mocked HTTPS only. No live order has been sent. No streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the
