@@ -8,7 +8,7 @@
 ## 키 없이 먼저 확인하기
 
 [설치 안내](preflight.ko.md)에 따라 같은 소스의 Python SDK와 네이티브 모듈
-계약 버전 6을 설치한 뒤 저장소 루트에서 실행합니다.
+계약 버전 7을 설치한 뒤 저장소 루트에서 실행합니다.
 
 ```bash
 python tools/check_connection.py

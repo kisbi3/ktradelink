@@ -29,7 +29,7 @@ LS·DB·토스·메리츠의 모의 경로를 실거래 주소로 대체하지 �
 | 증권사 | 로컬에서 검사하는 항목 | 추가 근거가 필요한 항목 |
 | --- | --- | --- |
 | 한국투자 | 명시한 시차와 상대 수명 상한, 요청 종목 코드 | [절대 만료의 시간대와 재발급 시 두 수명 필드의 관계](../brokers/prepaper-wire-2026-12-19.md), 응답 거래소 |
-| 키움 | API ID, 종목 코드, 부호가 붙은 가격과 0의 구분 | [ka10001과 ka10004의 필드별 부호 규칙](../brokers/prepaper-wire-2026-12-19.md), [웹소켓 경로 충돌](streaming.ko.md) |
+| 키움 | API ID, 종목 코드, [현재가·호가의 절댓값과 0 처리](../decisions/0031-kiwoom-quote-prices.md) | [첫 별도 승인 모의 조회에서 화면 가격과 대조](../brokers/prepaper-wire-2026-12-19.md), 빈 호가 단계의 의미, [웹소켓 경로 충돌](streaming.ko.md) |
 | LS | 모의 경로 차단과 합성 응답 검사 | [모의 환경의 REST 경로와 사용 권한](six-brokers.ko.md), 거래소별 응답 출처 |
 | DB | 본문으로 보내는 인증 계획, 이전 토큰 확인과 중복 발급 차단 | [동일 토큰 반환 시 남은 수명과 계좌 환경 구분](../decisions/0015-db-toss-candidate-wire.md) |
 | 토스 | 프로세스 안의 토큰 발급 순서, 통합 호가의 명시적 선택 | [다른 프로세스에서의 토큰 교체](../decisions/0015-db-toss-candidate-wire.md), 시세 출처와 시각 |
@@ -142,7 +142,7 @@ DB 중복 발급 검사에는 복제 시점까지 관찰한 이력이 남는다.
 | `verify_delivery_before_retry` | 전송 여부가 불분명하다. 재시도 전에 처리 여부를 확인한다. |
 | `check_registered_ip`, `check_environment` | 등록 IP와 모의투자 전용 자격증명·환경을 점검한다. |
 | `check_token_contract` | 한국투자 절대 만료 시각의 기준 시간대를 확인한다. 유효 기간도 주어지면 더 이른 한도를 적용한다. |
-| `verify_price_sign`, `verify_zero_price` | 키움 부호 가격 및 부호가 붙은 0의 필드 의미를 확인한다. 부호를 버리거나 무조건 0으로 바꾸지 않는다. |
+| `review_failure` | `quote_rejected_by_decoder`라면 필드와 오류 종류를 확인한다. 키움 현재가와 호가가 0이면 거부한다. 시가·고가·저가의 0은 `None`이다. |
 | `check_request_budget` | 같은 그룹의 요청 간격과 다른 프로세스의 사용 여부를 점검한다. |
 
 [한국투자·키움 공식 자료와 미확인 항목](../brokers/prepaper-wire-2026-12-19.md)

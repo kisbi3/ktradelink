@@ -66,7 +66,7 @@
 | 증권사 | 확인할 내용 |
 | --- | --- |
 | 한국투자 | [토큰 절대 만료 시각의 시간대와 재발급 시 상대 수명과의 관계](../brokers/prepaper-wire-2026-12-19.md), 응답 거래소 |
-| 키움 | [`ka10001`·`ka10004`의 필드별 가격 부호와 음의 0](../brokers/prepaper-wire-2026-12-19.md), [WebSocket 경로의 문서 간 차이](../usage/streaming.ko.md) |
+| 키움 | [첫 별도 승인 모의 조회에서 `ka10001`·`ka10004` 가격의 절댓값과 증권사 화면 대조](../brokers/prepaper-wire-2026-12-19.md), 빈 호가 단계의 의미, [WebSocket 경로의 문서 간 차이](../usage/streaming.ko.md) |
 | LS | [모의투자 REST 경로와 사용 권한](../brokers/paper-environment-evidence-2026-11-05.md), 거래소별 응답 출처 |
 | DB | [인증 요청 방식, 동일 토큰을 다시 받았을 때 남은 수명과 계좌 환경 구분](../decisions/0015-db-toss-candidate-wire.md) |
 | 토스 | [다른 프로세스가 토큰을 교체했을 때의 동작](../decisions/0015-db-toss-candidate-wire.md), 시세 출처와 시각 |

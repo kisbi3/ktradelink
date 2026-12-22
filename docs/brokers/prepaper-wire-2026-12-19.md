@@ -72,14 +72,13 @@ Reviewed Kiwoom REST API commit `9234fda16a6631588e210a608cabf66186dc40ef`.
   The Postman URL examples also show query arguments. That discrepancy
   is unverified and does not justify a second attempt.
 
-After success status and a matching API ID, the public read reports
-`quote_signed_price` or `quote_signed_zero` for explicitly signed decimal
-strings in the four mapped ticker prices and all twenty book prices.
-The check reuses the parsed status envelope. It runs before truncating
-book output, ignores change columns and never copies a value into the
-diagnostic. Missing or mismatched API IDs take precedence over signed
-price classification. Such responses remain rejected. KRX, sign semantics
-and timestamp provenance have not been independently verified.
+Under [ADR 0031](../decisions/0031-kiwoom-quote-prices.md), the decoder takes the magnitude of
+each mapped ka10001 and ka10004 price string after validating at most one
+leading ASCII sign. Status, API ID and symbol checks still take precedence.
+Zero `cur_prc` fails. Zero open, high or low becomes `None`. These rules
+include signed and padded decimal zeros. All twenty book prices are checked
+before truncation. Zero-price levels still fail, including a 0/0 tail.
+Change columns, sizes, volume and ka11081 daily bars are outside this rule.
 
 ### Follow-up for #17 and #58
 
@@ -95,7 +94,9 @@ Its [ka10004 display code](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/bl
 takes the magnitude on both sides of the book. Its
 [quote path](https://github.com/Kiwoom-Securities/Kiwoom-Plugin/blob/7dcf8218f2fc791082decd48932dfdc4276a769e/kw_runtime/normalize.py#L5-L8) uses **ka10007**.
 The plugin file's blob is `e6cb4fead9f9a4d47dd68752f90ba1ea174c0f61`.
-This establishes a display convention for that example. It leaves the
-field-by-field rule for ka10001 and the meaning of signed zero unresolved.
-Keep the existing sign errors, including for levels beyond the requested
-depth. Do not infer a price, empty level or halt from a signed zero.
+The [F1 review](https://github.com/kisbi3/ktradelink/issues/17#issuecomment-7933395521)
+found no signed nonzero examples for either target route. The
+[maintainer decision](https://github.com/kisbi3/ktradelink/issues/17#issuecomment-7933449105)
+adopts this display convention as an inference. Compare the magnitude
+with the broker display during the first separately authorized paper read.
+Empty ranks, venue and timestamp provenance remain unverified.

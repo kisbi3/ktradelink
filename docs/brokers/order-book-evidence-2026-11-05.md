@@ -70,10 +70,10 @@ Confirmed by the pinned example and Postman field table:
 
 Not documented / unverified:
 
-- **The meaning of the price sign is not stated.** The decoder therefore
-  rejects any signed price (`+`/`-`) as `InvalidPrice`; it never applies
-  `abs()`. Real responses that carry a sign will fail closed until the sign
-  semantics are documented. This is the most likely blocker for real use.
+- **The field table does not explain the sign.** [ADR 0031](../decisions/0031-kiwoom-quote-prices.md)
+  accepts one optional leading `+` or `-` on each ka10004 price and uses the
+  magnitude, based on [publisher examples and the maintainer decision](prepaper-wire-2026-12-19.md).
+  Signed zero follows the existing zero-price rejection rule.
 - The response has **no symbol echo** (`stk_cd` is not a response field).
 - `bid_req_base_tm` is named "호가잔량기준시간" but described as `YYYYMMDD`;
   contradictory, so `timestamp=None`.
@@ -111,8 +111,8 @@ Not documented / unverified:
   `return_code` integer `0`, LS `rsp_cd` `"00000"`. Missing or `null` is
   `MissingRequired`; anything else is `SourceStatus`.
 - **Every documented level field is required.** Missing, `null`, blank,
-  signed, exponent, float or wrongly typed values fail; they are never
-  read as "no quote".
+  exponent, float or wrongly typed values fail. Signs are permitted only
+  on the Kiwoom prices above.
 - **Empty rank:** no source documents one, so a zero price is never
   interpreted (ADR 0003). A rank whose price **and** quantity are zero is
   `UnverifiedEmptyLevel`; a zero price with non-zero quantity is
