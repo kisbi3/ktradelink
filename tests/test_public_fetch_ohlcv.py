@@ -148,6 +148,15 @@ def test_daily_volume_is_returned_as_received(index, https, native):
     assert https.call_count == 2
 
 
+def test_older_volume_outside_the_range_does_not_block_recent_bars(https, native):
+    data = page("20261030", "20261102", "20261103")
+    data["result_list"][0]["trde_qty"] = "4294967295"
+    https.side_effect = [token(), connection(data)]
+    bars = client().fetch_ohlcv(**QUERY)
+    assert [bar.volume for bar in bars] == [0, 0]
+    assert https.call_count == 2
+
+
 @pytest.mark.parametrize("mode", ["rejects", "drops"])
 def test_legacy_daily_volume_stops_before_send(mode, https, native, monkeypatch):
     decode = _native.decode_kiwoom_regular_daily_candidate
