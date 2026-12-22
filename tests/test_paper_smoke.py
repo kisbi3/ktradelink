@@ -1,6 +1,7 @@
 """No HTTPS or real terminal. Only synthetic responses from mocked clients or an isolated HTTPS stub."""
 
 import importlib.util
+import os
 import socket
 import warnings
 from dataclasses import replace
@@ -28,7 +29,7 @@ def runner(monkeypatch):
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     monkeypatch.setattr(socket, "socket", lambda *a, **kw: pytest.fail("unexpected socket"))
-    tool.os = SimpleNamespace(environ={})
+    tool.os = SimpleNamespace(environ={}, fstat=os.fstat, path=os.path)
     tty = SimpleNamespace(isatty=lambda: True)
     tool.sys = SimpleNamespace(stdin=tty, stdout=tty, stderr=tty)
     tool.input = Mock(return_value="SEND PAPER kiwoom 005930")
@@ -467,7 +468,7 @@ def test_show_price_prints_decoded_ticker_magnitudes(runner, sign, monkeypatch, 
 
 
 def _paper_run(runner, monkeypatch, body, *, bearer="TOK12345", keys=("abc12345", "xyz54321"),
-               status=200, token_body=None, book=False):
+               status=200, token_body=None, book=False, args=()):
     """Real engine, transport and decoder over a fake HTTPSConnection."""
     pytest.importorskip("_ktradelink_native")
     import http.client
@@ -477,7 +478,8 @@ def _paper_run(runner, monkeypatch, body, *, bearer="TOK12345", keys=("abc12345"
 
     monkeypatch.setattr(runner.kt, "connect", connect)
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 1798815600000)
-    runner.getpass.getpass.side_effect = list(keys)
+    if keys is not None:
+        runner.getpass.getpass.side_effect = list(keys)
     runner.input.return_value = f"{'READ PAPER BOOK' if book else 'SEND PAPER'} kiwoom 005930"
     auth = connection(token_body or {"token": bearer, "token_type": "Bearer", "return_code": 0,
                                      "expires_dt": "20270102120103"})
@@ -486,7 +488,7 @@ def _paper_run(runner, monkeypatch, body, *, bearer="TOK12345", keys=("abc12345"
         "api-id": "ka10004" if book else "ka10001"}.get
     factory = MagicMock(side_effect=[auth, quote])
     monkeypatch.setattr(http.client, "HTTPSConnection", factory)
-    code = runner.main([*_SEND, "--show-price"] + (["--book"] if book else []))
+    code = runner.main([*_SEND, "--show-price", *args] + (["--book"] if book else []))
     if token_body is None:
         assert f"Bearer {bearer}" in str(quote.request.call_args)
     return code
@@ -664,16 +666,11 @@ def test_key_dir_needs_complete_pairs(runner, tmp_path, case, capsys):
 
 @pytest.mark.parametrize("kind", ["appkey", "secretkey"])
 @pytest.mark.parametrize("content", [
-    b"", b" \r\n", b"KEY-A\nKEY-B", b"KEY A", b"\xff\xfeK\x00", "KEY-\uac00".encode(), b"K" * 1025, None,
+    b"", b" \r\n", b"KEY-A\nKEY-B", b"KEY A", b"\xff\xfeK\x00", "KEY-\uac00".encode(), b"K" * 1025,
 ])
 def test_key_dir_rejects_unusable_files(runner, tmp_path, kind, content, capsys):
     args = _key_files(tmp_path, _ACCOUNT)
-    path = tmp_path / f"{_ACCOUNT}_{kind}.txt"
-    path.unlink()
-    if content is None:
-        path.mkdir()
-    else:
-        path.write_bytes(content)
+    (tmp_path / f"{_ACCOUNT}_{kind}.txt").write_bytes(content)
     assert runner.main(args) == 2
     assert "blocked key_file_unreadable" in _key_output(capsys, tmp_path)
     runner.kt.connect.assert_not_called()
@@ -727,3 +724,138 @@ def test_key_dir_is_untouched_until_every_guard_passes(runner, tmp_path, case, c
     _key_output(capsys, tmp_path)
     runner._file_credentials.assert_not_called()
     runner.kt.connect.assert_not_called()
+
+
+def _alias(path, target, how):
+    path.unlink()
+    try:
+        path.hardlink_to(target) if how == "hard" else path.symlink_to(target)
+    except OSError:
+        pytest.skip("links unavailable")
+
+
+@pytest.mark.parametrize("how", ["symlink", "hard"])
+@pytest.mark.parametrize("kinds", [("appkey",), ("secretkey",), ("appkey", "secretkey")])
+@pytest.mark.parametrize("source", ["other_account", "project"])
+def test_key_dir_refuses_linked_key_files(
+        runner, tmp_path, how, kinds, source, monkeypatch, capsys):
+    folder, project = tmp_path / "keys", tmp_path / "project"
+    folder.mkdir()
+    project.mkdir()
+    monkeypatch.setattr(runner, "_PROJECT", project)
+    args = _key_files(folder, _ACCOUNT, _OTHER)
+    _key_files(project, _OTHER)
+    for kind in kinds:
+        target = (folder if source == "other_account" else project) / f"{_OTHER}_{kind}.txt"
+        _alias(folder / f"{_ACCOUNT}_{kind}.txt", target, how)
+    runner._read_key = Mock(side_effect=AssertionError("key read"))
+    runner.getpass.getpass.side_effect = ["0001"]
+    assert runner.main(args) == 2
+    assert "blocked key_file_unsafe" in _key_output(capsys, tmp_path)
+    runner._read_key.assert_not_called()
+    runner.kt.connect.assert_not_called()
+
+
+def test_key_dir_refuses_a_folder_in_place_of_a_file(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    path = tmp_path / f"{_ACCOUNT}_secretkey.txt"
+    path.unlink()
+    path.mkdir()
+    assert runner.main(args) == 2
+    assert "blocked key_file_unsafe" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def test_key_dir_refuses_a_file_replaced_before_opening(runner, tmp_path, monkeypatch, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    other = tmp_path / "replacement"
+    other.write_bytes(b"KEY-REPLACED")
+    real_open = Path.open
+
+    def swapped(path, *a, **kw):
+        if path.name.endswith("_appkey.txt") and other.exists():
+            os.replace(other, path)
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr(Path, "open", swapped)
+    assert runner.main(args) == 2
+    assert "blocked key_file_unsafe" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def test_reparse_points_are_not_plain_files(runner, tmp_path):
+    import stat
+
+    path = tmp_path / "file"
+    path.write_bytes(b"x")
+    info = path.lstat()
+    fields = {name: getattr(info, name) for name in ("st_mode", "st_nlink", "st_ino")}
+    assert runner._plain(SimpleNamespace(**fields, st_file_attributes=0))
+    assert not runner._plain(SimpleNamespace(
+        **fields, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def test_key_dir_counts_names_in_any_letter_case(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    (tmp_path / f"{_OTHER}_APPKEY.TXT").write_bytes(b"KEY-UPPER")
+    (tmp_path / f"{_OTHER}_SecretKey.Txt").write_bytes(b"SECRET-UPPER")
+    runner.getpass.getpass.side_effect = ["0002"]
+    assert runner.main(args) == 0
+    assert "key_files accounts=2" in _key_output(capsys, tmp_path)
+    assert _used(runner) == ("KEY-UPPER", "SECRET-UPPER")
+
+
+def test_key_dir_refuses_names_that_differ_only_in_case(runner, tmp_path, capsys):
+    args = _key_files(tmp_path, _ACCOUNT)
+    (tmp_path / f"{_ACCOUNT}_APPKEY.txt").write_bytes(b"KEY-UPPER")
+    if len(list(tmp_path.iterdir())) == 2:
+        pytest.skip("case-insensitive filesystem")
+    assert runner.main(args) == 2
+    assert "blocked key_file_ambiguous" in _key_output(capsys, tmp_path)
+    runner.kt.connect.assert_not_called()
+
+
+def _named_files(folder, *accounts):
+    for account in accounts:  # Contents unrelated to the names.
+        (folder / f"{account}_appkey.txt").write_bytes(b"abc12345")
+        (folder / f"{account}_secretkey.txt").write_bytes(b"xyz54321")
+    return {"keys": ["0001"] if len(accounts) > 1 else None, "args": ("--key-dir", str(folder))}
+
+
+@pytest.mark.parametrize("accounts,sent", [
+    ((_ACCOUNT,), _ACCOUNT), ((_ACCOUNT,), "-" + _ACCOUNT), ((_ACCOUNT,), "1" + _ACCOUNT),
+    ((_ACCOUNT,), "55512300.01"), ((_ACCOUNT,), _ACCOUNT[:8]),
+    (("5551-230001",), _ACCOUNT), (("0055512300",), "55512300"),
+    ((_ACCOUNT, _OTHER), _OTHER),
+])
+@pytest.mark.parametrize("field", ["cur_prc", "open_pric"])
+def test_show_price_hides_values_that_repeat_a_file_account(
+        runner, tmp_path, accounts, sent, field, monkeypatch, capsys):
+    kwargs = _named_files(tmp_path, *accounts)
+    assert _paper_run(runner, monkeypatch, _ticker_body(**{field: sent}), **kwargs) == 0
+    output = _output(capsys)
+    assert output.splitlines()[-1] == "price hidden=credential_overlap"
+    assert sent.lstrip("-") not in output
+
+
+@pytest.mark.parametrize("accounts,code,message", [
+    (("55512301",), 55512301, ""), (("5551-2301",), "55512301", ""),
+    (("55512301",), "-55512301", ""), ((_ACCOUNT,), _ACCOUNT[:8], ""),
+    (("38030",), 3, "[8030:x]"), (("55512301", "66600001"), "55512301", ""),
+])
+def test_native_code_never_repeats_a_file_account(
+        runner, tmp_path, accounts, code, message, monkeypatch, capsys):
+    kwargs = _named_files(tmp_path, *accounts)
+    body = {"return_code": code, "return_msg": message}
+    assert _paper_run(runner, monkeypatch, body, status=500, **kwargs) == 1
+    output = _output(capsys)
+    assert "http=500" in output and "native=" not in output
+
+
+def test_file_accounts_leave_unrelated_output_visible(runner, tmp_path, monkeypatch, capsys):
+    kwargs = _named_files(tmp_path, _ACCOUNT)
+    assert _paper_run(runner, monkeypatch, _ticker_body(cur_prc="-72000"), **kwargs) == 0
+    assert "price last=72000 open=71900" in _output(capsys)
+    body = {"return_code": 3, "return_msg": "[8030:x]"}
+    assert _paper_run(runner, monkeypatch, body, **kwargs) == 1
+    assert _output(capsys).rstrip().endswith("native=3[8030]")

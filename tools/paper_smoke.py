@@ -4,12 +4,13 @@ import argparse
 import getpass
 import os
 import re
+import stat
 import sys
 import warnings
 from datetime import timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Never
+from typing import BinaryIO, Never
 
 import ktradelink as kt
 from ktradelink._diagnostics import PaperStatus, _contains_secret
@@ -37,7 +38,8 @@ _CI_MARKERS = (
 )
 _PROJECT = Path(__file__).resolve().parents[1]
 # The names Kiwoom gives its downloads: <account>_appkey.txt and <account>_secretkey.txt.
-_KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt")
+# Any letter case, because Windows opens every variant as the same file.
+_KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt", re.ASCII | re.IGNORECASE)
 _KEY_FILE_MAX_BYTES = 1024
 
 
@@ -156,17 +158,42 @@ def _hidden(prompt: str) -> str:
         return getpass.getpass(prompt)
 
 
-def _read_key(path: Path) -> str:
-    with path.open("rb") as stream:
-        raw = stream.read(_KEY_FILE_MAX_BYTES + 1)
+def _plain(info: os.stat_result) -> bool:
+    """A regular file with one name: no symlink, reparse point or hard link."""
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_ino != 0
+            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _open_plain(path: Path) -> BinaryIO:
+    """Open the entry itself, so a link cannot supply another account's key."""
+    listed = path.lstat()
+    if not _plain(listed):
+        raise _KeyFileError("key_file_unsafe")
+    stream = path.open("rb")
+    try:
+        opened = os.fstat(stream.fileno())
+        if not _plain(opened) or not os.path.samestat(listed, opened):
+            raise _KeyFileError("key_file_unsafe")
+    except BaseException:
+        stream.close()
+        raise
+    return stream
+
+
+def _read_key(stream: BinaryIO) -> str:
+    raw = stream.read(_KEY_FILE_MAX_BYTES + 1)
     text = raw.decode("utf-8-sig").strip()
     if len(raw) > _KEY_FILE_MAX_BYTES or not re.fullmatch(r"[!-~]+", text):
         raise ValueError
     return text
 
 
-def _file_credentials(directory: str) -> kt.Credentials:
-    """Read one complete key pair from a folder the operator named."""
+def _file_credentials(directory: str, accounts: list[str]) -> kt.Credentials:
+    """Read one complete key pair from a folder the operator named.
+
+    Adds every account number in the folder's file names to ``accounts``, so
+    that later output can be checked against them.
+    """
     try:
         folder = Path(directory).expanduser().resolve(strict=True)
         inside = any(parent.samefile(_PROJECT) for parent in (folder, *folder.parents))
@@ -175,26 +202,31 @@ def _file_credentials(directory: str) -> kt.Credentials:
         raise _KeyFileError("key_dir_unavailable") from None
     if inside:  # One `git add` away from being published.
         raise _KeyFileError("key_dir_inside_project")
-    found: dict[str, set[str]] = {"appkey": set(), "secretkey": set()}
+    found: dict[str, dict[str, str]] = {}
     for name in names:
         if match := _KEY_FILE.fullmatch(name):
-            found[match[2]].add(match[1])
-    accounts = found["appkey"]
-    if not accounts or accounts != found["secretkey"]:
+            accounts += [match[1], match[1].replace("-", "")]
+            pair = found.setdefault(match[1], {})
+            if pair.setdefault(match[2].lower(), name) != name:
+                raise _KeyFileError("key_file_ambiguous")
+    if not found or any(len(pair) != 2 for pair in found.values()):
         raise _KeyFileError("key_pair_missing")
-    print(f"key_files accounts={len(accounts)}")
-    if len(accounts) > 1:
+    print(f"key_files accounts={len(found)}")
+    selected = list(found)
+    if len(found) > 1:
         # Hidden, so the account number stays out of the terminal's scrollback.
         answer = _hidden("Last digits of the account to use (hidden): ").strip()
         if not re.fullmatch(r"[0-9]+", answer):
             raise _KeyFileError("key_account_not_selected")
-        accounts = {name for name in accounts if name.replace("-", "").endswith(answer)}
-        if len(accounts) != 1:
+        selected = [name for name in found if name.replace("-", "").endswith(answer)]
+        if len(selected) != 1:
             raise _KeyFileError("key_account_not_selected")
-    account = next(iter(accounts))
+    pair = found[selected[0]]
     try:
-        key = _read_key(folder / f"{account}_appkey.txt")
-        secret = _read_key(folder / f"{account}_secretkey.txt")
+        # Both files must pass before either key is read.
+        with (_open_plain(folder / pair["appkey"]) as key_file,
+              _open_plain(folder / pair["secretkey"]) as secret_file):
+            key, secret = _read_key(key_file), _read_key(secret_file)
     except (OSError, ValueError):
         raise _KeyFileError("key_file_unreadable") from None
     return kt.Credentials(key, secret)
@@ -208,7 +240,18 @@ def _credentials() -> kt.Credentials:
     return kt.Credentials(key, secret)
 
 
-def _prices(client: kt.BrokerClient, credentials: kt.Credentials,
+def _overlaps(text: str, private: tuple[str, ...]) -> bool:
+    """Whether text, or its digits alone, repeats a private value.
+
+    A long value inside a private one covers one that lost its sign or zeros.
+    """
+    forms = {text, re.sub(r"[^0-9]", "", text)} - {""}
+    return any(_contains_secret(form, private)
+               or (len(form) >= 8 and any(form in value for value in private))
+               for form in forms)
+
+
+def _prices(client: kt.BrokerClient, credentials: kt.Credentials, accounts: list[str],
             **values: Decimal | None) -> str:
     """Format accepted prices, or hide them all if any could repeat a secret.
 
@@ -218,13 +261,13 @@ def _prices(client: kt.BrokerClient, credentials: kt.Credentials,
     try:
         lease = client._cache.get(client._provider, client._identity,
                                   now_ms=_now_ms("quote"), min_remaining_ms=0)
-        secrets = (credentials._pair.client_key, credentials._pair.client_secret, lease.access_token)
+        secrets = (credentials._pair.client_key, credentials._pair.client_secret,
+                   lease.access_token, *accounts)
         texts = {name: "none" if value is None else format(value, "f")
                  for name, value in values.items()}
         line = "price " + " ".join(f"{name}={text}" for name, text in texts.items())
-        # A long value inside a secret covers one that lost its sign or zeros.
         if _contains_secret(line, secrets) or any(
-            len(text) >= 8 and text in secret for text in texts.values() for secret in secrets
+            _overlaps(text, secrets) for text in texts.values()
         ):
             return hidden
         return line
@@ -233,7 +276,7 @@ def _prices(client: kt.BrokerClient, credentials: kt.Credentials,
 
 
 def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
-         key_dir: str | None, status: PaperStatus) -> int:
+         key_dir: str | None, accounts: list[str], status: PaperStatus) -> int:
     if send and not _interactive():
         print("blocked interactive_terminal_required_outside_ci")
         return 2
@@ -255,7 +298,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
     if input(f"Type {phrase} to confirm: ") != phrase:
         print("blocked confirmation_required")
         return 2
-    credentials = _credentials() if key_dir is None else _file_credentials(key_dir)
+    credentials = (_credentials() if key_dir is None
+                   else _file_credentials(key_dir, accounts))
     if not _route_ready(broker, book):
         print("blocked paper_route_mismatch")
         return 1
@@ -276,8 +320,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
                 return 1
             print(f"passed broker={broker} environment=paper book_contract=ok")
             if show:
-                print(_prices(client, credentials, best_bid=snapshot.bids[0].price,
-                              best_ask=snapshot.asks[0].price))
+                print(_prices(client, credentials, accounts,
+                              best_bid=snapshot.bids[0].price, best_ask=snapshot.asks[0].price))
             return 0
         quote = engine.fetch_ticker(broker, "005930", venue="KRX")
         if (type(quote) is not Ticker
@@ -287,15 +331,16 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool, show: bool,
             return 1
         print(f"passed broker={broker} environment=paper ticker_contract=ok")
         if show:
-            print(_prices(client, credentials, last=quote.last, open=quote.open,
-                          high=quote.high, low=quote.low))
+            print(_prices(client, credentials, accounts, last=quote.last,
+                          open=quote.open, high=quote.high, low=quote.low))
         return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     status = PaperStatus()
+    accounts: list[str] = []  # From key file names; used only to hide matching output.
     try:
-        return _run(*_options(argv), status)
+        return _run(*_options(argv), accounts, status)
     except _UsageError:
         print("Invalid input. See --help. Never put credentials in arguments.")
         return 2
@@ -310,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except Exception as error:
         report = diagnose(error)
+        if status.native is not None and _overlaps(status.native, tuple(accounts)):
+            status.native = None
         print(f"failed category={report.category} stage={report.stage} "
               f"delivery={report.delivery} code={report.code or 'unknown'} "
               f"next={recovery_hint(report)}{status.suffix(report.stage, report.delivery)}")

@@ -108,7 +108,9 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir 
   좁혀지지 않으면 중단합니다. 한 번에 한 계좌만 조회합니다.
 - 확인 문구를 입력하기 전에는 폴더를 열지 않습니다. 계좌 수만 출력하고 경로,
   파일 이름, 계좌번호, 키는 출력하지 않습니다.
-- 프로젝트 폴더 안의 경로는 거부합니다. 키 파일은 암호화되지 않으므로 본인
+- 표시할 가격이나 `native` 코드가 파일 이름의 계좌번호와 겹치면 그 값도 숨깁니다.
+- 프로젝트 폴더 안의 경로와, 다른 파일을 가리키는 심볼릭 링크나 하드 링크는
+  거부합니다. 키 파일은 암호화되지 않으므로 본인
   계정만 읽을 수 있고 클라우드에 동기화되지 않는 위치에 두세요.
 
 | 차단 결과 | 확인할 것 |
@@ -116,7 +118,9 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir 
 | `key_dir_unavailable` | 폴더 경로와 읽기 권한 |
 | `key_dir_inside_project` | 키 폴더를 프로젝트 밖으로 이동 |
 | `key_pair_missing` | 파일 이름과 계좌별 두 파일의 유무 |
+| `key_file_ambiguous` | 대소문자만 다른 같은 이름의 파일 |
 | `key_account_not_selected` | 한 계좌만 가리키는 끝자리 숫자 |
+| `key_file_unsafe` | 링크나 클라우드 자리 표시 파일이 아닌 일반 파일인지 여부 |
 | `key_file_unreadable` | 키 한 줄만 있는 1KB 이하의 UTF-8 텍스트인지 여부 |
 
 SDK는 한 클라이언트의 요청 간격을 제한하고 인증과 시세 조회에 10초의
@@ -183,7 +187,7 @@ python tools/paper_smoke.py --broker kiwoom --send-paper --show-price
 
 현재가는 `price last=... open=... high=... low=...`, 호가는
 `price best_bid=... best_ask=...` 형식입니다. 응답에 없거나 0인 시가·고가·저가는
-`none`으로 표시합니다. 표시할 값이 앱 키, 시크릿이나 토큰과 겹치면 가격을 모두
+`none`으로 표시합니다. 표시할 값이 앱 키, 시크릿, 토큰이나 키 파일 이름의 계좌번호와 겹치면 가격을 모두
 숨기고 `price hidden=credential_overlap`을 출력합니다. 여덟 글자 이상인 가격은 이 값들의
 일부와 같기만 해도 숨깁니다.
 
