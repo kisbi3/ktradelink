@@ -285,7 +285,8 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 class Credentials:
     """App key and secret, supplied explicitly by the caller.
 
-    The library never reads them from the environment, files or a keychain.
+    Only ``load_credentials()`` and ``open_broker()`` read key files, when called.
+    Nothing is read from the environment or a keychain.
     ``repr``/``str`` are redacted and the object cannot be pickled or copied.
     Python memory stays introspectable: do not dump private attributes.
 
@@ -1353,7 +1354,8 @@ def connect(
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
     - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
-      before network opt-in. No device information is collected by the SDK.
+      before network opt-in. This call never looks it up.
+      Only ``load_credentials()`` and ``open_broker()`` do, for Meritz.
       An optional ``meritz_client_name`` replaces the generic program name.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - Optional ``request_budget`` coordinates paced writes with other clients

@@ -1,12 +1,12 @@
 # KTradeLink 사용 가이드
 
 내 Python 코드에서 KTradeLink로 시세를 읽고 모의 주문을 내는 방법을 처음부터 순서대로 설명합니다.
-15장을 뺀 예제는 모두 **키움증권 모의투자** 기준입니다.
+15장과 16장을 뺀 예제는 모두 **키움증권 모의투자** 기준입니다.
 
 - [1. 지금 할 수 있는 것](#1-지금-할-수-있는-것)
 - [2. 설치](#2-설치)
 - [3. 키 준비](#3-키-준비)
-- [4. 연결 코드 만들기](#4-연결-코드-만들기)
+- [4. 연결하기](#4-연결하기)
 - [5. 현재가](#5-현재가)
 - [6. 호가](#6-호가)
 - [7. 일봉](#7-일봉)
@@ -91,126 +91,52 @@ App Key와 Secret을 받습니다. 실전용 키로는 모의 서버에 연결�
 python tools/paper_smoke.py --broker kiwoom --send-paper --show-price --key-dir "$HOME\.ktradelink\kiwoom-paper"
 ```
 
-## 4. 연결 코드 만들기
+## 4. 연결하기
 
-아래 내용을 `common.py`로 저장하세요. 뒤의 예제는 모두 이 파일을 불러옵니다.
+처음에 **증권사**와 **환경**을 한 번 선언합니다. 그 뒤로는 증권사 이름을 다시 넣지 않습니다.
+`"1234"` 자리에 본인 모의 계좌번호의 끝 4자리를 넣으세요. 계좌가 하나뿐이면 `account`를 빼도 됩니다.
 
 ```python
-import os
-import re
-import stat
-import uuid
-from pathlib import Path
-
 import ktradelink as kt
-from ktradelink.engine import BrokerEngine
 
-FOLDER = Path.home() / ".ktradelink" / "kiwoom-paper"
-MERITZ_FOLDER = Path.home() / ".ktradelink" / "meritz-live"    # 15장에서 씁니다.
-KEY_FILE = re.compile(r"([0-9][0-9-]*)_(appkey|secretkey)\.txt", re.IGNORECASE)
-
-
-def _is_plain(info):
-    """링크가 아닌 일반 파일인지 확인합니다. 링크는 다른 계좌의 키일 수 있습니다."""
-    link = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-            and info.st_ino != 0 and not link)
-
-
-def _read_files(app_path, secret_path):
-    """두 파일을 모두 확인한 뒤에 읽습니다. 그사이 파일이 바뀌었으면 멈춥니다."""
-    checked = [app_path.lstat(), secret_path.lstat()]
-    if not all(_is_plain(info) for info in checked):
-        return None
-    with app_path.open("rb") as app, secret_path.open("rb") as secret:
-        for before, file in zip(checked, (app, secret), strict=True):
-            opened = os.fstat(file.fileno())
-            if not _is_plain(opened) or not os.path.samestat(before, opened):
-                return None
-        keys = [file.read().decode("utf-8-sig").strip() for file in (app, secret)]
-    return keys if all(re.fullmatch(r"[!-~]{1,4096}", key) for key in keys) else None
-
-
-def read_keys(folder, ending=""):
-    """끝자리가 맞는 계좌가 정확히 하나이고 파일 한 쌍이 온전할 때만 읽습니다."""
-    accounts = {}
-    try:
-        for path in folder.iterdir():
-            if match := KEY_FILE.fullmatch(path.name):
-                accounts.setdefault(match[1], []).append((match[2].lower(), path))
-        found = [files for account, files in accounts.items()
-                 if account.replace("-", "").endswith(ending)]
-        if len(found) != 1 or sorted(kind for kind, _ in found[0]) != ["appkey", "secretkey"]:
-            return None
-        return _read_files(*(path for _, path in sorted(found[0])))    # appkey, secretkey 순서
-    except (OSError, ValueError):
-        return None    # 오류 원문에는 계좌번호가 든 경로가 있어 출력하지 않습니다.
-
-
-def load_credentials(ending):
-    """계좌번호 끝자리로 키를 고릅니다. 조금이라도 애매하면 멈춥니다."""
-    keys = read_keys(FOLDER, ending) if re.fullmatch(r"[0-9]+", ending) else None
-    if keys is None:
-        raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
-    return kt.Credentials(*keys)
-
-
-def open_kiwoom(ending, allow_account=False, allow_orders=False):
-    credentials = load_credentials(ending)
-    engine = BrokerEngine(environment="paper")
-    engine.add_broker(
-        "kiwoom", credentials=credentials,
-        allow_network=True,        # 실제 통신을 허용합니다. 기본값은 차단입니다.
-        accept_unverified=True,    # 아직 검증 중인 기능임을 알고 씁니다.
-        allow_account=allow_account,  # 잔고 조회를 허용합니다. 기본값은 차단입니다.
-        allow_orders=allow_orders,    # 모의 주문을 허용합니다. 기본값은 차단입니다.
-    )
-    return engine
-
-
-def this_pc():
-    """이 PC의 MAC 주소입니다. 찾지 못하면 uuid가 임의의 값을 만들므로 쓰지 않습니다."""
-    node = uuid.getnode()
-    return None if node >> 40 & 1 else f"{node:012X}"
-
-
-def open_meritz(allow_account=False):
-    """메리츠는 모의투자가 없어 실제 계좌의 키로 실전 서버에 접속합니다. 15장을 먼저 읽으세요."""
-    mac = this_pc()
-    if mac is None:
-        raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
-    keys = read_keys(MERITZ_FOLDER)    # 계좌가 정확히 하나일 때만 읽습니다.
-    if keys is None:
-        raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
-    engine = BrokerEngine(environment="live")
-    engine.add_broker(
-        "meritz", credentials=kt.Credentials(*keys, meritz_mac_address=mac),
-        allow_network=True, accept_unverified=True, allow_account=allow_account,
-    )
-    return engine
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    print(broker.broker, broker.environment)
 ```
 
-`키 파일을 확인하세요`가 나오면 다음을 확인하세요.
+| 선언 | 키를 읽는 폴더 | 할 수 있는 것 |
+| --- | --- | --- |
+| `kt.open_broker("kiwoom", "paper")` | `.ktradelink/kiwoom-paper` | 모의투자 시세, 잔고, 모의 주문 |
+| `kt.open_broker("kiwoom", "live")` | `.ktradelink/kiwoom-live` | 실전 시세만 |
+| `kt.open_broker("meritz", "live")` | `.ktradelink/meritz-live` 또는 `.ktradelink/meritz` | 실전 시세, 실전 잔고 |
 
-- 끝자리에 맞는 계좌가 폴더에 하나뿐인지. 둘 이상이면 숫자를 더 길게 넣습니다.
-- 그 계좌의 `_appkey.txt`와 `_secretkey.txt`가 하나씩 있고 비어 있지 않은지.
-- 바로 가기나 링크가 아니라 직접 옮겨 넣은 파일인지.
-
-- 토큰은 첫 조회 때 자동으로 발급받고 유효한 동안 다시 씁니다. 조회할 때마다
-  `open_kiwoom`을 부르지 말고 **한 번 열어서 계속** 쓰세요.
-- `with`를 벗어나면 연결이 닫히고 메모리의 키와 토큰 참조를 버립니다.
-- 환경은 `paper`와 `live` 중 하나를 직접 정합니다. 모의투자가 안 된다고
+- **모의(`"paper"`)와 실전(`"live"`)은 꼭 직접 적어야 합니다.** 기본값이 없고, 모의투자가 안 된다고
   실전 서버로 넘어가지 않습니다.
+- KTradeLink는 키가 모의용인지 실전용인지 알 수 없습니다. 폴더에 넣을 때 확인하세요.
+- 선언만으로는 아무것도 보내지 않습니다. 첫 조회 때 토큰을 자동으로 발급받고 유효한 동안 다시 씁니다.
+  조회할 때마다 선언하지 말고 **한 번 열어서 계속** 쓰세요.
+- 이 선언은 실제 통신과, 아직 검증 중인 기능을 쓰는 것에 동의한다는 뜻입니다. 잔고 조회와 모의 주문은
+  `allow_account=True`, `allow_orders=True`를 따로 넣어야 합니다. 실전 주문은 없습니다.
+- `with`를 벗어나면 연결이 닫히고 메모리의 키와 토큰 참조를 버립니다.
+- 다른 폴더를 쓰려면 `key_dir="폴더 경로"`를 넣으세요.
+
+키를 찾지 못하면 아무것도 보내지 않고 `InvalidParameter`를 냅니다. 계좌번호와 폴더 경로는 오류에 나오지 않습니다.
+
+| 오류 | 확인할 것 |
+| --- | --- |
+| `key_folder_unavailable` | 폴더 이름과 위치 |
+| `key_folder_ambiguous` | 메리츠 폴더가 두 개인지 |
+| `key_account_not_selected` | 끝자리에 맞는 계좌가 하나뿐인지. 둘 이상이면 숫자를 더 길게 넣습니다 |
+| `key_pair_missing` | `_appkey.txt`와 `_secretkey.txt`가 하나씩 있는지 |
+| `key_file_unsafe` | 바로 가기나 링크가 아니라 직접 옮겨 넣은 파일인지 |
+| `key_file_unreadable` | 파일이 비어 있거나 키가 아닌 내용이 있는지 |
 
 ## 5. 현재가
 
-`"1234"` 자리에 본인 모의 계좌번호의 끝 4자리를 넣으세요.
-
 ```python
-from common import open_kiwoom
+import ktradelink as kt
 
-with open_kiwoom("1234") as engine:
-    ticker = engine.fetch_ticker("kiwoom", "005930")
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    ticker = broker.fetch_ticker("005930")
     print("현재가", ticker.last)
     print("시가", ticker.open, "고가", ticker.high, "저가", ticker.low)
     print("거래량", ticker.volume)
@@ -229,11 +155,11 @@ with open_kiwoom("1234") as engine:
 ```python
 import time
 
-from common import open_kiwoom
+import ktradelink as kt
 
-with open_kiwoom("1234") as engine:
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
     for symbol in ("005930", "000660", "069500"):
-        ticker = engine.fetch_ticker("kiwoom", symbol)
+        ticker = broker.fetch_ticker(symbol)
         print(symbol, ticker.last)
         time.sleep(0.5)
 ```
@@ -241,10 +167,10 @@ with open_kiwoom("1234") as engine:
 ## 6. 호가
 
 ```python
-from common import open_kiwoom
+import ktradelink as kt
 
-with open_kiwoom("1234") as engine:
-    book = engine.fetch_order_book("kiwoom", "005930")
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    book = broker.fetch_order_book("005930")
     if book.asks and book.bids:
         print("가장 싼 매도", book.asks[0].price, book.asks[0].quantity)
         print("가장 비싼 매수", book.bids[0].price, book.bids[0].quantity)
@@ -262,7 +188,7 @@ with open_kiwoom("1234") as engine:
 ```python
 from datetime import datetime, timedelta, timezone
 
-from common import open_kiwoom
+import ktradelink as kt
 
 KST = timezone(timedelta(hours=9))
 
@@ -272,9 +198,9 @@ def midnight(days_ago):
     return int((today - timedelta(days=days_ago)).timestamp() * 1000)
 
 
-with open_kiwoom("1234") as engine:
-    candles = engine.fetch_ohlcv(
-        "kiwoom", "005930", "1d",
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    candles = broker.fetch_ohlcv(
+        "005930", "1d",
         since=midnight(14), until=midnight(0),   # 오늘은 빼고 최근 2주
         adjustment="adjusted",
     )
@@ -297,7 +223,7 @@ with open_kiwoom("1234") as engine:
 ```python
 from datetime import datetime, timedelta, timezone
 
-from common import open_kiwoom
+import ktradelink as kt
 
 KST = timezone(timedelta(hours=9))
 today = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -307,9 +233,9 @@ def average(values):
     return sum(values) / len(values)
 
 
-with open_kiwoom("1234") as engine:
-    candles = engine.fetch_ohlcv(
-        "kiwoom", "005930", "1d",
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    candles = broker.fetch_ohlcv(
+        "005930", "1d",
         since=int((today - timedelta(days=60)).timestamp() * 1000),
         until=int(today.timestamp() * 1000),     # 끝난 날만 사용
         adjustment="adjusted",
@@ -330,12 +256,11 @@ KTradeLink의 오류는 모두 `kt.KTradeLinkError`로 잡을 수 있습니다. 
 
 ```python
 import ktradelink as kt
-from common import open_kiwoom
 from ktradelink.diagnostics import diagnose, recovery_hint
 
-with open_kiwoom("1234") as engine:
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
     try:
-        print(engine.fetch_ticker("kiwoom", "005930").last)
+        print(broker.fetch_ticker("005930").last)
     except kt.RateLimitExceeded:
         print("요청이 너무 잦습니다. 쉬었다가 다시 하세요.")
     except kt.KTradeLinkError as error:
@@ -415,15 +340,15 @@ KTradeLink는 이 숫자도 **받은 그대로** 돌려줍니다. 실제 거래�
 ```python
 import time
 
-from common import open_kiwoom
+import ktradelink as kt
 
-with open_kiwoom("1234", allow_account=True) as engine:
-    cash = engine.fetch_balance("kiwoom")
+with kt.open_broker("kiwoom", "paper", account="1234", allow_account=True) as broker:
+    cash = broker.fetch_balance()
     print("예수금", cash.deposit, "D+2", cash.deposit_d2)
     print("주문가능", cash.orderable_amount, "출금가능", cash.withdrawable_amount)
 
     time.sleep(0.5)
-    for position in engine.fetch_positions("kiwoom"):
+    for position in broker.fetch_positions():
         print(position.symbol, position.name, position.quantity, "주")
         print("  매도 가능", position.sellable_quantity)
         print("  매입가", position.average_price, "현재가", position.last)
@@ -447,17 +372,17 @@ with open_kiwoom("1234", allow_account=True) as engine:
 import time
 from datetime import datetime, timedelta, timezone
 
-from common import open_kiwoom
+import ktradelink as kt
 
 KST = timezone(timedelta(hours=9))
 
-with open_kiwoom("1234") as engine:
-    for bar in engine.fetch_minute_ohlcv("kiwoom", "005930", 5, limit=3):
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    for bar in broker.fetch_minute_ohlcv("005930", 5, limit=3):
         start = datetime.fromtimestamp(bar.timestamp / 1000, KST)
         print(f"{start:%m-%d %H:%M}", bar.open, bar.high, bar.low, bar.close, bar.volume)
 
     time.sleep(0.5)
-    markets = engine.load_markets("kiwoom", market="KOSPI")
+    markets = broker.load_markets(market="KOSPI")
     print("ETF", sum(row.security_type == "ETF" for row in markets), "개")
 ```
 
@@ -488,33 +413,32 @@ with open_kiwoom("1234") as engine:
 import time
 
 import ktradelink as kt
-from common import open_kiwoom
 
 SYMBOL = "005930"
 QUANTITY = 1
 
-with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
-    price = engine.fetch_order_book("kiwoom", SYMBOL).bids[0].price
+with kt.open_broker(
+    "kiwoom", "paper", account="1234", allow_account=True, allow_orders=True,
+) as broker:
+    price = broker.fetch_order_book(SYMBOL).bids[0].price
     try:
-        order = engine.create_order(
-            "kiwoom", SYMBOL, "buy", QUANTITY, order_type="limit", price=price,
-        )
+        order = broker.create_order(SYMBOL, "buy", QUANTITY, order_type="limit", price=price)
         print("접수", order.order_id)
 
         time.sleep(1)
-        rows = [row for row in engine.fetch_open_orders("kiwoom", SYMBOL)
+        rows = [row for row in broker.fetch_open_orders(SYMBOL)
                 if row.order_id == order.order_id]
         # 내 주문이 정확히 한 줄이고 내용도 맞을 때만, 한 번 취소합니다.
         if (len(rows) == 1 and rows[0].symbol == SYMBOL and rows[0].side == "buy"
                 and rows[0].quantity in (None, QUANTITY) and rows[0].price in (None, price)
                 and 1 <= rows[0].remaining <= QUANTITY):
-            engine.cancel_order("kiwoom", order.order_id, SYMBOL, rows[0].remaining)
+            broker.cancel_order(order.order_id, SYMBOL, rows[0].remaining)
             print("취소 접수", rows[0].remaining, "주")
         elif rows:
             print("미체결 내용이 주문과 다릅니다. 증권사 화면에서 확인하세요.")
 
         time.sleep(1)
-        fills = [fill for fill in engine.fetch_fills("kiwoom", SYMBOL)
+        fills = [fill for fill in broker.fetch_fills(SYMBOL)
                  if fill.order_id == order.order_id]
         for fill in fills:
             print("체결", fill.quantity, "주", fill.price)
@@ -533,7 +457,7 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 - KTradeLink는 주문을 자동으로 다시 보내지 않습니다.
 - 시장가는 `order_type="market"`이고 `price`를 넣지 않습니다. 파는 주문은 `"sell"`입니다.
 - 가격은 원 단위 정수입니다. 호가 단위가 맞는지는 검사하지 않으므로, 맞지 않으면 키움이 거절합니다.
-- 정정은 `amend_order("kiwoom", 주문번호, 종목, 수량, price=새가격)`입니다. 정정하면 **새 주문번호**가
+- 정정은 `amend_order(주문번호, 종목, 수량, price=새가격)`입니다. 정정하면 **새 주문번호**가
   나오니 다음 정정이나 취소에는 새 번호를 쓰세요.
 - 주문번호는 앞의 0까지 그대로 쓰는 일곱 자리 문자열입니다. 자릿수가 다르면 보내지 않고
   `invalid_order_id`를 냅니다.
@@ -550,28 +474,26 @@ KTradeLink가 메리츠에 보내는 것은 토큰 발급과 시세 요청, 그�
 다만 같은 키로 다른 프로그램은 실제 주문을 낼 수 있으니 특히 조심해서 보관하세요.
 
 사용자 폴더에 `.ktradelink/meritz-live` 폴더를 만들고, [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서
-발급받은 키를 키움과 같은 이름으로 넣으세요. 이 예제는 계좌 하나만 읽으므로 한 쌍만 두어야 합니다.
+발급받은 키를 키움과 같은 이름으로 넣으세요. 계좌가 둘 이상이면 선언할 때 `account`에 끝자리를 넣습니다.
 메신저나 채팅으로 보내지 말고 저장소 폴더에도 넣지 마세요.
 
 - `<계좌번호>_appkey.txt`: App Key
 - `<계좌번호>_secretkey.txt`: App Secret
 
-메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 예제가 Python 표준 기능으로 찾아
-넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로 전송되고 화면에는 나오지 않습니다.
-키 파일과 MAC 주소는 4장의 `common.py`에 있는 `open_meritz`가 읽으므로 같은 폴더에 두고 실행하세요.
+메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 메리츠를 선언하면 KTradeLink가 찾아
+넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로만 전송되고 화면에는 나오지 않습니다.
 
 ```python
 import time
 
 import ktradelink as kt
-from common import open_meritz
 
-with open_meritz() as engine:
+with kt.open_broker("meritz", "live") as broker:
     try:
-        ticker = engine.fetch_ticker("meritz", "005930")
+        ticker = broker.fetch_ticker("005930")
         print("현재가", ticker.last, "시가", ticker.open, "고가", ticker.high, "저가", ticker.low)
         time.sleep(0.5)    # 바로 이어서 부르면 호출 간격 제한에 걸립니다.
-        book = engine.fetch_order_book("meritz", "005930")
+        book = broker.fetch_order_book("005930")
         if book.asks and book.bids:
             print("매도", book.asks[0].price, "매수", book.bids[0].price)
         else:
@@ -581,7 +503,7 @@ with open_meritz() as engine:
 ```
 
 - 메리츠에는 접속하는 프로그램의 이름도 전송됩니다. 정하지 않으면 `python-http-client/3`이라는 일반적인 이름을 씁니다.
-  자기 프로그램 이름을 쓰려면 `common.py`에서 `kt.Credentials(*keys, meritz_mac_address=mac, meritz_client_name="my-app/1.0")`처럼
+  자기 프로그램 이름을 쓰려면 `kt.open_broker("meritz", "live", meritz_client_name="my-app/1.0")`처럼
   넣으세요. 영문자, 숫자, `.`, `_`, `-`로 64자까지 쓰고, 첫 글자는 영문자나 숫자여야 합니다. 뒤에 `/버전`을
   32자까지 붙일 수 있습니다. 이름이나 계좌번호 같은
   개인 정보는 넣지 마세요. 실제로 토큰 발급을 확인한 것은 기본 이름뿐입니다.
@@ -604,7 +526,6 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import ktradelink as kt
-from common import open_meritz
 
 KST = timezone(timedelta(hours=9))
 
@@ -614,21 +535,21 @@ def midnight(days_ago):
     return int((today - timedelta(days=days_ago)).timestamp() * 1000)
 
 
-with open_meritz(allow_account=True) as engine:
+with kt.open_broker("meritz", "live", allow_account=True) as broker:
     try:
-        for bar in engine.fetch_ohlcv(
-            "meritz", "005930", "1d", since=midnight(7), until=midnight(0),
+        for bar in broker.fetch_ohlcv(
+            "005930", "1d", since=midnight(7), until=midnight(0),
             adjustment="adjusted", session="extended",
         ):
             print(bar.session_date, bar.open, bar.high, bar.low, bar.close, bar.volume)
 
         time.sleep(0.5)
-        cash = engine.fetch_balance("meritz")
+        cash = broker.fetch_balance()
         print("예수금", cash.deposit, "D+2", cash.deposit_d2)
         print("주문가능", cash.orderable_amount, "출금가능", cash.withdrawable_amount)
 
         time.sleep(0.5)
-        for position in engine.fetch_positions("meritz"):
+        for position in broker.fetch_positions():
             print(position.symbol, position.name, position.quantity, "주")
             print("  매입가", position.average_price, "평가손익", position.profit)
     except kt.KTradeLinkError as error:

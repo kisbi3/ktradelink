@@ -12,6 +12,7 @@ read, and Kiwoom paper orders sent, after separate opt-ins. There are no live
 order or streaming operations.
 """
 
+from ktradelink._open import load_credentials, open_broker
 from ktradelink._public_client import (
     BrokerClient,
     Capability,
@@ -67,4 +68,6 @@ __all__ = [
     "__version__",
     "capabilities",
     "connect",
+    "load_credentials",
+    "open_broker",
 ]

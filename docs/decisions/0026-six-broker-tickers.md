@@ -10,7 +10,8 @@ the operator explicitly opts into an unverified production read and supplies
 the device header through `Credentials`. [Publisher evidence and restrictions](../brokers/meritz-ticker-2026-12-19.md)
 cover status codes, expiry, error parsing, symbol binding and rate policy.
 Missing device input blocks network opt-in before token issuance. Supplying
-it to any other broker fails. The SDK never reads device identifiers.
+it to any other broker fails. The SDK never reads device identifiers
+(changed for two explicit calls by [ADR 0040](0040-declared-broker.md)).
 No other method or gateway gains an authorization path. Native contract
 6 and existing frozen market-data types remain unchanged.
 

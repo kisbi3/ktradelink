@@ -48,7 +48,7 @@ except ktradelink.NetworkDisabled as error:
 client = ktradelink.connect(
     "ls",                       # example broker
     environment="live",         # required; "paper" only where documented
-    credentials=creds,          # explicit; never read from the environment
+    credentials=creds,          # connect() never reads files or the environment
     allow_network=True,         # explicit network opt-in
     accept_unverified=True,     # acknowledges "documented_candidate"
 )

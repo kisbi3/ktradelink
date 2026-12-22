@@ -99,6 +99,10 @@ except ktradelink.NetworkDisabled as err:
 
 ### Opting in to network calls (your own key, your own machine)
 
+With key files in `~/.ktradelink/kiwoom-paper`, one call
+[declares the broker](../decisions/0040-declared-broker.md):
+`ktradelink.open_broker("kiwoom", "paper", account="1234")`. To pass keys yourself:
+
 ```python
 from datetime import timedelta, timezone
 import ktradelink
@@ -109,7 +113,7 @@ creds = ktradelink.Credentials("YOUR_APP_KEY", "YOUR_APP_SECRET")
 client = ktradelink.connect(
     "kis",
     environment="paper",        # "live" or "paper" (never defaulted)
-    credentials=creds,          # explicit only; never read from env/files
+    credentials=creds,          # connect() never reads env/files
     allow_network=True,         # explicit network opt-in
     accept_unverified=True,     # acknowledges documented_candidate state
     kis_expiry_timezone=timezone(timedelta(hours=9)),

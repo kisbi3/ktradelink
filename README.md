@@ -18,7 +18,8 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md)
 > and a few [Meritz live reads](docs/brokers/meritz-reads-2026-12-22.md#wider-live-quotes).
 > Everything else remains unverified. Network access is
-> off by default. Two more opt-ins enable reading a
+> off by default. [`open_broker`](docs/decisions/0040-declared-broker.md) declares a broker and
+> an environment once and turns it on for that client. Two more opt-ins enable reading a
 > [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) and sending it
 > [paper orders](docs/decisions/0035-kiwoom-paper-orders.md), or reading a
 > [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders are

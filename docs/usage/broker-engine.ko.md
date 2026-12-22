@@ -1,6 +1,8 @@
 # 한 프로그램에서 여러 증권사 시세 조회하기
 
+한 증권사만 쓴다면 [`kt.open_broker`](guide.ko.md#4-연결하기)가 더 간단합니다.
 `ktradelink.engine.BrokerEngine`은 같은 환경에서 여러 증권사의 연결을 관리합니다.
+키 파일은 `kt.load_credentials("kiwoom", "paper", account="1234")`로 읽어 `credentials`에 넣을 수 있습니다.
 등록한 증권사마다 인증 정보와 토큰, 요청 간격, 종목 목록 캐시를 분리합니다.
 시세는 기존 SDK의 `Ticker`, `OrderBook`, `Candle`, `Market`으로 받습니다.
 [키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)와 [메리츠 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)는
