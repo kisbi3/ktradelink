@@ -98,6 +98,6 @@ def decode_minutes(plan: MinutePlan, text: str) -> tuple[MinuteCandle, ...]:
     bars = sorted((_bar(plan, row) for row in rows), key=lambda bar: bar.timestamp)
     if plan.until_date is not None:  # Never return a bar from after the requested day.
         day = datetime.strptime(plan.until_date, "%Y-%m-%d").replace(tzinfo=_SEOUL)
-        end = int((day + timedelta(days=1)).timestamp()) * 1000
+        end = (int(day.timestamp()) + 86_400) * 1000  # Korea has no daylight saving time.
         bars = [bar for bar in bars if bar.timestamp < end]
     return tuple(bars if plan.limit is None else bars[-plan.limit:])

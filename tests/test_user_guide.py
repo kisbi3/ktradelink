@@ -22,7 +22,8 @@ from tests.test_public_fetch_ticker import QUOTE_BODIES
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
                     re.MULTILINE | re.DOTALL)
-MINE = {**OPEN, "stk_cd": "A005930", "ord_qty": "1", "oso_qty": "1"}
+MINE = {**OPEN, "stk_cd": "A005930", "ord_qty": "1", "oso_qty": "1",
+        "ord_pric": "+000070000"}
 KST = clock.timezone(clock.timedelta(hours=9))
 NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
 SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
@@ -130,6 +131,10 @@ CHECK = "증권사 화면에서 확인하세요."
 @pytest.mark.parametrize("rows,said", [
     ([MINE, MINE], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "io_tp_nm": "-매도"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "io_tp_nm": "+-매수"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_qty": "5"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_pric": "-000000900"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "ord_pric": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "io_tp_nm": "매수정정"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "oso_qty": "3"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "oso_qty": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
@@ -140,6 +145,14 @@ def test_order_example_never_cancels_on_doubt(run, rows, said):
     output, calls, stopped = run(9)
     assert not stopped and said in output
     assert [api for api, _ in calls] == ["au10001", "ka10004", "kt10000", "ka10075", "ka10076"]
+
+
+@pytest.mark.parametrize("row", [MINE, {**MINE, "ord_qty": "", "ord_pric": ""}])
+def test_order_example_cancels_a_matching_order_once(run, row):
+    run.open_rows[:] = [row]
+    output, calls, stopped = run(9)
+    assert not stopped and "취소 접수 1 주" in output
+    assert [api for api, _ in calls].count("kt10003") == 1
 
 
 def test_order_example_stops_at_another_symbol(run):

@@ -459,10 +459,10 @@ SYMBOL = "005930"
 QUANTITY = 1
 
 with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
-    book = engine.fetch_order_book("kiwoom", SYMBOL)
+    price = engine.fetch_order_book("kiwoom", SYMBOL).bids[0].price
     try:
         order = engine.create_order(
-            "kiwoom", SYMBOL, "buy", QUANTITY, order_type="limit", price=book.bids[0].price,
+            "kiwoom", SYMBOL, "buy", QUANTITY, order_type="limit", price=price,
         )
         print("접수", order.order_id)
 
@@ -471,6 +471,7 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
                 if row.order_id == order.order_id]
         # 내 주문이 정확히 한 줄이고 내용도 맞을 때만, 한 번 취소합니다.
         if (len(rows) == 1 and rows[0].symbol == SYMBOL and rows[0].side == "buy"
+                and rows[0].quantity in (None, QUANTITY) and rows[0].price in (None, price)
                 and 1 <= rows[0].remaining <= QUANTITY):
             engine.cancel_order("kiwoom", order.order_id, SYMBOL, rows[0].remaining)
             print("취소 접수", rows[0].remaining, "주")

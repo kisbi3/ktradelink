@@ -381,7 +381,8 @@ def test_fills_keep_rows_and_the_symbol_filter(https):
 
 
 @pytest.mark.parametrize("label,side", [
-    ("매수", "buy"), ("-매도", "sell"), ("매수정정", None), ("+매수취소", None), ("", None)])
+    ("매수", "buy"), ("-매도", "sell"), ("매수정정", None), ("+매수취소", None), ("", None),
+    ("+-매수", None), ("--매도", None), ("+", None)])
 def test_only_plain_side_labels_are_classified(label, side, https):
     https.side_effect = [token(), reply({**OK, "oso": [{**OPEN, "io_tp_nm": label}]}, "ka10075")]
     row, = client().fetch_open_orders()
@@ -438,6 +439,8 @@ def test_until_date_never_returns_a_later_bar(https):
     assert bar.timestamp == 1797605940000
     https.side_effect = [token(), reply(data, "ka10080")]
     assert client().fetch_minute_ohlcv(CODE, until_date="2026-12-17") == ()
+    https.side_effect = [token(), reply(data, "ka10080")]
+    assert len(client().fetch_minute_ohlcv(CODE, until_date="9999-12-31")) == 4
 
 
 @pytest.mark.parametrize("method,field,api_id,row", [

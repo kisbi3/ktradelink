@@ -135,6 +135,11 @@ def _order_id(row: dict, field: str) -> str | None:
     return None if text is None or not text.strip("0") else text
 
 
+def _side(label: str | None) -> Literal["buy", "sell"] | None:
+    """Exact labels with at most one sign. Anything else, such as 매수정정, stays None."""
+    return _SIDES.get(label[1:] if label is not None and label[0] in "+-" else label)
+
+
 def _identity(plan: AccountPlan, row: dict) -> tuple[
     str, str, str, str | None, str, str | None, str | None, Literal["buy", "sell"] | None,
     str | None, str | None, str | None,
@@ -148,7 +153,7 @@ def _identity(plan: AccountPlan, row: dict) -> tuple[
     if plan.symbol not in (None, symbol):
         raise ValueError("stk_cd: SymbolMismatch")
     return (plan.broker, plan.environment, number, _order_id(row, "orig_ord_no"), code, symbol,
-            _text(row, "stk_nm"), _SIDES.get(label.lstrip("+-") if label else None), label,
+            _text(row, "stk_nm"), _side(label), label,
             _text(row, "trde_tp"), _text(row, "ord_stt"))
 
 
