@@ -174,6 +174,23 @@ def test_balance_and_positions_keep_reported_values(monkeypatch):
     assert {call.args[0] for call in factory.call_args_list} == {"openapi.imeritz.com"}
 
 
+@pytest.mark.parametrize("kind,problem", [
+    ("missing", "MissingField"), (None, "MissingField"), ("", "MissingField"),
+    ("J ", "InvalidValue"), ("j", "InvalidValue"), ("2", "InvalidValue"),
+    (1, "InvalidType"), (True, "InvalidType"),
+])
+def test_an_unclassified_holding_refuses_the_whole_list(monkeypatch, kind, problem):
+    unclear = {**ROW, "iscd": "MU.OQ", "rmnd_qty": 0, "psnt_prc": "123.45"}
+    del unclear["pros_trgt_cls_code"]
+    if kind != "missing":
+        unclear["pros_trgt_cls_code"] = kind
+    factory, _ = replies(monkeypatch, answer([ROW, unclear], "5766"))
+    error = fails(client().fetch_positions)
+    assert (type(error), error.reason, error.detail) == (
+        kt.ResponseSchemaError, "quote_rejected_by_decoder", f"pros_trgt_cls_code: {problem}")
+    assert factory.call_count == 2
+
+
 @pytest.mark.parametrize("payload", [
     answer([], "5766"), answer([], "5820"), {"rsp_cd": "5820", "rsp_msg": MESSAGE},
     {"rsp_cd": "5822", "rsp_msg": MESSAGE, "data": None}, answer([], "0000", tr_cont=""),
@@ -195,7 +212,7 @@ def test_unreported_optional_values_are_none(monkeypatch, empty):
         return {k: v if k in keep else empty for k, v in data.items() if k in keep or empty != "missing"}
 
     replies(monkeypatch, answer(strip(CASH, ("tfam",)), "5766"),
-            answer([strip(ROW, ("iscd", "rmnd_qty"))], "5766"))
+            answer([strip(ROW, ("iscd", "rmnd_qty", "pros_trgt_cls_code"))], "5766"))
     with client() as session:
         assert session.fetch_balance() == Balance(
             "meritz", "live", Decimal(17534), None, None, None, None)
@@ -210,9 +227,10 @@ def test_unreported_optional_values_are_none(monkeypatch, empty):
     ({"tr_cont": "2"}, kt.ResponseSchemaError, "account_continuation_invalid"),
     ({"tr_cont": 1}, kt.ResponseSchemaError, "account_continuation_invalid"),
 ])
-def test_more_holdings_never_return_part_of_the_list(monkeypatch, root, cls, reason):
-    factory, _ = replies(monkeypatch, {**DATA["fetch_positions"], **root})
-    error = fails(client().fetch_positions)
+@pytest.mark.parametrize("method", READS)
+def test_more_pages_never_return_part_of_an_account(monkeypatch, method, root, cls, reason):
+    factory, _ = replies(monkeypatch, {**DATA[method], **root})
+    error = fails(getattr(client(), method))
     assert (type(error), error.reason) == (cls, reason)
     assert diagnose(error).code == reason and factory.call_count == 2
 

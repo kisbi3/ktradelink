@@ -21,17 +21,21 @@ order method is added for Meritz.
   gains the value `extended`, and the caller must ask for it. The default `regular` is still
   refused for Meritz, and `extended` is refused for Kiwoom.
 - **Coverage.** The checks of ADR 0022 apply: every required date up to `limit`, no row on a known
-  closure or outside the range, one page, no partial result. A range over one year is refused
+  closure or at or after `until`, one page, no partial result. Rows before `since` are checked and
+  skipped. A range over one year is refused
   before anything is sent.
 - **As received.** Amounts and quantities are not compared, corrected or summed. A missing optional
   value is `None`. A missing deposit, code or quantity refuses the whole answer.
 - **Sellable quantity** is not in the response, so `sellable_quantity` is `None`.
 - **Overseas rows are left out**, by the documented `pros_trgt_cls_code` `J` only. Their prices use
-  another currency, which `Position` cannot express. Every other row is kept.
+  another currency, which `Position` cannot express. Only rows marked `1` (domestic) are returned.
+  A missing or unknown mark refuses the whole answer, since the currency would be unclear.
 - **Status.** Account reads accept `5766`, `5762`, `5820`, `5822` and `0000`. The NUL tolerance of
   ADR 0037 covers quotes, now including daily bars, but not account answers. `5820` and `5822`
   mean no holdings only when `data` is absent. Data next to such a code is returned.
-- **More pages** (`5762` or `tr_cont` `1`) raise `IncompleteAccountData`. No continuation is sent.
+- **More pages** (`5762` or `tr_cont` `1`) raise `IncompleteAccountData`, and an unknown `tr_cont`
+  raises `ResponseSchemaError`. This covers the balance too, although the publisher describes it as
+  a single page. No continuation is sent.
 - **Gates.** `allow_account=True` is required on top of `allow_network`, `accept_unverified` and the
   device value. The live exception covers these two methods and this broker only. Nothing retries.
 - **Privacy.** Reprs hide amounts, names and codes. Errors carry field names and short codes only.

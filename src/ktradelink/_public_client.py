@@ -1243,7 +1243,8 @@ class BrokerClient:
                         if self._broker == "meritz"
                         and status_result.error_cls is not ResponseSchemaError else None),
             )
-        if type(plan) is AccountPlan and plan.account_method != "fetch_balance":
+        if type(plan) is AccountPlan and (
+                self._broker == "meritz" or plan.account_method != "fetch_balance"):
             more = (meritz_account_continuation(text) if self._broker == "meritz"
                     else response.daily_continuation)
             if more is DailyContinuation.MORE:

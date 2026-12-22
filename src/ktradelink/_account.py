@@ -161,6 +161,14 @@ def _position(plan: AccountPlan, row: dict) -> Position:
     )
 
 
+def _is_domestic(row: dict) -> bool:
+    """Overseas prices are in another currency, so an unclear row fails the whole answer."""
+    kind = _need_text(row, "pros_trgt_cls_code")
+    if kind not in ("1", "J"):
+        raise ValueError("pros_trgt_cls_code: InvalidValue")
+    return kind == "1"
+
+
 def _meritz_position(plan: AccountPlan, row: dict) -> Position:
     code, quantity = _need_text(row, "iscd"), _meritz_whole(row, "rmnd_qty")
     if quantity is None:
@@ -179,9 +187,8 @@ def _decode_meritz(plan: AccountPlan, root: dict) -> AccountResult:
     if plan.account_method == "fetch_positions":
         if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
             return ()
-        # "J" marks overseas shares, whose prices are in another currency.
         return tuple(_meritz_position(plan, row) for row in _rows(root, "data")
-                     if row.get("pros_trgt_cls_code") != "J")
+                     if _is_domestic(row))
     data = root.get("data")
     if type(data) is not dict:
         raise ValueError("data: MissingField")
