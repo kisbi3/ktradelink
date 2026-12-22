@@ -51,17 +51,19 @@ def _kiwoom_markets(plan: MarketPlan, text: str) -> tuple[Market, ...]:
     for row in rows:
         if type(row) is not dict:
             raise ValueError("list: InvalidRow")
+        listing = None
         try:
             code = row.get("marketCode")
-            listed.append(Market(
+            listing = Market(
                 plan.broker, plan.market, row["code"], row["name"],
                 _KIWOOM_TYPES.get(code) if type(code) is str else None, None, None,
                 row.get("marketName") or None, row.get("auditInfo") or None,
-            ))
+            )
         except (KeyError, TypeError, ValueError):
-            listed.append(None)
-        if listed[-1] is None:
+            pass
+        if listing is None:
             raise ValueError("list: InvalidRow")
+        listed.append(listing)
     listed.sort(key=lambda row: row.symbol)
     if any(a.symbol == b.symbol for a, b in zip(listed, listed[1:], strict=False)):
         raise ValueError("code: DuplicateSymbol")

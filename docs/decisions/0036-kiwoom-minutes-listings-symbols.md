@@ -15,6 +15,8 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17).
 
 - It reads one page, sorted from oldest to newest. The observed page had 900 rows
   and more pages existed. The method promises no start time and no completeness.
+- `until_date` also bounds the result. Bars after that Korean date are dropped before `limit`
+  is applied, whatever the page contained.
 - It is separate from `fetch_ohlcv`, whose daily contract proves its coverage. This one cannot.
 - `timestamp` is `cntr_tm` read as Korean time. The observed labels looked like bar
   starts. The publisher does not say.

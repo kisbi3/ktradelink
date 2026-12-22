@@ -16,7 +16,9 @@ from ktradelink.models import OrderReceipt
 _API_IDS = {"buy": "kt10000", "sell": "kt10001", "amend": "kt10002", "cancel": "kt10003"}
 _TYPES = {"limit": "0", "market": "3"}
 MAX_AMOUNT = 10**12 - 1  # Twelve digits in every documented quantity and price field.
-ORDER_ID = re.compile(r"(?!0+\Z)[0-9]{1,20}")
+# Read side: keep any plausible number. Write side: orig_ord_no is documented as seven digits.
+_RECEIVED_ID = re.compile(r"(?!0+\Z)[0-9]{1,20}")
+ORDER_ID = re.compile(r"(?!0+\Z)[0-9]{7}")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -92,11 +94,11 @@ def decode_receipt(plan: OrderPlan, text: str) -> OrderReceipt:
     number = root.get("ord_no")
     if number is None or number == "":
         raise ValueError("ord_no: MissingField")
-    if type(number) is not str or not ORDER_ID.fullmatch(number):
+    if type(number) is not str or not _RECEIVED_ID.fullmatch(number):
         raise ValueError("ord_no: InvalidNumber")
     # Never lose an accepted order's number over an optional field.
     original = root.get("base_orig_ord_no")
-    if type(original) is not str or not ORDER_ID.fullmatch(original):
+    if type(original) is not str or not _RECEIVED_ID.fullmatch(original):
         original = None
     return OrderReceipt(
         plan.broker, plan.environment,
@@ -105,10 +107,9 @@ def decode_receipt(plan: OrderPlan, text: str) -> OrderReceipt:
 
 
 def names_an_order(text: str) -> bool:
-    """Whether an answer that reports a failure still carries an order number."""
+    """Whether a failure answer carries anything in ``ord_no``, however malformed."""
     try:
         root = parse_wire_json(text)
     except (ValueError, TypeError, RecursionError):
         return False
-    number = root.get("ord_no") if type(root) is dict else None
-    return type(number) is str and ORDER_ID.fullmatch(number) is not None
+    return type(root) is dict and root.get("ord_no") not in (None, "")

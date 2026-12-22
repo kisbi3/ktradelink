@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from ktradelink._account import _number, _text, _whole
 from ktradelink._candle_plan import _checked_iso_date
@@ -69,17 +70,22 @@ def _start_ms(row: dict) -> int:
     return int(start.timestamp()) * 1000
 
 
+def _price(row: dict, field: str) -> Decimal:
+    price = _number(row, field, price=True)
+    if price is None:
+        raise ValueError(f"{field}: MissingField")
+    return price
+
+
 def _bar(plan: MinutePlan, row: object) -> MinuteCandle:
     if type(row) is not dict:
         raise ValueError("stk_min_pole_chart_qry: InvalidRow")
-    prices = []
-    for field in ("open_pric", "high_pric", "low_pric", "cur_prc"):
-        price = _number(row, field, price=True)
-        if price is None:
-            raise ValueError(f"{field}: MissingField")
-        prices.append(price)
-    return MinuteCandle(plan.symbol, plan.venue, plan.broker, plan.minutes, _start_ms(row),
-                        *prices, _whole(row, "trde_qty"), "adjusted")
+    return MinuteCandle(
+        plan.symbol, plan.venue, plan.broker, plan.minutes, _start_ms(row),
+        open=_price(row, "open_pric"), high=_price(row, "high_pric"),
+        low=_price(row, "low_pric"), close=_price(row, "cur_prc"),
+        volume=_whole(row, "trde_qty"), adjustment="adjusted",
+    )
 
 
 def decode_minutes(plan: MinutePlan, text: str) -> tuple[MinuteCandle, ...]:
@@ -90,4 +96,8 @@ def decode_minutes(plan: MinutePlan, text: str) -> tuple[MinuteCandle, ...]:
     if type(rows) is not list:
         raise ValueError("stk_min_pole_chart_qry: MissingField")
     bars = sorted((_bar(plan, row) for row in rows), key=lambda bar: bar.timestamp)
+    if plan.until_date is not None:  # Never return a bar from after the requested day.
+        day = datetime.strptime(plan.until_date, "%Y-%m-%d").replace(tzinfo=_SEOUL)
+        end = int((day + timedelta(days=1)).timestamp()) * 1000
+        bars = [bar for bar in bars if bar.timestamp < end]
     return tuple(bars if plan.limit is None else bars[-plan.limit:])

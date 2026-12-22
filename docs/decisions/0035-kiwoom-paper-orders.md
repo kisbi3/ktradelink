@@ -46,6 +46,11 @@ Every order carries `dmst_stex_tp=KRX`.
   refused. Tick size, price limits and buying power are left to the broker.
 - Share counts are explicit positive integers. The broker reads zero as "everything"
   in an amendment or cancellation. The SDK refuses zero.
+- An amendment or cancellation needs a seven-digit `order_id`, the documented length of
+  `orig_ord_no`. Any other length is refused before authentication and never padded or
+  cut. The publisher's buy example prints a five-digit number. If the gateway ever returns
+  one, the receipt keeps it, but that order can only be changed with the number shown by
+  `fetch_open_orders` or in the broker's own application.
 
 ### One write, three outcomes
 
@@ -53,15 +58,16 @@ An order is written at most once. Nothing in the SDK repeats it, and a new
 token is never followed by a second attempt.
 
 1. **Accepted.** HTTP 200, the matching API ID, integer `return_code` 0 and a usable
-   `ord_no` give an `OrderReceipt`. The number stays a string with its zeros. A receipt is
-   not a fill. If decoding finishes after `deadline_ms`, the receipt is still returned.
+   `ord_no` (1 to 20 digits, not all zero) give an `OrderReceipt`. The number stays a
+   string with its zeros. A receipt is not a fill. If decoding finishes after `deadline_ms`, the receipt is still returned.
 2. **Refused.** HTTP 200, the matching API ID, a non-zero integer `return_code` and no
-   order number raise `BrokerRejected` or a more specific existing error with
+   `ord_no` (missing, null or empty) raise `BrokerRejected` or a more specific existing error with
    stage `order`. Anything that failed before the write has delivery `NOT_SENT`.
 3. **Unknown.** Everything else raises `OrderOutcomeUnknown`: a timeout or broken connection
    after the write began, every HTTP status other than 200 (including 401, 403, 429
    and 5xx), an unreadable body, another API ID, a success without a number, and
-   a failure that carries a number. The caller has to look at open orders and fills.
+   a failure whose `ord_no` holds anything at all, even a malformed value or zeros.
+   The caller has to look at open orders and fills.
    `recovery_hint` returns `check_open_orders_and_fills`.
 
 A token failure keeps stage `token`. It means that the order was not written.
@@ -91,7 +97,8 @@ documented marker names its cause (wrong key, unregistered address, wrong enviro
 ### Lookups
 
 - Values are kept as received. The sign in front of a price is dropped as in ADR 0031.
-  Rows keep their order and are never merged.
+  Rows keep their order and are never merged. A row for another symbol on a filtered page
+  rejects the page with `stk_cd: SymbolMismatch`.
 - `side` is set only for the labels `매수` and `매도` with an optional sign. The original label is
   always kept.
 - An original order number of all zeros means that there is none. The publisher

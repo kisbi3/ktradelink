@@ -135,30 +135,41 @@ def _order_id(row: dict, field: str) -> str | None:
     return None if text is None or not text.strip("0") else text
 
 
-def _identity(plan: AccountPlan, row: dict) -> tuple:
+def _identity(plan: AccountPlan, row: dict) -> tuple[
+    str, str, str, str | None, str, str | None, str | None, Literal["buy", "sell"] | None,
+    str | None, str | None, str | None,
+]:
     """The fields that both order lookups share, in their common order."""
     number, code = _order_id(row, "ord_no"), _need_text(row, "stk_cd")
     if number is None:
         raise ValueError("ord_no: MissingField")
     match, label = _CODE.fullmatch(code), _text(row, "io_tp_nm")
-    return (plan.broker, plan.environment, number, _order_id(row, "orig_ord_no"), code,
-            match[1] if match else None, _text(row, "stk_nm"),
-            _SIDES.get(label.lstrip("+-") if label else None), label, _text(row, "trde_tp"),
-            _text(row, "ord_stt"))
+    symbol = match[1] if match else None
+    if plan.symbol not in (None, symbol):
+        raise ValueError("stk_cd: SymbolMismatch")
+    return (plan.broker, plan.environment, number, _order_id(row, "orig_ord_no"), code, symbol,
+            _text(row, "stk_nm"), _SIDES.get(label.lstrip("+-") if label else None), label,
+            _text(row, "trde_tp"), _text(row, "ord_stt"))
 
 
 def _open_order(plan: AccountPlan, row: dict) -> OpenOrder:
-    return OpenOrder(*_identity(plan, row), _whole(row, "ord_qty"), _need_whole(row, "oso_qty"),
-                     _number(row, "ord_pric", price=True), _text(row, "tm"))
+    return OpenOrder(
+        *_identity(plan, row), quantity=_whole(row, "ord_qty"),
+        remaining=_need_whole(row, "oso_qty"), price=_number(row, "ord_pric", price=True),
+        time=_text(row, "tm"),
+    )
 
 
 def _fill(plan: AccountPlan, row: dict) -> Fill:
     price = _number(row, "cntr_pric", price=True)
     if price is None:
         raise ValueError("cntr_pric: MissingField")
-    return Fill(*_identity(plan, row), price, _need_whole(row, "cntr_qty"),
-                _whole(row, "ord_qty"), _whole(row, "oso_qty"), _number(row, "tdy_trde_cmsn"),
-                _number(row, "tdy_trde_tax"), _text(row, "ord_tm"))
+    return Fill(
+        *_identity(plan, row), price=price, quantity=_need_whole(row, "cntr_qty"),
+        order_quantity=_whole(row, "ord_qty"), remaining=_whole(row, "oso_qty"),
+        commission=_number(row, "tdy_trde_cmsn"), tax=_number(row, "tdy_trde_tax"),
+        order_time=_text(row, "ord_tm"),
+    )
 
 
 def decode_account(plan: AccountPlan, text: str) -> AccountResult:

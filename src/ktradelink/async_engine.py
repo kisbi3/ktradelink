@@ -11,6 +11,7 @@ from threading import Event
 from typing import Any, Literal, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
+from ktradelink._error_codes import shown_detail
 from ktradelink._public_client import KNOWN_BROKERS
 from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
@@ -47,8 +48,7 @@ def _invoke(read: Callable[[], _T]) -> _T | RequestFailure:
                     type(error), report.code or report.category,
                     stage=None if report.stage == "request" else report.stage,
                     delivery=kt.DeliveryState(report.delivery),
-                    # Built by the SDK from short numeric codes or field names.
-                    detail=error.detail if report.stage == "order" else None,
+                    detail=shown_detail(error.detail),
                 )
     except (KeyboardInterrupt, SystemExit, GeneratorExit):
         raise

@@ -19,7 +19,7 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
-from ktradelink._error_codes import kiwoom_refusal_codes
+from ktradelink._error_codes import kiwoom_refusal_codes, shown_detail
 from ktradelink._order import plan_order
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.catalog import MarketCatalog
@@ -244,6 +244,27 @@ def test_refusal_codes_accept_only_short_integers(text):
     assert kiwoom_refusal_codes(text) is None
 
 
+@pytest.mark.parametrize("number", [24, 0, " 0000024", "24x", "0000000", " ", [], False, "1" * 30])
+@pytest.mark.parametrize("code", [20, 1700, 8005])
+@pytest.mark.parametrize("action", ACTIONS)
+def test_a_refusal_with_any_order_number_is_unknown(action, code, number, https):
+    https.side_effect = [token(), conn := reply(
+        {"return_code": code, "return_msg": MESSAGE, "ord_no": number}, ORDERS[action][3])]
+    error = failure(send, client(), action)
+    assert (type(error), error.reason) == (UNKNOWN, "order_answer_contradictory")
+    assert recovery_hint(diagnose(error)) == "check_open_orders_and_fills"
+    conn.request.assert_called_once()
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize("detail,shown", [
+    ("return_code: 20 [2000] RC4058", True), ("return_code: -3", True),
+    ("ord_no: MissingField", True), ("return_code: 9990001112", False),
+    ("return_code: 20 text", False), ("ord_no: 0000024", False), (SECRET, False), (None, False)])
+def test_only_known_details_leave_an_async_worker(detail, shown):
+    assert shown_detail(detail) == (detail if shown else None)
+
+
 @pytest.mark.parametrize("args,kwargs,cls", [
     (("005930_NX", "buy", 1), {}, kt.InvalidSymbol), (("A005930", "buy", 1), {}, kt.InvalidSymbol),
     ((CODE, "BUY", 1), {}, kt.InvalidParameter), ((CODE, None, 1), {}, kt.InvalidParameter),
@@ -262,7 +283,8 @@ def test_invalid_new_orders_send_nothing(args, kwargs, cls, https):
     https.assert_not_called()
 
 
-@pytest.mark.parametrize("number", [None, "", 24, "24 ", "A24", "0000000", "２４", "1" * 21])
+@pytest.mark.parametrize("number", [None, "", 24, "24 ", "A24", "0000000", "２４２４２４２", "00024",
+                                    "00000024", "1" * 20])
 def test_invalid_order_numbers_send_nothing(number, https):
     session = client()
     assert failure(session.amend_order, number, CODE, 1, price=900).reason == "invalid_order_id"
@@ -407,6 +429,28 @@ def test_minutes_are_sorted_and_otherwise_untouched(https):
     assert "base_dt" not in sent(conn)[2]
 
 
+def test_until_date_never_returns_a_later_bar(https):
+    times = ("20261222090000", "20261219000000", "20261218235900", "20261218090000")
+    data = {**OK, "stk_cd": CODE,
+            "stk_min_pole_chart_qry": [{**BAR, "cntr_tm": time} for time in times]}
+    https.side_effect = [token(), reply(data, "ka10080")]
+    bar, = client().fetch_minute_ohlcv(CODE, until_date="2026-12-18", limit=1)
+    assert bar.timestamp == 1797605940000
+    https.side_effect = [token(), reply(data, "ka10080")]
+    assert client().fetch_minute_ohlcv(CODE, until_date="2026-12-17") == ()
+
+
+@pytest.mark.parametrize("method,field,api_id,row", [
+    ("fetch_open_orders", "oso", "ka10075", OPEN), ("fetch_fills", "cntr", "ka10076", FILL)])
+def test_a_filtered_page_with_another_symbol_is_refused(method, field, api_id, row, https):
+    for code in ("A000660", "0101N0", "ODD_CODE"):
+        rows = [{**row, "stk_cd": "A005930"}, {**row, "stk_cd": code}]
+        https.side_effect = [token(), reply({**OK, field: rows}, api_id)]
+        assert failure(getattr(client(), method), CODE).detail == "stk_cd: SymbolMismatch"
+        https.side_effect = [token(), reply({**OK, field: rows}, api_id)]
+        assert len(getattr(client(), method)()) == 2
+
+
 @pytest.mark.parametrize("change", [
     {"cntr_tm": "20261322090500"}, {"cntr_tm": "202612220905"}, {"cntr_tm": None}, {"cur_prc": ""},
     {"open_pric": "x"}, {"trde_qty": "1.5"}])
@@ -545,6 +589,18 @@ def test_async_orders_keep_the_outcome(answer, cls, detail, https):
     error = failure(asyncio.run, run())
     assert (type(error), error.stage, error.detail) == (cls, "order", detail)
     conn.request.assert_called_once()
+
+
+def test_async_account_refusals_keep_their_codes(https):
+    https.side_effect = [token(), reply(
+        {"return_code": 20, "return_msg": f"[2000](RC4058:{MESSAGE})"}, "kt00001")]
+
+    async def run():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            engine.add_broker("kiwoom", **options())
+            await engine.fetch_balance("kiwoom")
+
+    assert failure(asyncio.run, run()).detail == "return_code: 20 [2000] RC4058"
 
 
 def test_an_async_worker_fault_is_an_unknown_order(monkeypatch):

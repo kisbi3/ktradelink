@@ -91,6 +91,17 @@ def kiwoom_rest_marker(message: object) -> str | None:
     return None if marker is None else marker[1]
 
 
+# The only details that may leave an async worker: short codes, or a receipt's field name.
+_SHOWN_DETAIL = re.compile(
+    r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
+    r"|(?:ord_no|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
+)
+
+
+def shown_detail(detail: object) -> str | None:
+    return detail if type(detail) is str and _SHOWN_DETAIL.fullmatch(detail) else None
+
+
 _KIWOOM_BUSINESS_MARKER = re.compile(r"\(RC([0-9]{4}):")
 _KIWOOM_PLAIN_MARKER = re.compile(r"\[([0-9]{3,5})[:\]]")
 
@@ -106,7 +117,9 @@ def kiwoom_refusal_codes(text: str) -> str | None:
         root = parse_wire_json(text)
     except (ValueError, TypeError, RecursionError):
         return None
-    code = root.get("return_code") if type(root) is dict else None
+    if type(root) is not dict:
+        return None
+    code = root.get("return_code")
     if type(code) is not int or not -99_999 <= code <= 99_999:
         return None
     message, detail = root.get("return_msg"), f"return_code: {code}"
