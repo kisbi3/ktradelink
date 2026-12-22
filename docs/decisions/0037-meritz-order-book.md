@@ -4,6 +4,7 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 [ADR 0021](0021-public-fetch-order-book.md) and [ADR 0026](0026-six-broker-tickers.md).
 [Evidence](../brokers/meritz-reads-2026-12-22.md).
 [ADR 0038](0038-meritz-daily-and-account-reads.md) adds daily bars and account reads.
+[ADR 0039](0039-meritz-empty-book-ranks.md) updates the empty-rank rule.
 
 ## Decision
 
@@ -35,5 +36,5 @@ would first run against a real account and needs its own decision.
 ## Unverified
 
 One [live ticker and one order book](../brokers/meritz-reads-2026-12-22.md#first-live-quotes) were
-read after this decision. Whether both headers are needed, the device check, empty ranks, the venue of the returned book and the
+read after this decision. Whether both headers are needed, the device check, the venue of the returned book and the
 behavior outside trading hours are unknown.

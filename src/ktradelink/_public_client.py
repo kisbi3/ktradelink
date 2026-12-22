@@ -535,7 +535,7 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"bidp{suffix}"] = 100 - rank
             levels[f"askp_rsqn{rank}"] = rank
             levels[f"bidp_rsqn{rank}"] = rank - 1
-        last_price, last_size = f"bidp{ORDER_BOOK_DEPTH}", f"bidp_rsqn{ORDER_BOOK_DEPTH}"
+        last_price, last_size = "askp9", "askp_rsqn9"
     else:
         return False
     try:
@@ -551,11 +551,14 @@ def _book_decoder_preflight(broker: str) -> bool:
             return False
     except Exception:
         return False
-    # A valid Kiwoom suffix must shorten only the affected side. A gap on
+    # A valid empty suffix must shorten only the affected side. A gap on
     # the other side must still fail beyond the output cap.
-    if broker == "kiwoom":
+    if broker in ("kiwoom", "meritz"):
         for rank in range(2, ORDER_BOOK_DEPTH + 1):
-            levels[f"buy_{rank}th_pre_bid"] = levels[f"buy_{rank}th_pre_req"] = "0"
+            if broker == "meritz":
+                levels[f"bidp{rank}"] = levels[f"bidp_rsqn{rank}"] = 0
+            else:
+                levels[f"buy_{rank}th_pre_bid"] = levels[f"buy_{rank}th_pre_req"] = "0"
         try:
             thin = decode_order_book_candidate(broker, "005930", "KRX", json.dumps(root), limit=2)
             if type(thin) is not OrderBook or thin != OrderBook(
@@ -1316,7 +1319,7 @@ class BrokerClient:
                     raise ResponseSchemaError("composite_book_mismatch", delivery=received,
                                               stage="quote")
             elif (max(len(result.bids), len(result.asks)) > depth
-                  or (plan.broker != "kiwoom" and min(len(result.bids), len(result.asks)) < depth)):
+                  or (plan.broker not in ("kiwoom", "meritz") and min(len(result.bids), len(result.asks)) < depth)):
                 raise ResponseSchemaError("order_book_depth_mismatch", delivery=received,
                                           stage="quote")
         return result

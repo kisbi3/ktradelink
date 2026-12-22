@@ -64,8 +64,9 @@ decoder runs.
   source sent them. Unordered or duplicate levels are errors and are never
   sorted. Crossed and locked books are kept.
 - A level with a positive price keeps its quantity, even `0`.
-- Only ka10004 omits trailing zero-price, zero-size pairs on each side
-  ([ADR 0032](../decisions/0032-kiwoom-book-tails.md)). A side can be empty.
+- Only ka10004 ([ADR 0032](../decisions/0032-kiwoom-book-tails.md)) and Meritz
+  ([ADR 0039](../decisions/0039-meritz-empty-book-ranks.md)) omit trailing zero-price, zero-size
+  pairs on each side. A side can be empty.
   A gap before a populated rank or a zero pair on another fixed-depth
   route is `UnverifiedEmptyLevel`. Zero price with positive size is
   `InvalidPrice`. Toss arrays may be empty and reject zero prices.

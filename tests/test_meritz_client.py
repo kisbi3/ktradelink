@@ -193,7 +193,8 @@ def test_order_book_is_one_pinned_krx_get(monkeypatch):
 
 @pytest.mark.parametrize("change", [
     # An unregistered code still answers "0000", with an empty echo and zeros.
-    {"shrn_iscd": ""}, {"shrn_iscd": "000660"}, {"askp10": 0, "askp_rsqn10": 0},
+    {"shrn_iscd": ""}, {"shrn_iscd": "000660"}, {"askp9": 0, "askp_rsqn9": 0},
+    {"askp10": 0}, {"askp10": 0, "askp_rsqn10": None}, {"askp10": -1, "askp_rsqn10": 0},
     {"askp": "71100"}, {"askp": -71100}, {"bidp_rsqn1": -1}, {"askp2": 71100}, {"bidp10": None},
 ])
 def test_order_book_rejects_untrusted_rows(monkeypatch, change):
@@ -203,6 +204,53 @@ def test_order_book_rejects_untrusted_rows(monkeypatch, change):
         with pytest.raises(kt.ResponseSchemaError) as failed:
             c.fetch_order_book("005930")
         clean(failed.value)
+
+
+def empty_ranks(asks, bids):
+    change = {}
+    for side, count in (("ask", asks), ("bid", bids)):
+        for rank in range(count + 1, 11):
+            change[f"{side}p{'' if rank == 1 else rank}"] = change[f"{side}p_rsqn{rank}"] = 0
+    return change
+
+
+@pytest.mark.parametrize("asks,bids", [(0, 10), (10, 0), (0, 0), (3, 7), (9, 10)])
+@pytest.mark.parametrize("limit", [None, 1, 5])
+def test_order_book_omits_empty_tail_per_side(monkeypatch, asks, bids, limit):
+    pytest.importorskip("_ktradelink_native")
+    answer = book_payload(**empty_ranks(asks, bids))
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(answer)))
+    with client() as c:
+        book = c.fetch_order_book("005930", limit=limit)
+    assert (len(book.asks), len(book.bids)) == (min(asks, limit or 10), min(bids, limit or 10))
+
+
+def test_order_book_gap_beyond_limit_is_rejected(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    answer = book_payload(askp9=0, askp_rsqn9=0)
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(answer)))
+    with client() as c, pytest.raises(kt.ResponseSchemaError) as failed:
+        c.fetch_order_book("005930", limit=1)
+    assert failed.value.detail == "askp9: UnverifiedEmptyLevel"
+
+
+def test_build_that_refuses_empty_tails_stops_before_token(monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    from ktradelink import _native
+
+    decode = _native.decode_order_book_candidate
+
+    def older(broker, symbol, venue, payload, *, limit):
+        for key, value in json.loads(payload)["data"].items():
+            if key.startswith(("askp", "bidp")) and "rsqn" not in key and value == 0:
+                raise ValueError(f"{key}: UnverifiedEmptyLevel")
+        return decode(broker, symbol, venue, payload, limit=limit)
+
+    monkeypatch.setattr(_native, "decode_order_book_candidate", older)
+    factory = serve(monkeypatch)
+    with client() as c, pytest.raises(kt.UnsupportedCapability, match="native_decoder_unavailable"):
+        c.fetch_order_book("005930")
+    factory.assert_not_called()
 
 
 # The publisher's own MCP catalogue: NUL bytes in rsp_cd, empty rsp_msg, valid data.
