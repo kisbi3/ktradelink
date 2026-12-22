@@ -368,6 +368,8 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
      "broker_token_rejected", "3[8005]"),
     ("kiwoom", "token", 200, {"return_code": 3, "return_msg": "[8001:PRIVATE]"},
      "token_response_invalid_or_unverified", "3[8001]"),
+    ("kiwoom", "token", 200, {"return_code": 2, "return_msg": "PRIVATE[8030:PRIVATE]"},
+     "broker_environment_mismatch", "2[8030]"),
     ("kiwoom", "quote", 500, {"return_code": "3", "return_msg": "[8030:PRIVATE]"},
      "http_server_error", "3[8030]"),
     ("kiwoom", "quote", 500, {"return_code": 8030, "return_msg": "[8030:PRIVATE]"},

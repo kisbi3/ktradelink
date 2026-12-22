@@ -66,6 +66,38 @@ def test_kiwoom_token_failure(monkeypatch, code, cls, reason, category):
     _assert_failure(monkeypatch, "kiwoom", data, cls, reason, category)
 
 
+WRAPPED = {"return_code": 2, "return_msg": SECRET + "[8030:" + UPSTREAM + "] [8001:x]"}
+
+
+@pytest.mark.parametrize("empty", [
+    {}, {"token": ""}, {"token": "", "token_type": "", "expires_dt": ""},
+    {"token": None, "token_type": None, "expires_dt": None},
+])
+def test_kiwoom_wrapped_environment_failure(monkeypatch, empty):
+    _assert_failure(monkeypatch, "kiwoom", body({**WRAPPED, **empty}), kt.AuthenticationError,
+                    "broker_environment_mismatch", "authentication")
+
+
+@pytest.mark.parametrize("change", [
+    *[{"return_code": code} for code in (0, 1, 3, -2, True, "2", 2.0, None)],
+    *[{"return_msg": text} for text in (
+        "[8001:x]", "[8031:x]", "[8001:x] [8030:x]", "[8030]", "[8030 :x]", "8030:x",
+        "[08030:x]", "[\uff18030:x]", "", None, 8030, ["[8030:x]"])],
+    {"token": TOKEN}, {"token_type": "bearer"}, {"expires_dt": "20270102120103"},
+    {"token": False}, {"token": 0}, {"token": []}, {"extra": ""},
+    {**TOKEN_BODIES["kiwoom"], "return_code": 2},
+])
+def test_other_wrapped_kiwoom_token_failures_fail_closed(monkeypatch, change):
+    _assert_failure(monkeypatch, "kiwoom", body({**WRAPPED, **change}), kt.ResponseSchemaError,
+                    "token_response_invalid_or_unverified", "schema")
+
+
+@pytest.mark.parametrize("field", ["token", "token_type", "expires_dt"])
+def test_direct_kiwoom_codes_still_reject_token_fields(monkeypatch, field):
+    _assert_failure(monkeypatch, "kiwoom", body({"return_code": 8030, field: ""}),
+                    kt.ResponseSchemaError, "token_response_invalid_or_unverified", "schema")
+
+
 def test_kis_environment_failure(monkeypatch):
     data = body({"rt_cd": "1", "msg_cd": "MCA00124", "msg1": " ".join(SECRETS)})
     _assert_failure(monkeypatch, "kis", data, kt.AuthenticationError,
