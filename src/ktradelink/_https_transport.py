@@ -40,7 +40,7 @@ from ktradelink._daily_history import (
     continuation_hint,
     plan_regular_daily,
 )
-from ktradelink._diagnostics import GatewayStatus, gateway_status
+from ktradelink._diagnostics import GatewayStatus, PaperStatus, gateway_status, paper_code
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
@@ -523,22 +523,39 @@ def _meritz_failure(response: http.client.HTTPResponse) -> TransportFailure:
         return TransportFailure.SERVER
 
 
-def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
-    """Redacted status envelope of an HTTP error body; the body is discarded."""
-    try:
-        body = read_bounded_body(response, MAX_RESPONSE_BYTES)
-    except Exception:
-        return None
+def _redactions(request: WireRequest) -> tuple[str, ...]:
     if request.credential_snapshot is None:
-        return None
+        return ()
     pair = request.credential_snapshot.pair
     secrets = [pair.client_key, pair.client_secret]
     if pair.meritz_mac_address is not None:
         secrets.append(pair.meritz_mac_address)
     if request.bearer_lease is not None:
         secrets.append(request.bearer_lease.access_token)
+    return tuple(secrets)
+
+
+def _paper_diagnostic(status: PaperStatus, request: WireRequest, response: http.client.HTTPResponse,
+                      http: int, body: bytes | None) -> None:
+    """Use the normal 200 body once. Only the opt-in tool reads a failed response."""
+    status.stage, status.http, status.native = request.purpose, http, None
     try:
-        return gateway_status(body, redact=secrets)
+        secrets = _redactions(request)
+        if secrets:
+            if http != 200:
+                body = read_bounded_body(response, MAX_RESPONSE_BYTES)
+            if body is not None:
+                status.native = paper_code(request.source.broker, body, secrets)
+    except Exception:
+        pass  # Optional inspection cannot reclassify a failure.
+
+
+def _error_diagnostic(response: http.client.HTTPResponse, request: WireRequest) -> GatewayStatus | None:
+    """Redacted status envelope of an HTTP error body; the body is discarded."""
+    try:
+        body = read_bounded_body(response, MAX_RESPONSE_BYTES)
+        secrets = _redactions(request)
+        return gateway_status(body, redact=secrets) if secrets else None
     except Exception:
         return None
 
@@ -753,7 +770,7 @@ class HttpsTransport:
     envelope into ``TransportError.diagnostic``; the body is then discarded.
     """
 
-    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_pacer", "_pid")
+    __slots__ = ("_enabled", "_timeout_ms", "_diagnostics", "_paper_status", "_pacer", "_pid")
 
     def __init__(self, *, network_enabled: bool = False, timeout_ms: int = 5_000,
                  collect_diagnostics: bool = False, rate_limit: bool = False,
@@ -768,6 +785,7 @@ class HttpsTransport:
         self._enabled = network_enabled
         self._timeout_ms = timeout_ms
         self._diagnostics = collect_diagnostics
+        self._paper_status: PaperStatus | None = None
         self._pacer: SharedRequestBudget | WritePacer | None = request_budget
         if self._pacer is None and rate_limit:
             self._pacer = WritePacer()
@@ -985,7 +1003,7 @@ class HttpsTransport:
                                 and request.source.broker == "meritz"):
                             failure = _meritz_failure(response)
                             observer.received(request, failure)
-                        elif (self._diagnostics and failure is not None
+                        elif (self._diagnostics and self._paper_status is None and failure is not None
                               and failure is not TransportFailure.RESPONSE):
                             diagnostic = _error_diagnostic(response, request)
 
@@ -1017,6 +1035,10 @@ class HttpsTransport:
                         failure = TransportFailure.OVERSIZED
                     except Exception:
                         failure = TransportFailure.READ
+                if (self._paper_status is not None and request.source.environment == "paper"
+                        and request.source.broker in ("kis", "kiwoom")
+                        and type(response_status) is int and 100 <= response_status <= 599):
+                    _paper_diagnostic(self._paper_status, request, response, response_status, response_body)
             finally:
                 # Finish socket cleanup before releasing the shared token slot.
                 scope.close()

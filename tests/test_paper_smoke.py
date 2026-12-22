@@ -347,6 +347,62 @@ def test_smoke_to_real_engine_decoder_and_fake_https(runner, broker, book, monke
     }[broker, book]
 
 
+@pytest.mark.parametrize("broker,stage,status,body,reason,code", [
+    ("kis", "quote", 200, {"rt_cd": "1", "msg_cd": "EGW99999", "msg1": "PRIVATE"},
+     "quote_status_not_success", "EGW99999"),
+    ("kis", "quote", 500, {"msg_cd": "EGW00201", "msg1": "PRIVATE"},
+     "http_server_error", "EGW00201"),
+    ("kis", "token", 403, {"error_code": "EGW00133", "error_description": "PRIVATE"},
+     "http_forbidden", "EGW00133"),
+    ("kiwoom", "quote", 200, {"return_code": 8999, "return_msg": "PRIVATE"},
+     "quote_status_not_success", "8999"),
+    ("kiwoom", "token", 403, {"return_code": 8005}, "http_forbidden", "8005"),
+    ("kis", "quote", 200, {}, "quote_status_missing", None),
+    ("kis", "quote", 502, b"PRIVATE", "http_server_error", None),
+    ("kis", "quote", 500, {"msg_cd": "PRIVATE"}, "http_server_error", None),
+    ("kis", "token", 403, {"error_code": "ABC12345"}, "http_forbidden", None),
+    ("kis", "token", 403, {"error_code": "XYZ54321"}, "http_forbidden", None),
+    ("kis", "token", 403, {"error_code": "TOK12345", "access_token": "TOK12345"},
+     "http_forbidden", None),
+    ("kis", "quote", 500, {"msg_cd": "TOK12345"}, "http_server_error", None),
+    ("kis", "quote", 500, {"msg_cd": "A1234\\nPRIVATE"}, "http_server_error", None),
+    ("kis", "quote", 500, b'{"msg_cd":"A1234","msg_cd":"A5555"}', "http_server_error", None),
+    ("kiwoom", "quote", 500, {"return_code": True}, "http_server_error", None),
+])
+def test_operator_status_is_bounded_and_private(
+        runner, broker, stage, status, body, reason, code, monkeypatch, capsys):
+    pytest.importorskip("_ktradelink_native")
+    import http.client
+
+    from ktradelink._public_client import connect
+    from tests.test_public_fetch_order_book import connection, token
+
+    monkeypatch.setattr(runner.kt, "connect", connect)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: 1798815600000)
+    runner.getpass.getpass.side_effect = ["abc12345", "xyz54321"]
+    runner.input.return_value = f"SEND PAPER {broker} 005930"
+    args = [*_KIS, "--kis-expiry-offset=+09:00"] if broker == "kis" else _SEND
+    failure = connection(body, status=status)
+    failure.getresponse.return_value.getheader.side_effect = {"api-id": "ka10001"}.get
+    auth = token(broker)
+    if broker == "kis":
+        auth = connection({"access_token": "TOK12345", "token_type": "Bearer",
+                           "access_token_token_expired": "2027-01-02 12:01:03"})
+    attempts = [failure] if stage == "token" else [auth, failure]
+    factory = MagicMock(side_effect=attempts)
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    assert runner.main(args) == 1
+    output = _output(capsys)
+    assert f"stage={stage} delivery=response_received code={reason}" in output
+    assert f"http={status}" in output
+    assert ("native=" in output) is (code is not None)
+    if code is not None:
+        assert f"native={code}" in output
+    for secret in ("PRIVATE", "ABC12345", "XYZ54321", "TOK12345"):
+        assert secret not in output.upper()
+    assert factory.call_count == len(attempts)
+
+
 @pytest.mark.parametrize("drift", ["legacy_query", "missing_headers", "wrong_customer"])
 def test_kis_smoke_rejects_outdated_or_unreviewed_ticker_shape(runner, capsys, drift):
     plan = runner.plan_ticker_request("kis", "005930", environment="paper", venue="KRX")

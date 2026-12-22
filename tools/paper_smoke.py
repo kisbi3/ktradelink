@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Never
 
 import ktradelink as kt
+from ktradelink._diagnostics import PaperStatus
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import _book_decoder_preflight, _decoder_preflight
@@ -139,7 +140,7 @@ def _credentials() -> kt.Credentials:
     return kt.Credentials(key, secret)
 
 
-def _run(broker: str, send: bool, zone: timezone | None, book: bool) -> int:
+def _run(broker: str, send: bool, zone: timezone | None, book: bool, status: PaperStatus) -> int:
     if send and not _interactive():
         print("blocked interactive_terminal_required_outside_ci")
         return 2
@@ -170,6 +171,8 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool) -> int:
             broker, credentials=credentials, kis_expiry_timezone=zone,
             allow_network=True, accept_unverified=True,
         )
+        method = "fetch_order_book" if book else "fetch_ticker"
+        engine._client(broker, method)._transport._paper_status = status
         if book:
             snapshot = engine.fetch_order_book(broker, "005930", venue="KRX", limit=1)
             if (type(snapshot) is not OrderBook
@@ -190,8 +193,9 @@ def _run(broker: str, send: bool, zone: timezone | None, book: bool) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    status = PaperStatus()
     try:
-        return _run(*_options(argv))
+        return _run(*_options(argv), status)
     except _UsageError:
         print("Invalid input. See --help. Never put credentials in arguments.")
         return 2
@@ -204,7 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         report = diagnose(error)
         print(f"failed category={report.category} stage={report.stage} "
-              f"delivery={report.delivery} code={report.code or 'unknown'} next={recovery_hint(report)}")
+              f"delivery={report.delivery} code={report.code or 'unknown'} "
+              f"next={recovery_hint(report)}{status.suffix(report.stage, report.delivery)}")
         return 1
 
 

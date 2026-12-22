@@ -108,6 +108,13 @@ def test_sync_and_async_engines_share_only_admission(monkeypatch):
     ("credential_changed_before_send", "check_credentials_and_environment"),
     ("http_unauthorized", "check_session"),
     ("http_forbidden", "review_failure"),
+    ("http_server_error", "check_broker_status"),
+    ("http_status_rejected", "check_response_source"),
+    ("redirect_refused", "check_response_source"),
+    ("quote_status_not_success", "check_broker_status"),
+    ("quote_status_missing", "check_response_source"),
+    ("quote_status_invalid", "check_response_source"),
+    ("order_book_depth_mismatch", "check_response_source"),
 ])
 def test_safe_session_reasons_survive_worker_boundary(monkeypatch, reason, hint):
     failure = kt.TransportError(reason, stage="quote", detail=MARKER)
