@@ -11,7 +11,8 @@ Details moved from the front page on 2026-12-22.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
+> [`fetch_minute_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. Kiwoom also reads
+> [US tickers, books and daily bars](../decisions/0042-kiwoom-us-quotes.md). All are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
 > evidence is a [small set of Kiwoom reads](../brokers/kiwoom-paper-reads-2026-12-22.md)
 > and a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes).

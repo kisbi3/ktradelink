@@ -20,6 +20,7 @@
 - [15. 메리츠 실전 시세](#15-메리츠-실전-시세)
 - [16. 메리츠 일봉과 실전 잔고](#16-메리츠-일봉과-실전-잔고)
 - [17. 키움 실전 잔고와 주문](#17-키움-실전-잔고와-주문)
+- [18. 미국 주식 시세](#18-미국-주식-시세)
 
 ## 1. 지금 할 수 있는 것
 
@@ -27,6 +28,8 @@
 [잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌는
 [메리츠 잔고](#16-메리츠-일봉과-실전-잔고)를 읽을 수 있고, 키움은 [잔고와 주문](#17-키움-실전-잔고와-주문)까지
 구현했습니다. 실전 주문은 실제 계좌에서 아직 확인하지 않았습니다. 실시간 시세 연결은 없습니다.
+
+표는 국내 주식 기준입니다. 미국 주식은 키움에서 [현재가, 호가, 일봉](#18-미국-주식-시세)만 됩니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
@@ -610,6 +613,59 @@ kt.open_broker("kiwoom", "live", account="1234",
 - **주문 금액, 수량, 횟수, 손실 한도는 KTradeLink가 막아 주지 않습니다.** 내 코드에서 직접 제한하세요.
 - 현금이 없어도 보유 주식을 파는 주문은 체결될 수 있습니다.
 - `OrderOutcomeUnknown`이 나오면 다시 보내지 말고 미체결, 체결과 증권사 화면을 먼저 확인하세요.
+
+## 18. 미국 주식 시세
+
+키움에서 미국 주식의 **현재가, 10호가, 일봉**을 읽습니다. 거래소 이름을 `venue`에 넣는 것만 다릅니다.
+미국 주식의 잔고, 주문, 분봉, 종목 목록은 아직 없습니다.
+
+```python
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import ktradelink as kt
+
+TODAY = datetime.now(ZoneInfo("America/New_York")).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def midnight(days_ago):
+    return int((TODAY - timedelta(days=days_ago)).timestamp() * 1000)
+
+
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    ticker = broker.fetch_ticker("NVDA", venue="NASDAQ")
+    print(ticker.last, ticker.currency)          # 달러(USD)
+
+    time.sleep(1.3)
+    book = broker.fetch_order_book("NVDA", venue="NASDAQ", limit=5)
+    if book.asks and book.bids:
+        print(book.asks[0].price, book.bids[0].price)
+
+    candles = broker.fetch_ohlcv(
+        "NVDA", "1d", since=midnight(14), until=midnight(0), venue="NASDAQ",
+        adjustment="adjusted", session="extended",
+    )
+    for candle in candles:
+        print(candle.session_date, candle.close, candle.volume)
+```
+
+- **거래소:** `"NASDAQ"`, `"NYSE"`, `"AMEX"` 중 하나입니다. 키움의 분류를 따르므로 실제 상장 거래소와 다를 수
+  있습니다. `SPY`는 `"NYSE"`로 넣어야 조회됩니다. 거래소가 틀리면 `BrokerRejected`가 나옵니다.
+- **종목 코드:** 키움이 쓰는 표기 그대로 넣습니다. 버크셔 해서웨이 B주는 `BRK.B`가 아니라 `BRKb`입니다.
+  KTradeLink는 대문자로 바꾸거나 고치지 않습니다.
+- **통화:** 가격은 달러이고 원화로 바꾸지 않습니다. `currency`가 `"USD"`인지로 구분할 수 있습니다.
+- **조회 간격:** 현재가와 호가를 합쳐 1.2초에 한 번, 일봉은 따로 1.2초에 한 번입니다. 모의 서버가 이보다
+  빠른 조회를 거절했습니다.
+- **개장 전:** 시가, 고가, 저가가 `None`입니다. 현재가와 거래량에는 정규장 전 거래가 들어 있습니다.
+- **일봉 날짜:** 뉴욕 날짜입니다. `midnight`처럼 뉴욕 시간 자정으로 기간을 정하세요. 서머타임은 자동으로 맞춰집니다.
+- **일봉 기간:** 한 번에 약 100일(5개월)까지입니다. 더 길면 `IncompleteMarketData`가 나오니 기간을 나눠
+  조회하세요.
+- **빠진 날:** 국내 일봉과 달리 빠진 날짜를 찾아내지 못합니다. 미국 휴장일 자료가 없기 때문입니다.
+- **오늘 봉:** 정규장 전 거래가 섞입니다. 개장 전에는 시가, 고가, 저가가 모두 전일 종가로 나와 현재 종가가 그 밖에 있을 수 있습니다. 과거와
+  비교하는 계산에서는 빼세요.
+
+확인한 범위는 [기록](../brokers/kiwoom-us-reads-2026-12-22.md)에 있습니다.
 
 ## 더 보기
 

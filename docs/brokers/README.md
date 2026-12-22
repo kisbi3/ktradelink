@@ -2,10 +2,11 @@
 
 These files record publisher documentation and examples. The
 [usage guide](../usage/README.md) lists experimental client methods.
-No live gateway has been verified. The only paper evidence is the
-Kiwoom record listed first.
+Gateway evidence is limited to the dated Kiwoom and Meritz read records
+listed first. No order has been verified.
 
 - [Kiwoom paper reads, 2026-12-22](kiwoom-paper-reads-2026-12-22.md)
+- [Kiwoom US quotes on the paper server, 2026-12-22](kiwoom-us-reads-2026-12-22.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)
 - [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)

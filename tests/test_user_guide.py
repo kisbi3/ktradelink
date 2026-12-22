@@ -24,6 +24,9 @@ from tests.test_meritz_wire import DEVICE
 from tests.test_meritz_wire import TOKEN as TOKEN_BODY
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES, body, connection, serve
+from tests.test_us_equity import QUOTE as US_QUOTE
+from tests.test_us_equity import bars as us_bars
+from tests.test_us_equity import book as us_book
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
@@ -82,6 +85,9 @@ def run(monkeypatch, tmp_path, capsys):
                 "kt00018": lambda: holdings(ROW),
                 "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
                 "ka10099": lambda: {**OK, "list": [LISTED]},
+                "usa20100": lambda: US_QUOTE,
+                "usa20101": us_book,
+                "usa06012": lambda: us_bars("20261218", "20261217"),
                 "kt10000": lambda: {**OK, "ord_no": OPEN["ord_no"]},
                 "kt10003": lambda: CHANGED,
                 "ka10075": lambda: {**OK, "oso": open_rows},
@@ -166,7 +172,7 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 13
+    assert len(BLOCKS) == 14
 
 
 def test_live_balance_example_uses_only_the_live_folder_and_server(run):
@@ -180,6 +186,13 @@ def test_live_balance_example_uses_only_the_live_folder_and_server(run):
 
 def test_declaring_a_broker_sends_nothing(run):
     assert run(0) == (["kiwoom paper"], [], False)
+
+
+def test_us_example(run):
+    output, calls, stopped = run(13)
+    assert not stopped
+    assert output == ["201.4700 USD", "101.5000 99.2500", "2026-12-17 201.3612 431663", "2026-12-18 201.3612 431663"]
+    assert calls == [TOKEN, ("usa20100", "NVDA"), ("usa20101", "NVDA"), ("usa06012", "NVDA")]
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
