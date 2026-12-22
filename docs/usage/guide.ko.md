@@ -124,7 +124,7 @@ def _read_files(app_path, secret_path):
             if not _is_plain(opened) or not os.path.samestat(before, opened):
                 return None
         keys = [file.read().decode("utf-8-sig").strip() for file in (app, secret)]
-    return keys if all(re.fullmatch(r"[!-~]+", key) for key in keys) else None
+    return keys if all(re.fullmatch(r"[!-~]{1,4096}", key) for key in keys) else None
 
 
 def read_keys(folder, ending=""):

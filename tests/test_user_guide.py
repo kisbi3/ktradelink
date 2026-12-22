@@ -211,6 +211,7 @@ def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
 
 @pytest.mark.parametrize("change", [
     {"555501234_appkey.txt": None}, {"555501234_secretkey.txt": None}, {"555501234_appkey.txt": ""},
+    {"555501234_appkey.txt": "K" * 4097}, {"555501234_secretkey.txt": "K" * 4097},
     {"555509999_appkey.txt": "OTHER"}, {"555509999_secretkey.txt": "OTHER"},
     {"555501234_secretkey.txt": None, "555509999_secretkey.txt": "OTHER"},
     *({**dict.fromkeys(MERITZ), f"{name}_appkey.txt": "K", f"{name}_secretkey.txt": "S"}
@@ -306,11 +307,12 @@ def _only_one_account(keys):
     (lambda keys: (keys / "555501234_secretkey.txt").unlink(), "1234"),
     (lambda keys: (keys / "555501234_appkey.txt").unlink(), "1234"),
     (_write("555501234_secretkey.txt", b""), "1234"),
+    (_write("555501234_secretkey.txt", b"K" * 4097), "1234"),
     (_write("555501234_secretkey.txt", b"\xffGUIDESECRET"), "1234"),
     (lambda keys: keys.rename(keys.with_name("moved")), "1234"),
 ], ids=["no-match", "not-digits", "empty-ending", "uppercase-twin", "incomplete-twin",
         "hardlinked-key", "hardlinked-secret", "symlinked-key", "symlinked-secret",
-        "missing-secret", "missing-key", "empty-secret", "undecodable-secret", "missing-folder"])
+        "missing-secret", "missing-key", "empty-secret", "long-secret", "undecodable-secret", "missing-folder"])
 @pytest.mark.parametrize("index", [1, 6])
 def test_guide_stops_before_authentication(run, index, change, ending):
     if change:

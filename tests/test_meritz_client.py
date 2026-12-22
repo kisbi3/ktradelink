@@ -275,7 +275,7 @@ def test_only_published_code_forms_are_shown(monkeypatch, ready, code, shown, de
       for code in ("EGW00103", "EGW00123", "EGW00201", "IGW50024", "0760")),
     *((TOKEN | {"rsp_cd": code}, "token: rsp_cd")
       for code in (MESSAGE, "\0\0", " ", "EGW00103 ", 0, False, [])),
-    *((TOKEN | {"code": code}, "token: code") for code in (MESSAGE, 401, "401", True, [], 0.0)),
+    *((TOKEN | {"code": code}, "token: code") for code in (MESSAGE, "", 401, "401", False, True, [], 0.0)),
 ])
 @pytest.mark.parametrize("deadline", [None, 5000])
 @pytest.mark.parametrize("read", ["fetch_ticker", "fetch_order_book"])

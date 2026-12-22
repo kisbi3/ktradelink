@@ -152,8 +152,8 @@ def _meritz_token(payload: dict[str, object]) -> tuple[str, int]:
             raise ValueError("gateway refusal")
         field = "code"
         status = payload.get(field)
-        if type(status) not in (type(None), int, str) or str(status or "") not in (
-                "", "0", "200", "0000"):
+        if status is not None and (
+                type(status) not in (int, str) or str(status) not in ("0", "200", "0000")):
             raise ValueError("gateway refusal")
         field = "access_token"
         access = _header_safe_token(payload[field])
