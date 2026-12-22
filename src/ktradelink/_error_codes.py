@@ -140,15 +140,15 @@ def classify_token_body_error(
 
     These are conditional classifications, not claims that a token endpoint
     will return HTTP 200 or these fields. See auth-failures-2026-12-19.md.
-    The one wrapped form, ``return_code`` 2 whose first marker is ``[8030:``,
-    was observed on the paper token route on 2026-12-22.
+    The wrapped 8030 rule follows a sanitized paper status, ``2[8030]``, seen
+    on 2026-12-22. Its JSON type and field set are unknown, so requiring an
+    integer and empty token fields is a conservative rule tested offline.
     """
     if broker == "kiwoom":
         code = root.get("return_code")
         if type(code) is not int or not root.keys() <= _KIWOOM_TOKEN_FIELDS:
             return None
         if code == 2 and kiwoom_rest_marker(root.get("return_msg")) == "8030":
-            # The observed field set was not recorded: allow only empty token fields.
             if all(root.get(key) in ("", None) for key in _KIWOOM_ISSUED_FIELDS):
                 return _KIWOOM_BODY_CODES[8030]
         if root.keys().isdisjoint(_KIWOOM_ISSUED_FIELDS):

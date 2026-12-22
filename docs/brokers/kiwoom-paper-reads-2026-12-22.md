@@ -16,12 +16,19 @@ responses were not recorded.
 
 ## Refused token request
 
-A live-environment key sent to the paper token route was refused with HTTP 200,
-integer `return_code` 2 and `[8030:` as the first marker in `return_msg`.
+A live-environment key sent to the paper token route was refused. The operator
+tool printed only the sanitized status `http=200 native=2[8030]`. That means
+HTTP 200, a `return_code` of 2 and `[8030:` as the first marker in
+`return_msg`. The tool prints a JSON integer and a numeric string alike and
+ignores other fields, so the JSON type and the full envelope are unverified.
 The [publisher catalog](auth-failures-2026-12-19.md) defines 8030 as a
-live/paper mismatch. The SDK reports `broker_environment_mismatch` for this
-form only. Whether the response also carried empty token fields was not
-recorded, so empty or null ones are tolerated and any other value fails closed.
+live/paper mismatch.
+
+The SDK now maps an integer 2 with that marker to `broker_environment_mismatch`,
+in addition to the existing direct 8030 and 8031 codes. This is a conservative
+rule tested offline, not a description of the response. A string `"2"`, a
+non-empty token field or an unknown field still fails closed. If the gateway
+sends one of those, the error stays `token_response_invalid_or_unverified`.
 
 ## What this does not establish
 
