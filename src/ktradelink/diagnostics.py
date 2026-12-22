@@ -40,6 +40,7 @@ _REASONS = (
     "listing_required", "listing_venue_required", "venue_not_supported", "broker_not_registered",
     "client_inherited_from_another_process",
     "db_prior_token_uncertain", "meritz_explicit_device_required", "broker_request_rejected",
+    "broker_answered_with_web_page",
     "quote_api_id_mismatch", "quote_symbol_unverified",
     "quote_status_missing", "quote_status_invalid", "quote_status_not_success",
     "quote_response_not_utf8", "quote_response_not_a_json_object",

@@ -55,6 +55,7 @@ class TransportFailure(Enum):
     MERITZ_EXPIRED = "broker_token_expired"
     MERITZ_THROTTLED = "broker_rate_limit_exceeded"
     MERITZ_REJECTED = "broker_request_rejected"
+    MERITZ_PAGE = "broker_answered_with_web_page"
     HTTP = "http_status_rejected"
 
     @property

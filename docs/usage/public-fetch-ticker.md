@@ -63,6 +63,8 @@ with client:
 - [Meritz](../brokers/meritz-ticker-2026-12-19.md) needs explicit
   `Credentials(..., meritz_mac_address=...)` for network opt-in. The device
   identifier is sent in the quote header. No device discovery or paper route.
+  An optional `meritz_client_name="my-app/1.0"` sets the user agent. The default
+  is `python-http-client/3`, the only value checked with a live token request.
 - DB network opt-in requires both `db_production_key_acknowledged=True`
   and `db_no_prior_token_acknowledged=True`. Only set these if the app key
   is for production and there is no unexpired prior token. See

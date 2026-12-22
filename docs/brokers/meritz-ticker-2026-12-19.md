@@ -23,7 +23,7 @@ The portal is authoritative. No immutable revision was visible on the
 - Form POST to `/oauth2/token` with grant type `client_credentials`,
   `client_id`, `client_secret` and scope `login`. Require an attested HTTP 200
   with `access_token` and `expires_in`. A `token_type` other than bearer is refused.
-  Other fields are ignored since the [first live answer](meritz-reads-2026-12-22.md#first-live-token-answer).
+  Other fields are ignored since the [first live answer](meritz-reads-2026-12-22.md#first-live-token-answers).
   The schema describes decimal digits in a string.
   Its example uses an integer. Accept both forms with a 1–604800 second local
   bound, rejecting signs, fractional values, padding and leading zeros. Count
@@ -31,6 +31,8 @@ The portal is authoritative. No immutable revision was visible on the
   or different reissue semantics, neither of which has been tested.
 - GET `/market/v1/prices` uses only `mrkt_div_code=J` and the six-character
   `iscd`. Supply a Bearer header and an explicit `mac_address` header.
+  Token and quote requests also carry `accept` and `user-agent`, see the
+  [live finding](meritz-reads-2026-12-22.md#first-live-token-answers).
   Device input is twelve uppercase hexadecimal characters from the operator.
   KTradeLink never discovers it. The actual device identifier goes to Meritz
   when a quote is sent. It is absent from the URL, token form, repr and errors.

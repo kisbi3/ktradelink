@@ -84,6 +84,16 @@ _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"
 def _check_device(broker: str, pair: CredentialPair) -> None:
     if (broker == "meritz") != (pair.meritz_mac_address is not None):
         _reject(TransportFailure.EVIDENCE_MISSING)
+    if broker != "meritz" and pair.meritz_client_name is not None:
+        _reject(TransportFailure.EVIDENCE_MISSING)
+
+
+def _meritz_client_headers(pair: CredentialPair) -> tuple[tuple[str, str], ...]:
+    """Without these Meritz answers HTTP 200 with a block page (seen live 2026-12-22).
+
+    Its own client names itself too. The default names no user, host or project.
+    """
+    return (("accept", "*/*"), ("user-agent", pair.meritz_client_name or "python-http-client/3"))
 
 
 def _token_wire(
@@ -138,7 +148,8 @@ def _token_wire(
         body = None
     if body is None:
         _reject(TransportFailure.INVALID_REQUEST)
-    return body, (("content-type", "application/x-www-form-urlencoded"),)
+    headers = (("content-type", "application/x-www-form-urlencoded"),)
+    return body, headers + _meritz_client_headers(pair) if auth.broker == "meritz" else headers
 
 
 # Toss keeps ONE valid token per client: issuing a new one invalidates the
@@ -356,6 +367,7 @@ class WireRequest:
                 if type(self.source) not in _MERITZ_PLANS or pair.meritz_mac_address is None:
                     _reject(TransportFailure.EVIDENCE_MISSING)
                 expected_headers += (("mac_address", pair.meritz_mac_address),)
+                expected_headers += _meritz_client_headers(pair)
             expected_body = (self.source.json_body.encode("utf-8")
                              if self.source.json_body is not None else None)
         if self.body != expected_body or self.headers != expected_headers:
@@ -449,7 +461,7 @@ def build_quote_request(
         device = credential.pair.meritz_mac_address
         if device is None or type(plan) not in _MERITZ_PLANS:
             _reject(TransportFailure.EVIDENCE_MISSING)
-        headers.append(("mac_address", device))
+        headers.extend((("mac_address", device), *_meritz_client_headers(credential.pair)))
     if plan.broker == "kis":
         headers.extend((
             ("appkey", credential.pair.client_key),
@@ -1077,6 +1089,9 @@ class HttpsTransport:
                                 response.getheader("cont-yn"), response.getheader("next-key")
                             )
                         response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
+                        if (request.source.broker == "meritz"
+                                and response_body.lstrip().startswith(b"<")):
+                            failure = TransportFailure.MERITZ_PAGE
                     except BodyTooLarge:
                         failure = TransportFailure.OVERSIZED
                     except Exception:

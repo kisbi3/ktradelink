@@ -22,6 +22,10 @@ TOKEN = {"access_token": "TEST_MERITZ_BEARER", "token_type": "Bearer",
          "scope": "login", "expires_in": 604800}
 
 
+# Meritz answers a request without them with a block page.
+NAMED = (("accept", "*/*"), ("user-agent", "python-http-client/3"))
+
+
 def setup_wire(broker="meritz"):
     identity = CredentialIdentity(broker, "live", "synthetic")
     provider = InMemoryCredentialProvider()
@@ -34,6 +38,17 @@ def setup_wire(broker="meritz"):
 def test_device_input_is_an_exact_header_value(device):
     with pytest.raises(CredentialError):
         CredentialPair("TEST", "TEST", meritz_mac_address=device)
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss"])
+def test_cannot_forward_program_name_to_another_broker(broker):
+    ident = CredentialIdentity(broker, "live", "synthetic")
+    provider = InMemoryCredentialProvider()
+    provider.put(ident, CredentialPair("TEST+KEY", "TEST&SECRET", meritz_client_name="my-app"))
+    with pytest.raises(wire.TransportError, match="broker_wire_contract_not_verified"):
+        wire.build_token_request(ident, provider)
+    with pytest.raises(CredentialError):
+        CredentialPair("TEST", "TEST", meritz_client_name="my app")
 
 
 @pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss"])
@@ -50,7 +65,7 @@ def test_meritz_token_and_quote_are_separately_bound(monkeypatch, expires):
     assert (request.method, request.origin, request.path, request.query) == (
         "POST", "https://openapi.imeritz.com:9443", "/oauth2/token", (),
     )
-    assert request.headers == (("content-type", "application/x-www-form-urlencoded"),)
+    assert request.headers == (("content-type", "application/x-www-form-urlencoded"), *NAMED)
     assert parse_qsl(request.body.decode()) == [
         ("grant_type", "client_credentials"), ("client_id", "TEST+KEY"),
         ("client_secret", "TEST&SECRET"), ("scope", "login"),
@@ -67,11 +82,11 @@ def test_meritz_token_and_quote_are_separately_bound(monkeypatch, expires):
         (("mrkt_div_code", "J"), ("iscd", "005930")), None,
     )
     assert quote.headers == (("authorization", "Bearer TEST_MERITZ_BEARER"),
-                             ("mac_address", DEVICE))
+                             ("mac_address", DEVICE), *NAMED)
     for secret in ("TEST+KEY", "TEST&SECRET", TOKEN["access_token"], DEVICE):
         assert secret not in repr((request, response, lease, quote, provider.load(ident).pair))
-    for headers in [quote.headers[:1], quote.headers + (("host", "unknown"),),
-                    (quote.headers[0], ("mac_address", "F" * 12))]:
+    for headers in [quote.headers[:1], quote.headers + (("host", "unknown"),), quote.headers[:2],
+                    (quote.headers[0], ("mac_address", "F" * 12), *NAMED)]:
         with pytest.raises(wire.TransportError):
             replace(quote, headers=headers)
 
