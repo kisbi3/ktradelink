@@ -207,8 +207,9 @@ fn required_integer_zero(record: &Row, key: &'static str) -> Result<(), DecodeEr
 /// `limit` caps the levels returned on EACH side after the full documented
 /// depth has been validated. `None` returns every non-empty documented level.
 /// `Some(0)` is `InvalidLimit`; more than the documented depth is
-/// `DepthExceeded` (never silently clamped). Every documented level must be a
-/// real quote. Toss sides are variable-length and a limit is only a cap.
+/// `DepthExceeded` (never silently clamped). Fixed-depth routes require all
+/// fields. Only ka10004 omits a contiguous 0/0 suffix per side. Toss sides
+/// are variable-length and a limit is only a cap.
 pub fn decode_order_book_candidate(
     broker: Broker,
     symbol: &str,
