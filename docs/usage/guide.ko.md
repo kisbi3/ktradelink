@@ -583,7 +583,8 @@ with kt.open_broker("meritz", "live", allow_account=True) as broker:
 ### 메리츠 미국 잔고
 
 위 예제의 두 조회에 `venue="US"`를 넣으면 달러와 미국 주식을 읽습니다. `broker.fetch_balance(venue="US")`와
-`broker.fetch_positions(venue="US")`입니다. 조회만 하고, 메리츠로 주문을 보내는 기능은 없습니다.
+`broker.fetch_positions(venue="US")`입니다. 조회만 하고, 메리츠로 주문을 보내는 기능은 없습니다. 2026년 12월 23일에 실전 서버에서
+두 조회가 되는 것을 확인했고, 금액을 증권사 화면과 비교하지는 않았습니다.
 
 - **금액은 모두 달러**이고 `currency`가 `"USD"`입니다. 다른 통화의 잔고와 주식은 결과에 없습니다.
 - 주문가능금액은 통합증거금을 쓰지 않는 일반 기준입니다. 출금가능금액은 메리츠가 이 조회에서 알려 주지 않아 `None`입니다.

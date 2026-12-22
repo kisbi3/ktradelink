@@ -14,6 +14,9 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 | `fetch_balance` | obtro_acnt_151r | `GET /trading/v1/overseas/orders/estimate?intg_marg_iqry_yn=N` | `stnd_deps_camt`, `oder_crnc_oder_able_camt` |
 | `fetch_positions` | obtro_oder_110r | `GET /accounts/v1/me/overseas/holdings` | `iscd`, `ovrs_stck_symb_iscd`, `isnm`, `rmnd_dqty`, `seln_able_dqty`, `avrg_unpr`, `psnt_prc`, `frcr_vltn_amt`, `vltn_prls_camt`, `vltn_ert` |
 
+On 2026-12-23 both requests were answered by the live server at `84a030be2ca6d8ba74ec3eaa2a0664af90c9f98c` and decoded
+without an error, one request each. What the account contained is deliberately not recorded here.
+
 ## Decision
 
 - **The estimate route is a read.** It takes no symbol, price or quantity and sends nothing to a market. It was chosen over
@@ -31,6 +34,7 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 
 ## Not established
 
-- Whether amounts equal the broker's own screen, and the format of a real holding row.
+- Whether amounts equal the broker's own screen.
+- Fractional shares and a list of several pages were tested with synthetic answers only.
 - How `BRK.B` is written in `ovrs_stck_symb_iscd`.
 - Orders, order lookups, continuation and integrated margin are out of scope.
