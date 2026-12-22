@@ -35,6 +35,8 @@ _SAFE_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,32}")
 _DIGITS = re.compile(r"[0-9]+")
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
 _CODE_KEYS = ("rsp_cd", "error")
+_PAPER_KEYS = {"kis": ("msg_cd", "error_code"), "kiwoom": ("return_code", "error_code")}
+_PAPER_CODE = re.compile(r"(?:[A-Z]{1,6}[0-9]{3,8}|-?[0-9]{1,8})")
 _MESSAGE_KEYS = ("rsp_msg", "error_description")
 REDACTED = "<redacted>"
 
@@ -147,6 +149,36 @@ def _code(value: object, secrets: tuple[str, ...]) -> str | None:
     if _contains_secret(value, secrets):
         return REDACTED
     return value
+
+
+def paper_code(broker: str, body: bytes, secrets: tuple[str, ...]) -> str | None:
+    """Operator only. Accept one root code, never a message or nested field."""
+    payload, problem = _parse(body)
+    if problem is not None or type(payload) is not dict:
+        return None
+    codes = [payload[key] for key in _PAPER_KEYS.get(broker, ()) if key in payload]
+    if len(codes) != 1:
+        return None
+    # Even a rejected token response could include a newly issued token.
+    tokens = tuple(payload[key] for key in ("access_token", "token")
+                   if type(payload.get(key)) is str and payload[key])
+    value = _code(codes[0], secrets + tokens)
+    return value if value is not None and _PAPER_CODE.fullmatch(value) else None
+
+
+@dataclass(slots=True, repr=False)
+class PaperStatus:
+    """One invocation's last response, separate from SDK exceptions and logs."""
+
+    stage: str | None = None
+    http: int | None = None
+    native: str | None = None
+
+    def suffix(self, stage: str, delivery: str) -> str:
+        if self.stage != stage or delivery != "response_received" or self.http is None:
+            return ""
+        code = f" native={self.native}" if self.native is not None else ""
+        return f" http={self.http}{code}"
 
 
 def _message(value: object, secrets: tuple[str, ...]) -> str | None:

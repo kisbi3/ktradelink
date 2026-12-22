@@ -49,6 +49,40 @@ def timed_out(c, stage, delivery):
     assert_clean(error)
 
 
+@pytest.mark.parametrize("status", [200, 403, 500])
+def test_paper_deadline_keeps_headers_and_discards_late_code(monkeypatch, ticks, status):
+    entered, release = threading.Event(), threading.Event()
+    attempt = wire._Attempt(ticks.now + 5_000_000_000)
+    done = attempt._done.wait
+    monkeypatch.setattr(wire, "_Attempt", lambda _: attempt)
+
+    def stop_waiting(timeout):
+        assert entered.wait(5)
+        return False
+
+    def stall(*args):
+        entered.set()
+        release.wait(10)
+        return body({"error_code": "EGW00133"})
+
+    monkeypatch.setattr(attempt._done, "wait", stop_waiting)
+    token = connection(status=status)
+    token.getresponse.return_value.read.side_effect = stall
+    factory = serve(monkeypatch, token)
+    report = wire.PaperStatus("quote", 200, "OLD12345")
+    with client("kis", "paper", deadline_ms=5000) as c:
+        c._transport._paper_status = report
+        try:
+            timed_out(c, "token", kt.DeliveryState.RESPONSE_RECEIVED)
+            assert report.suffix("token", "response_received") == f" http={status}"
+        finally:
+            release.set()
+            assert done(5)
+        assert report.suffix("token", "response_received") == f" http={status}"
+        assert report.native is None
+        assert factory.call_count == 1
+
+
 def test_shared_budget_at_tls_boundary(monkeypatch, ticks):
     token = connection(data=token_body("ls"))
     quote = connection(data=quote_body("ls"))
