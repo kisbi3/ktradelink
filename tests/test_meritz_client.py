@@ -12,7 +12,7 @@ import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
-from tests.test_meritz_wire import DEVICE, TOKEN
+from tests.test_meritz_wire import DEVICE, NAMED, TOKEN
 from tests.test_public_fetch_ticker import Clock, body, connection, serve
 
 QUOTE = {"rsp_cd": "0000", "data": {"shrn_iscd": "005930", "stck_prpr": 71000, "acml_vol": 0}}
@@ -91,6 +91,7 @@ def test_real_decoder_get_only_with_pinned_origin_and_reuse(monkeypatch):
         assert q.request.call_args.args == ("GET", "/market/v1/prices?mrkt_div_code=J&iscd=005930")
         assert q.request.call_args.kwargs["headers"] == {
             "authorization": "Bearer " + TOKEN["access_token"], "mac_address": DEVICE,
+            **dict(NAMED),
         }
 
 
@@ -185,6 +186,7 @@ def test_order_book_is_one_pinned_krx_get(monkeypatch):
         "GET", "/market/v1/orderbook?mrkt_div_code=J&iscd=005930")
     assert quote.request.call_args.kwargs["headers"] == {
         "authorization": "Bearer " + TOKEN["access_token"], "mac_address": DEVICE,
+        **dict(NAMED),
     }
     assert factory.call_count == 2
 
@@ -309,6 +311,24 @@ def test_refused_token_is_never_used_async(monkeypatch, ready, read):
                 assert factory.call_count == sent
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize("deadline", [None, 5000])
+@pytest.mark.parametrize("read", ["fetch_ticker", "fetch_order_book"])
+@pytest.mark.parametrize("stage", ["token", "quote"])
+def test_block_page_is_named_and_never_retried(monkeypatch, ready, deadline, read, stage):
+    page = f"\r\n <html><body>{MESSAGE} blocked</body></html>".encode()
+    answers = [connection(data=page)]
+    if stage == "quote":
+        answers.insert(0, connection(data=body(TOKEN)))
+    factory = serve(monkeypatch, *answers)
+    with client(deadline_ms=deadline) as c:
+        with pytest.raises(kt.BrokerRejected, match="broker_answered_with_web_page") as failed:
+            getattr(c, read)("005930")
+    clean(failed.value)
+    assert failed.value.stage == stage
+    assert diagnose(failed.value).code == "broker_answered_with_web_page"
+    assert factory.call_count == len(answers)
 
 
 def test_paper_stays_closed():

@@ -1,9 +1,9 @@
 # Meritz order book and error envelope
 
 Checked 2026-12-22 KST for [#17](https://github.com/kisbi3/ktradelink/issues/17), after the
-[ticker evidence](meritz-ticker-2026-12-19.md). One live token
-request has been sent with the maintainer's approval, and no quote request. The quote rules
-below are untested against the Meritz server.
+[ticker evidence](meritz-ticker-2026-12-19.md). Four live token requests have been sent with
+the maintainer's approval, and no quote request. The quote rules below are untested against
+the Meritz server.
 
 ## Sources
 
@@ -31,17 +31,29 @@ says the account behind an app key is a real one. The paper environment stays cl
 - `prpr_hour` has a time without a date and is not used as a timestamp.
 - The export does not say how an empty rank looks. A zero price is rejected, not guessed.
 
-## First live token answer
+## First live token answers
 
-On 2026-12-22 at 19:21 KST one token request reached Meritz. It answered HTTP 200, and the
-decoder refused the body as `token_response_invalid_or_unverified`. The body was not kept, so
-the exact cause is unknown. No quote was sent and nothing was retried.
+Every live request below was approved by the maintainer. All times are 2026-12-22, KST. No
+answer text, key or token was kept, and no quote has been sent.
 
-One possible cause: the decoder required exactly the four fields of the REST export. The common specification
-lists only `access_token`, `token_type` and `expires_in`, and the publisher's client reads only
-`access_token` and `expires_in`. The decoder now needs those two, refuses a `token_type` other
-than bearer and ignores harmless extra fields. A refusal names the field in `detail`, such as
-`token: expires_in`, never its value.
+| Time | Request | Answer |
+|---|---|---|
+| 19:21, 19:57 | Token, as the SDK sent it | HTTP 200, refused by the decoder |
+| 20:00 | The same headers, shape check only | HTTP 200, `text/html`, 381 bytes, contains "blocked" |
+| 20:00 | With `accept: */*` and `user-agent: python-http-client/3` | HTTP 200, `application/json`, a token |
+
+So the server answers a request without these headers with a block page, although the status is
+200. The publisher documents no such rule. Its [own client](https://github.com/meritz-securities/open-api-mcp/blob/f47c1e68acb4dbc079cffb4085ad2f6952b311e6/meritz/client.py#L21-L25)
+names itself. Which of the two headers is required was not tested, so the SDK sends both, on
+token and quote requests. The value names Python's HTTP client only, no user, host or project.
+Any answer that starts with `<` is now `broker_answered_with_web_page`, without its text.
+
+The accepted answer had `access_token`, `token_type` and `scope` as strings, `expires_in` as an
+integer and one more field. The former exact-field rule would have refused it too. The common
+specification lists only `access_token`, `token_type` and `expires_in`, and the publisher's
+client reads only `access_token` and `expires_in`. The decoder needs those two, refuses a
+`token_type` other than bearer and ignores harmless extra fields. A refusal names the field in
+`detail`, such as `token: expires_in`, never its value.
 
 The common specification treats a readable `rsp_cd` outside its success codes as an error, and
 the publisher's [OAuth check](https://github.com/meritz-securities/open-api-codegen-mcp/blob/d5898adf5d08dce46c36e45d89ef88a7fef6fc61/meritz_codegen/python.py#L241-L262)

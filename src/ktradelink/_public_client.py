@@ -206,6 +206,7 @@ _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.MERITZ_EXPIRED: AuthenticationError,
     TransportFailure.MERITZ_THROTTLED: RateLimitExceeded,
     TransportFailure.MERITZ_REJECTED: BrokerRejected,
+    TransportFailure.MERITZ_PAGE: BrokerRejected,
     TransportFailure.NOT_ENABLED: NetworkDisabled,
     TransportFailure.EVIDENCE_MISSING: UnsupportedCapability,
     # Only close() changes this client's credentials.

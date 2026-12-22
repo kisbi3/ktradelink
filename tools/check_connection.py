@@ -72,8 +72,10 @@ def _token_request(broker: str, key: str, secret: str) -> _Expected:
             fields["scope"] = "login"
     else:
         raise ValueError
-    return _Expected("POST", "/oauth2/token", {"content-type": "application/x-www-form-urlencoded"},
-                     urlencode(fields).encode("ascii"))
+    headers = {"content-type": "application/x-www-form-urlencoded"}
+    if broker == "meritz":
+        headers.update({"accept": "*/*", "user-agent": "python-http-client/3"})
+    return _Expected("POST", "/oauth2/token", headers, urlencode(fields).encode("ascii"))
 
 
 def _quote_request(broker: str, key: str, secret: str, token: str) -> _Expected:
@@ -98,7 +100,8 @@ def _quote_request(broker: str, key: str, secret: str, token: str) -> _Expected:
     if broker == "toss":
         return _Expected("GET", "/api/v1/prices?symbols=005930", headers, None)
     if broker == "meritz":
-        headers["mac_address"] = "0" * 12
+        headers.update({"mac_address": "0" * 12, "accept": "*/*",
+                        "user-agent": "python-http-client/3"})
         return _Expected("GET", "/market/v1/prices?mrkt_div_code=J&iscd=005930", headers, None)
     raise ValueError
 
