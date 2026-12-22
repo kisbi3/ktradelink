@@ -8,7 +8,8 @@ quote request has been sent to Meritz, so everything here is untested against it
 
 | Source | Revision seen |
 | --- | --- |
-| [REST export](https://openapi.imeritz.com/api-spec/download/json) | `generatedAt` 2026-12-22 17:59:01, SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df` |
+| [REST export](https://openapi.imeritz.com/api-spec/download/json) | `generatedAt` 2026-12-22 17:59:01 (an 18:16:00 export differs only in that field), SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df` |
+| Trading MCP [`corrections.json`](https://github.com/meritz-securities/open-api-mcp/blob/f47c1e68acb4dbc079cffb4085ad2f6952b311e6/meritz/data/corrections.json) and [`client.py`](https://github.com/meritz-securities/open-api-mcp/blob/f47c1e68acb4dbc079cffb4085ad2f6952b311e6/meritz/client.py) | Commit `f47c1e68`, 2026-12-21 |
 | [llms-full.txt](https://openapi.imeritz.com/llms-full.txt), the portal's own summary and FAQ | SHA-256 `a1662ad30404df4642a357bd79fbdee0ca6b6cae164f1f85581ec31fca27b234` |
 
 ## No paper environment
@@ -29,15 +30,26 @@ says the account behind an app key is a real one. The paper environment stays cl
 - `prpr_hour` has a time without a date and is not used as a timestamp.
 - The export does not say how an empty rank looks. A zero price is rejected, not guessed.
 
+## Damaged success code
+
+The portal documents `rsp_cd` `0000` for success. The publisher's own MCP lists calls where
+practice differs: the ticker and the order book return HTTP 200 and valid `data`, but `rsp_cd`
+contains NUL bytes and `rsp_msg` is empty. Requiring `0000` would refuse every quote.
+
+A code containing a NUL is therefore treated as unreadable, and the mandatory `shrn_iscd` echo
+and the prices decide. Every other code must still be exactly `0000`. The exact bytes are not
+published and have not been seen here.
+
 ## Errors
 
-- Every error is HTTP 500 with `rsp_cd`, `rsp_msg` and sometimes `rsp_sub_msg`. The previous
+- A bad app key is HTTP 403 with `EGW00103`, says the MCP client. Other errors are documented as
+  HTTP 500 with `rsp_cd`, `rsp_msg` and sometimes `rsp_sub_msg`. The previous
   parser accepted only the first two, so an error with `rsp_sub_msg` became a plain server
   failure. An expired token reported that way would have been kept.
 - The FAQ defines `EGW00201` as exceeding the calls per second. It now maps to
   `RateLimitExceeded` along with `EGW00200`.
-- The FAQ states 20 REST calls per second in total. The pinned OpenAPI file gives 10 for the
-  ticker. The optional local pacing stays at 100 ms per read.
+- The FAQ states 20 REST calls per second in total. The MCP catalogue gives 20 for each quote,
+  the pinned OpenAPI file 10 for the ticker. The optional local pacing stays at 100 ms per read.
 - `detail` shows a code of the forms seen in publisher material: three capitals and five
   digits, or four to five digits. Messages are never kept.
 

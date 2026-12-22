@@ -200,6 +200,52 @@ def test_order_book_rejects_untrusted_rows(monkeypatch, change):
         clean(failed.value)
 
 
+# The publisher's own MCP catalogue: NUL bytes in rsp_cd, empty rsp_msg, valid data.
+@pytest.mark.parametrize("code", ["\0", "\0\0\0\0", "0000\0", "\0\x12x"])
+def test_damaged_code_still_yields_the_quote(monkeypatch, code):
+    pytest.importorskip("_ktradelink_native")
+    damaged = {"rsp_cd": code, "rsp_msg": ""}
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(QUOTE | damaged)),
+          connection(data=body(book_payload() | damaged)))
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("test", 0))
+    with client() as c:
+        assert c.fetch_ticker("005930").last == 71000
+        assert c.fetch_order_book("005930").asks[0].price == 71100
+
+
+@pytest.mark.parametrize("answer", [
+    {"rsp_cd": "\0", "rsp_msg": MESSAGE},
+    {"rsp_cd": "\0", "data": {"shrn_iscd": "", "stck_prpr": 0}},
+    {"rsp_cd": "\0", "data": {"shrn_iscd": "000660", "stck_prpr": 1}},
+])
+def test_damaged_code_never_replaces_the_symbol_echo(monkeypatch, answer):
+    pytest.importorskip("_ktradelink_native")
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(answer)))
+    with pytest.raises(kt.ResponseSchemaError) as failed:
+        client().fetch_ticker("005930")
+    clean(failed.value)
+
+
+@pytest.mark.parametrize("code", ["", " ", "\x01", "5820"])
+def test_other_codes_are_still_refused(monkeypatch, ready, code):
+    serve(monkeypatch, connection(data=body(TOKEN)), connection(data=body(QUOTE | {"rsp_cd": code})))
+    with pytest.raises(kt.BrokerRejected, match="quote_status_not_success"):
+        client().fetch_ticker("005930")
+
+
+@pytest.mark.parametrize("deadline", [None, 5000])
+@pytest.mark.parametrize("status,kind", [(400, kt.TransportError), (401, kt.AuthenticationError),
+                                         (403, kt.PermissionDenied)])
+def test_bad_app_key_shows_its_code(monkeypatch, ready, status, kind, deadline):
+    refusal = {"rsp_cd": "EGW00103", "rsp_msg": MESSAGE + DEVICE}
+    factory = serve(monkeypatch, connection(status, body(refusal)))
+    with pytest.raises(kind) as failed:
+        client(deadline_ms=deadline).fetch_ticker("005930")
+    clean(failed.value)
+    assert (failed.value.stage, failed.value.detail) == ("token", "rsp_cd: EGW00103")
+    assert factory.call_count == 1
+
+
 @pytest.mark.parametrize("code,shown", [
     ("IGW50024", "rsp_cd: IGW50024"), ("2611", "rsp_cd: 2611"),
     ("12345678", None), ("TESTKEY1", None), ("egw00201", None),

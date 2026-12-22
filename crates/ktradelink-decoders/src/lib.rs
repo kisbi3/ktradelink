@@ -276,6 +276,16 @@ fn required_status(
     }
 }
 
+/// Meritz quotes can carry NUL bytes in `rsp_cd` next to valid data, says the
+/// publisher (ADR 0037). Such a code says nothing, so the mandatory symbol
+/// echo and the prices decide. Any other code must be exactly `0000`.
+fn meritz_quote_status(root: &Map<String, Value>) -> Result<(), DecodeError> {
+    match root.get("rsp_cd") {
+        Some(Value::String(code)) if code.contains('\0') => Ok(()),
+        _ => required_status(root, "rsp_cd", "0000"),
+    }
+}
+
 /// An identifier that MUST be present and equal to the requested symbol.
 fn required_identifier(
     record: &Map<String, Value>,
@@ -427,7 +437,7 @@ pub fn decode_ticker_candidate(
         Broker::Meritz => {
             // ohhts_1001_001r can report 0000 with a blank code and zero
             // prices for an unknown symbol. Verify the echo before prices.
-            required_status(root, "rsp_cd", "0000")?;
+            meritz_quote_status(root)?;
             let row = child_object(root, "data")?;
             required_identifier(row, "shrn_iscd", symbol)?;
             prices.last = price(row, "stck_prpr", true, true)?;

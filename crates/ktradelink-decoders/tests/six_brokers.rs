@@ -416,6 +416,27 @@ fn meritz_requires_root_status_and_nested_short_code_before_price() {
 }
 
 #[test]
+fn meritz_code_with_nul_defers_to_the_symbol_echo() {
+    let quote = |code: &str, symbol: &str| {
+        let payload = format!(
+            r#"{{"rsp_cd":"{code}","data":{{"shrn_iscd":"{symbol}","stck_prpr":10}}}}"#
+        );
+        decode(Broker::Meritz, "005930", Venue::Krx, &payload)
+    };
+    for code in [r"\u0000", r"0000\u0000", r"\u0000\u0012x"] {
+        assert!(quote(code, "005930").is_ok());
+        let err = quote(code, "").unwrap_err();
+        assert_eq!((err.field, err.kind), ("shrn_iscd", DecodeKind::AmbiguousSymbol));
+    }
+    for code in ["", " ", "00", "5820", r"\u0001", "EGW00123"] {
+        assert_eq!(quote(code, "005930").unwrap_err().kind, DecodeKind::SourceStatus);
+    }
+    let ls = r#"{"rsp_cd":"00000\u0000","t1102OutBlock":{"shcode":"005930","price":1}}"#;
+    let err = decode(Broker::Ls, "005930", Venue::Krx, ls).unwrap_err();
+    assert_eq!(err.kind, DecodeKind::SourceStatus);
+}
+
+#[test]
 fn meritz_accepts_exact_unsigned_integers_including_zero() {
     let quote = offline("meritz", r#"{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":0,"oprc":10,"hprc":9007199254740993,"lprc":0,"acml_vol":0}}"#);
     let prices = &quote.input().prices;

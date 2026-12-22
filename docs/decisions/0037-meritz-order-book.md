@@ -10,10 +10,12 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
   existing gates: `allow_network`, `accept_unverified` and an explicit device value.
 - Send one GET for KRX. No fallback to NXT or the combined market, no retry.
 - Keep the existing native decoder. It needs all ten ranks and a matching symbol echo.
-  The native contract stays 7.
+- For the ticker and the order book, accept an `rsp_cd` that contains a NUL byte. The
+  publisher documents this damage next to valid data. The symbol echo then decides.
+  The native contract stays 7. The first-use probe refuses a build without this rule.
 - Allow the device header on ticker and order book plans only.
 - Accept `rsp_sub_msg` in the error envelope and treat `EGW00201` as throttling.
-- Put the short `rsp_cd` in `detail`. Without it a first connection cannot be diagnosed.
+- Put the short `rsp_cd` in `detail`, also for HTTP 400, 401 and 403. Without it a first connection cannot be diagnosed.
   The messages are still discarded, because they could repeat request data.
 
 ## Not included

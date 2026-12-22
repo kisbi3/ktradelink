@@ -530,7 +530,7 @@ def _token_send_attestation(response: object) -> _TokenSendAttestation | None:
 
 
 def _meritz_failure(response: http.client.HTTPResponse) -> tuple[TransportFailure, str | None]:
-    """Classify a bounded HTTP 500 envelope, with its short code but never a message."""
+    """Classify a bounded error envelope, with its short code but never a message."""
     try:
         body = read_bounded_body(response, MAX_RESPONSE_BYTES)
         root = parse_wire_json(body.decode("utf-8"))
@@ -1045,6 +1045,9 @@ class HttpsTransport:
                                 and request.source.broker == "meritz"):
                             failure, detail = _meritz_failure(response)
                             observer.received(request, failure)
+                        elif request.source.broker == "meritz" and response_status in (400, 401, 403):
+                            # A bad app key is HTTP 403. Keep its class and add the code.
+                            _, detail = _meritz_failure(response)
                         elif (self._diagnostics and self._paper_status is None and failure is not None
                               and failure is not TransportFailure.RESPONSE):
                             diagnostic = _error_diagnostic(response, request)

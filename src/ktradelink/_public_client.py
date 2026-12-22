@@ -156,7 +156,8 @@ _FETCH_TICKER = {
     ),
     "meritz": _FetchTickerProfile(
         "rsp_cd", "0000",
-        '{"rsp_cd":"0000","data":{"shrn_iscd":"005930","stck_prpr":72000,"acml_vol":0}}',
+        # A NUL in the code: refuse a build without ADR 0037.
+        '{"rsp_cd":"00\\u0000","data":{"shrn_iscd":"005930","stck_prpr":72000,"acml_vol":0}}',
         negative_preflight='{"rsp_cd":"0000","data":{"shrn_iscd":"","stck_prpr":0}}',
     ),
     "toss": _FetchTickerProfile(
@@ -495,7 +496,7 @@ def _book_decoder_preflight(broker: str) -> bool:
             levels[f"buy_{part}_req"] = str(rank - 1)
         last_price, last_size = "sel_9th_pre_bid", "sel_9th_pre_req"
     elif broker == "meritz":
-        root = {"rsp_cd": "0000", "data": levels}
+        root = {"rsp_cd": "00\0", "data": levels}  # Refuse a build without ADR 0037.
         levels["shrn_iscd"] = "005930"
         for rank in range(1, ORDER_BOOK_DEPTH + 1):
             suffix = "" if rank == 1 else str(rank)
