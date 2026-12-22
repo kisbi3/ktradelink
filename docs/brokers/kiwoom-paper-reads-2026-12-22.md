@@ -88,6 +88,28 @@ sent seven market-data requests, once each. All returned HTTP 200, the requested
   to more than the regular daily volume. The venue of the late trades is unknown.
 - 431 one-minute rows covered 469 minutes. Minutes can be missing.
 
+## Account reads, 17:33 KST
+
+Same account and origin, SDK `3ba82438e607bd1a610ccc63474c0b1b914b196d`, after the regular session.
+Balance, holdings, open orders and fills were each read once and decoded. No balance field was
+missing. The three lists were empty, so their row formats are untested. Amounts were not compared
+with the broker's screen.
+
+## Market-data coverage, 20:32 KST
+
+Same account and origin, SDK `a9bf3c318594e8f4a09975c2d873aa31ad921bfa`, after the close. 19 reads,
+each sent once. 18 succeeded and the unlisted code was refused as intended.
+
+| Read | Observation |
+| --- | --- |
+| `load_markets` | KOSPI 2,503 rows, KOSDAQ 1,840. `security_type` was `None` for every KOSDAQ row |
+| 247540, 069500, 005935 and an ETF whose code has a letter | Ticker, ten-level book and 15 daily bars from 2026-12-01 decoded for each |
+| 005930 minutes for 2026-12-21 | 1- and 5-minute bars from 09:00 to 15:30 add up to the daily bar in open, high, low, close and volume. 60-minute bars match in prices, not in volume |
+| 999999 | `quote_symbol_unverified` |
+
+The 60-minute bar labeled 15:00 probably includes trades after the regular session. That is an
+inference from the volumes.
+
 ## What this does not establish
 
 - Capability states stay `documented_candidate`. One account and
@@ -101,4 +123,4 @@ sent seven market-data requests, once each. All returned HTTP 200, the requested
   A KRX midpoint execution would explain that, but it is not established.
 - Rate limits, empty book levels on a listed instrument, continuation pages,
   halted instruments and out-of-session responses were not exercised.
-- Redistribution rights are not covered. No account query or order was sent.
+- Redistribution rights are not covered. No order was sent.

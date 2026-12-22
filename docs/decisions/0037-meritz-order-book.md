@@ -3,6 +3,7 @@
 Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). Extends
 [ADR 0021](0021-public-fetch-order-book.md) and [ADR 0026](0026-six-broker-tickers.md).
 [Evidence](../brokers/meritz-reads-2026-12-22.md).
+[ADR 0038](0038-meritz-daily-and-account-reads.md) adds daily bars and account reads.
 
 ## Decision
 
@@ -33,6 +34,6 @@ would first run against a real account and needs its own decision.
 
 ## Unverified
 
-Meritz has issued a token to a request with these headers. No quote has been sent. Whether both
-headers are needed, the device check, empty ranks, the venue of the returned book and the
+One [live ticker and one order book](../brokers/meritz-reads-2026-12-22.md#first-live-quotes) were
+read after this decision. Whether both headers are needed, the device check, empty ranks, the venue of the returned book and the
 behavior outside trading hours are unknown.

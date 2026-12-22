@@ -3,8 +3,8 @@
 `ktradelink.engine.BrokerEngine`은 같은 환경에서 여러 증권사의 연결을 관리합니다.
 등록한 증권사마다 인증 정보와 토큰, 요청 간격, 종목 목록 캐시를 분리합니다.
 시세는 기존 SDK의 `Ticker`, `OrderBook`, `Candle`, `Market`으로 받습니다.
-[키움 모의 계좌의 잔고](guide.ko.md#12-모의-계좌-잔고)는 별도 동의 후 읽을 수 있습니다.
-실전 계좌 조회와 주문은 제공하지 않습니다.
+[키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)와 [메리츠 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)는
+`allow_account=True`를 넣어야 읽을 수 있습니다. 실전 주문은 제공하지 않습니다.
 
 ## 키 없이 먼저 확인하기
 
@@ -26,8 +26,9 @@ python tools/paper_smoke.py --broker kis --book
 ## 지원 범위
 
 다음은 공식 자료와 합성 응답으로 확인한 조회 후보입니다. 실제 서버에서는
-[키움 모의투자 조회 몇 건](../brokers/kiwoom-paper-reads-2026-12-22.md)만 확인했습니다.
-실전 서버, 다른 증권사와 계좌별 권한은 아직 검증하지 않았습니다.
+[키움 모의투자 조회 몇 건](../brokers/kiwoom-paper-reads-2026-12-22.md)과
+[메리츠 현재가와 호가 한 번](../brokers/meritz-reads-2026-12-22.md#first-live-quotes)만 확인했습니다.
+다른 증권사와 계좌별 권한은 아직 검증하지 않았습니다.
 
 | 증권사 | 실전 설정에서 구현한 조회 | 공식 모의투자 설정에서 구현한 조회 |
 | --- | --- | --- |
@@ -36,7 +37,7 @@ python tools/paper_smoke.py --broker kis --book
 | LS `ls` | 현재가 | REST 서버 선택 방식 미확인 |
 | DB `db` | 현재가, 호가 | 공용 서버에서 키에 따른 환경 구분 미확인 |
 | 토스 `toss` | 현재가, 통합 호가, 시장별 종목 목록 | 별도 모의 서버 근거 부족 |
-| 메리츠 `meritz` | 현재가, 호가 | 공식 모의투자 미제공 |
+| 메리츠 `meritz` | 현재가, 호가, 정규장 뒤 거래를 포함한 수정 일봉, 잔고 | 공식 모의투자 미제공 |
 
 환경은 생성할 때 `paper` 또는 `live`를 반드시 선택합니다. 한 인스턴스에는
 각 증권사를 한 번씩만 등록할 수 있습니다. 다른 환경의 연결이 필요하면
@@ -121,6 +122,8 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
   until=..., adjustment="adjusted")`로 요청합니다. 양쪽 경계는 UTC 밀리초입니다.
 - [키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)는 `fetch_balance("kiwoom")`와
   `fetch_positions("kiwoom")`로 읽습니다. `add_broker`에 `allow_account=True`가 필요합니다.
+- [메리츠 일봉과 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)도 같은 메서드로 읽습니다.
+  일봉에는 `session="extended"`를 직접 넣습니다.
 - [키움 모의 주문](guide.ko.md#14-모의-주문)은 `create_order`, `amend_order`, `cancel_order`로
   보내고 `fetch_open_orders`, `fetch_fills`로 확인합니다. `allow_orders=True`도 필요합니다.
 - [키움 분봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`로 읽습니다.

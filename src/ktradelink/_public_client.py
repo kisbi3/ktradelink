@@ -1,4 +1,4 @@
-"""Experimental market data and paper account reads (ADRs 0013, 0021-0023, 0034).
+"""Experimental market data and account reads (ADRs 0013, 0021-0023, 0034, 0038).
 
 This module only composes the existing private pieces:
 
@@ -25,7 +25,13 @@ from time import monotonic_ns
 from typing import Literal, cast, overload
 
 from ktradelink import _https_transport as _transport
-from ktradelink._account import AccountPlan, AccountResult, decode_account, plan_account
+from ktradelink._account import (
+    AccountPlan,
+    AccountResult,
+    decode_account,
+    meritz_account_continuation,
+    plan_account,
+)
 from ktradelink._credential_runtime import (
     CredentialError,
     CredentialFailure,
@@ -48,6 +54,12 @@ from ktradelink._https_transport import (
     build_token_request,
 )
 from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_markets
+from ktradelink._meritz_daily import (
+    ExtendedDailyPlan,
+    decode_extended_daily,
+    extended_continuation,
+    plan_extended_daily,
+)
 from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
@@ -177,16 +189,23 @@ _FETCH_ORDER_BOOK = {
     "toss": QuoteStatus(None, None),
     "meritz": QuoteStatus("rsp_cd", "0000"),
 }
-_FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0)}
+_FETCH_MINUTES = {"kiwoom": QuoteStatus("return_code", 0)}
+_FETCH_OHLCV = {**_FETCH_MINUTES, "meritz": QuoteStatus("rsp_cd", "0000")}
+# Each broker has one session. The caller must name the one it gets.
+_DAILY_SESSION = {"kiwoom": "regular", "meritz": "extended"}
 _ACCOUNT = {"kiwoom": QuoteStatus("return_code", 0)}
+_ACCOUNT_READS = {
+    **_ACCOUNT,
+    "meritz": QuoteStatus("rsp_cd", "5766", also_ok=("0000", "5762", "5820", "5822")),
+}
 _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
-    "fetch_minute_ohlcv": _FETCH_OHLCV,
+    "fetch_minute_ohlcv": _FETCH_MINUTES,
     "load_markets": {"toss": QuoteStatus(None, None), "kiwoom": QuoteStatus("return_code", 0)},
-    "fetch_balance": _ACCOUNT,
-    "fetch_positions": _ACCOUNT,
+    "fetch_balance": _ACCOUNT_READS,
+    "fetch_positions": _ACCOUNT_READS,
     "fetch_open_orders": _ACCOUNT,
     "fetch_fills": _ACCOUNT,
     "create_order": _ACCOUNT,
@@ -196,6 +215,7 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
 _ORDER_METHODS = ("create_order", "amend_order", "cancel_order")
 _PAPER_ONLY = ("fetch_balance", "fetch_positions", "fetch_open_orders", "fetch_fills",
                *_ORDER_METHODS)
+_LIVE_ACCOUNT_READS = ("fetch_balance", "fetch_positions")  # Meritz only (ADR 0038).
 
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
@@ -242,7 +262,8 @@ def _capability(broker: str, environment: str, method: str) -> Capability:
         state, reason = UNSUPPORTED, "environment_not_documented"
     elif broker not in _METHODS[method]:
         state, reason = UNSUPPORTED, "no_reviewed_token_and_quote_route"
-    elif method in _PAPER_ONLY and environment != "paper":
+    elif (method in _PAPER_ONLY and environment != "paper"
+          and not (broker == "meritz" and method in _LIVE_ACCOUNT_READS)):
         state = UNSUPPORTED
         reason = "live_order_not_enabled" if method in _ORDER_METHODS else "live_account_not_enabled"
     else:
@@ -813,8 +834,11 @@ class BrokerClient:
         limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
         adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
     ) -> tuple[Candle, ...]:
-        """Experimental Kiwoom adjusted KRX daily candles, oldest first.
+        """Experimental Kiwoom or Meritz adjusted KRX daily candles, oldest first.
 
+        Kiwoom gives ``session="regular"``. Meritz gives only
+        ``session="extended"``, which includes trades after the regular
+        session, for at most one year per call.
         Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
         A label is Seoul midnight. The last label is the adjustment base date.
         Skip known KRX closures in 2020–2027. A window containing no
@@ -827,14 +851,21 @@ class BrokerClient:
         if any(type(value) is not str for value in (timeframe, adjustment, session)):
             raise InvalidParameter("invalid_daily_options")
         if self._broker not in _FETCH_OHLCV or (timeframe, adjustment, session) != (
-            "1d", "adjusted", "regular"
+            "1d", "adjusted", _DAILY_SESSION[self._broker]
         ):
             raise UnsupportedCapability("daily_route_not_enabled")
         try:
-            plan = plan_regular_daily(
-                self._broker, symbol, venue=venue, environment=self._environment,
-                since_ms=since, until_ms=until, limit=limit,
-            )
+            plan: RegularDailyPlan | ExtendedDailyPlan | None
+            if session == "extended":
+                plan = plan_extended_daily(
+                    self._broker, symbol, venue=venue, environment=self._environment,
+                    since_ms=since, until_ms=until, limit=limit,
+                )
+            else:
+                plan = plan_regular_daily(
+                    self._broker, symbol, venue=venue, environment=self._environment,
+                    since_ms=since, until_ms=until, limit=limit,
+                )
         except QuotePlanUnavailable:
             invalid = True
         else:
@@ -845,7 +876,7 @@ class BrokerClient:
             self._require_open()
             return ()
         self._require_network()
-        if not self._daily_decoder_ready:
+        if type(plan) is RegularDailyPlan and not self._daily_decoder_ready:
             if not _daily_decoder_preflight():
                 raise UnsupportedCapability("native_decoder_unavailable")
             self._daily_decoder_ready = True
@@ -890,7 +921,7 @@ class BrokerClient:
         return plan_account(self._broker, self._environment, method, cast(str | None, symbol))
 
     def fetch_balance(self) -> Balance:
-        """Cash of the Kiwoom paper account that issued the key.
+        """Cash of the Kiwoom paper or Meritz live account that issued the key.
 
         Requires ``allow_account=True``. Sends at most one token request and
         one account request. Never retries.
@@ -901,11 +932,12 @@ class BrokerClient:
         return cast(Balance, self._fetch_quote(plan, end))
 
     def fetch_positions(self) -> tuple[Position, ...]:
-        """Holdings of the Kiwoom paper account that issued the key.
+        """Holdings of the Kiwoom paper or Meritz live account that issued the key.
 
         Same conditions as ``fetch_balance``. An empty account gives ``()``.
         Raises ``IncompleteAccountData`` when the broker indicates more pages
-        and never returns part of the holdings.
+        and never returns part of the holdings. Meritz also lists overseas
+        shares. Those rows are left out, because their prices are not in KRW.
         """
         end = self._deadline()
         plan = self._account_plan("fetch_positions")
@@ -1116,7 +1148,8 @@ class BrokerClient:
     def _fetch_quote(self, plan: OrderBookRequestPlan, end: int | None = None) -> OrderBook: ...
 
     @overload
-    def _fetch_quote(self, plan: RegularDailyPlan, end: int | None = None) -> tuple[Candle, ...]: ...
+    def _fetch_quote(self, plan: RegularDailyPlan | ExtendedDailyPlan,
+                     end: int | None = None) -> tuple[Candle, ...]: ...
 
     @overload
     def _fetch_quote(self, plan: MarketPlan, end: int | None = None) -> tuple[Market, ...]: ...
@@ -1177,11 +1210,15 @@ class BrokerClient:
             if response.regular_daily_api_matched is not True:
                 raise ResponseSchemaError("daily_api_id_mismatch", delivery=received, stage="quote")
             profile = _FETCH_OHLCV[self._broker]
+        elif type(plan) is ExtendedDailyPlan:
+            profile = _FETCH_OHLCV[self._broker]
         elif type(plan) is MarketPlan:
             profile = _METHODS["load_markets"][self._broker]
         elif type(plan) is MinutePlan:
             profile = _METHODS["fetch_minute_ohlcv"][self._broker]
-        elif type(plan) in (AccountPlan, OrderPlan):
+        elif type(plan) is AccountPlan:
+            profile = _METHODS[plan.account_method][self._broker]
+        elif type(plan) is OrderPlan:
             profile = _ACCOUNT[self._broker]
         elif type(plan) is OrderBookRequestPlan:
             profile = _FETCH_ORDER_BOOK[self._broker]
@@ -1200,16 +1237,19 @@ class BrokerClient:
                                           stage="quote")
             raise status_result.error_cls(
                 status_result.reason, delivery=received, stage="quote",
-                detail=(kiwoom_refusal_codes(text) if type(plan) in (AccountPlan, OrderPlan)
+                detail=(kiwoom_refusal_codes(text)
+                        if self._broker == "kiwoom" and type(plan) in (AccountPlan, OrderPlan)
                         else meritz_refusal_code(parse_wire_json(text))
                         if self._broker == "meritz"
                         and status_result.error_cls is not ResponseSchemaError else None),
             )
         if type(plan) is AccountPlan and plan.account_method != "fetch_balance":
-            if response.daily_continuation is DailyContinuation.MORE:
+            more = (meritz_account_continuation(text) if self._broker == "meritz"
+                    else response.daily_continuation)
+            if more is DailyContinuation.MORE:
                 raise IncompleteAccountData("account_more_pages_indicated", delivery=received,
                                             stage="quote")
-            if response.daily_continuation is not DailyContinuation.NONE:
+            if more is not DailyContinuation.NONE:
                 raise ResponseSchemaError("account_continuation_invalid", delivery=received,
                                           stage="quote")
         if (type(plan) is MarketPlan and self._broker == "kiwoom"
@@ -1225,6 +1265,8 @@ class BrokerClient:
                 result = decode_kiwoom_regular_daily_candidate(
                     plan.symbol, plan.venue, "adjusted", text
                 )
+            elif type(plan) is ExtendedDailyPlan:
+                result = decode_extended_daily(plan, text)
             elif type(plan) is MarketPlan:
                 result = decode_markets(plan, text)
             elif type(plan) is AccountPlan:
@@ -1250,6 +1292,9 @@ class BrokerClient:
         if type(plan) is RegularDailyPlan:
             return select_daily(plan, cast(tuple[Candle, ...], result),
                                 continuation=response.daily_continuation)
+        if type(plan) is ExtendedDailyPlan:
+            return select_daily(plan, cast(tuple[Candle, ...], result), session=plan.session,
+                                continuation=extended_continuation(text))
         if type(plan) is MarketPlan:
             return cast(tuple[Market, ...], result)
         if type(plan) in (AccountPlan, MinutePlan, OrderPlan):
@@ -1294,8 +1339,8 @@ def connect(
       anything, and then ``accept_unverified=True`` must acknowledge that the
       capability is only ``documented_candidate``.
     - ``allow_account=True`` additionally enables ``fetch_balance``,
-      ``fetch_positions``, ``fetch_open_orders`` and ``fetch_fills``.
-      Kiwoom paper only.
+      ``fetch_positions``, ``fetch_open_orders`` and ``fetch_fills`` for a
+      Kiwoom paper account, or the first two for a Meritz live account.
     - ``allow_orders=True`` additionally enables ``create_order``,
       ``amend_order`` and ``cancel_order``. Kiwoom paper only. It requires
       ``allow_account=True``, because an unclear outcome can only be settled

@@ -3,7 +3,7 @@
 This module can assemble KIS/Kiwoom/LS/DB/Toss/Meritz *candidate* token/quote
 requests from publisher evidence, but actual broker contract/provenance is
 NOT verified.
-Meritz requires an operator-supplied device field and supports ticker and order book reads only.
+Meritz requires an operator-supplied device field and supports read requests only.
 Network I/O is disabled by default and never exercised in CI. No redirects,
 proxies, retries, account calls or orders. Not a public fetch_ticker adapter.
 """
@@ -45,6 +45,7 @@ from ktradelink._diagnostics import GatewayStatus, PaperStatus, gateway_status, 
 from ktradelink._error_codes import meritz_error_code, meritz_refusal_code
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
+from ktradelink._meritz_daily import ExtendedDailyPlan, plan_extended_daily
 from ktradelink._minute import MinutePlan, plan_minutes
 from ktradelink._order import OrderPlan, plan_order
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
@@ -65,10 +66,10 @@ from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
-                MinutePlan, OrderPlan)
+                MinutePlan, OrderPlan, ExtendedDailyPlan)
 _QuotePlan = (
     QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
-    | MinutePlan | OrderPlan
+    | MinutePlan | OrderPlan | ExtendedDailyPlan
 )
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
@@ -77,7 +78,7 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan)
+_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 
@@ -252,6 +253,12 @@ class WireRequest:
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
+                        self.source.broker, self.source.symbol, venue=self.source.venue,
+                        environment=self.source.environment, since_ms=self.source.since_ms,
+                        until_ms=self.source.until_ms, limit=self.source.limit,
+                    )
+                elif type(self.source) is ExtendedDailyPlan:
+                    canonical = plan_extended_daily(
                         self.source.broker, self.source.symbol, venue=self.source.venue,
                         environment=self.source.environment, since_ms=self.source.since_ms,
                         until_ms=self.source.until_ms, limit=self.source.limit,

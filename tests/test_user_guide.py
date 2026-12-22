@@ -18,6 +18,9 @@ from ktradelink._krx_calendar import known_closure
 from tests.test_account_reads import CASH, ROW, holdings
 from tests.test_kiwoom_bundle import BAR, CHANGED, FILL, LISTED, OK, OPEN
 from tests.test_meritz_client import QUOTE, book_payload
+from tests.test_meritz_reads import BAR as READ_BAR
+from tests.test_meritz_reads import DATA as READ_DATA
+from tests.test_meritz_reads import answer
 from tests.test_meritz_wire import DEVICE
 from tests.test_meritz_wire import TOKEN as TOKEN_BODY
 from tests.test_public_fetch_order_book import payload
@@ -166,13 +169,13 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 11
+    assert len(BLOCKS) == 12
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
 
 
-def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change=None):
+def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change=None, block=10):
     folder = tmp_path / ".ktradelink/meritz-live"
     folder.mkdir(parents=True)
     for name, text in files.items():
@@ -186,7 +189,7 @@ def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16), change
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(uuid, "getnode", lambda: node)
     factory = serve(monkeypatch, *answers)
-    exec(compile(BLOCKS[10], "guide block 10", "exec"), {"__name__": "__main__"})
+    exec(compile(BLOCKS[block], f"guide block {block}", "exec"), {"__name__": "__main__"})
     return factory
 
 
@@ -198,6 +201,22 @@ def test_meritz_example_reads_once_each(monkeypatch, tmp_path, capsys):
         "현재가 71000 시가 None 고가 None 저가 None", "매도 71100 매수 70900"]
     assert quote.request.call_args.kwargs["headers"]["mac_address"] == DEVICE
     assert [call.args for call in factory.call_args_list] == [("openapi.imeritz.com",)] * 3
+
+
+def test_meritz_daily_and_account_example(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(clock, "datetime", FixedDatetime)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("guide", 0))
+    days = [f"202612{day}" for day in (21, 18, 17, 16, 15)]
+    payloads = (answer([{**READ_BAR, "date": day} for day in days]), *READ_DATA.values())
+    factory = _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
+                      *(connection(data=body(data)) for data in payloads), block=11)
+    lines = capsys.readouterr().out.splitlines()
+    assert [line[:10] for line in lines[:5]] == [
+        "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21"]
+    assert lines[5:] == ["예수금 17534 D+2 12550", "주문가능 85341 출금가능 0",
+                         "005930 가상전자 3 주", "  매입가 1000.50 평가손익 -310"]
+    assert factory.call_count == 4
 
 
 def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):

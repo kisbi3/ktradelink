@@ -41,11 +41,13 @@ def _session_anchor(session_date: str) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Candle:
-    """A daily regular-session value with explicit adjustment provenance.
+    """A daily value with an explicit session and explicit adjustment provenance.
 
     timestamp is a session anchor, not an execution time. This class does not
     infer holidays, completion, signs, adjustment factors or source coverage.
-    Only 1d/regular is implemented at this stage; unknown scopes must not be
+    ``session`` is ``regular``, or ``extended`` when the source includes trades
+    after the regular session, so its close can differ from the official one.
+    Only 1d is implemented at this stage; unknown scopes must not be
     relabeled to make construction pass. No public serialization helpers.
     """
 
@@ -72,8 +74,8 @@ class Candle:
         validate_provenance(self.symbol, self.venue, self.broker, self.scope_description)
         if self.timeframe != "1d":
             raise ValueError("only 1d Candle values are implemented")
-        if self.session != "regular":
-            raise ValueError("only explicit regular-session Candle values are implemented")
+        if self.session not in ("regular", "extended"):
+            raise ValueError("session must be regular or extended")
         if self.adjustment not in ("raw", "adjusted"):
             raise ValueError("adjustment must be raw or adjusted")
         anchor = _session_anchor(self.session_date)

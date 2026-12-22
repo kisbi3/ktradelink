@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from ktradelink._krx_calendar import known_closure, required_dates
@@ -126,9 +127,30 @@ def plan_regular_daily(
     )
 
 
+class _DailyRange(Protocol):
+    """What the page check reads from a daily plan of either session."""
+
+    @property
+    def broker(self) -> str: ...
+    @property
+    def symbol(self) -> str: ...
+    @property
+    def venue(self) -> str: ...
+    @property
+    def since_ms(self) -> int: ...
+    @property
+    def until_ms(self) -> int: ...
+    @property
+    def limit(self) -> int | None: ...
+    @property
+    def first_day(self) -> date: ...
+    @property
+    def last_day(self) -> date: ...
+
+
 def select_daily(
-    plan: RegularDailyPlan, page: tuple[Candle, ...], *,
-    continuation: DailyContinuation = DailyContinuation.NONE,
+    plan: _DailyRange, page: tuple[Candle, ...], *,
+    continuation: DailyContinuation = DailyContinuation.NONE, session: str = "regular",
 ) -> tuple[Candle, ...]:
     """Check the whole decoded page before proving the requested prefix.
 
@@ -145,7 +167,7 @@ def select_daily(
     for bar in page:
         if (type(bar) is not Candle or bar.broker != plan.broker or bar.venue != plan.venue
                 or bar.symbol != plan.symbol or bar.adjustment != "adjusted"
-                or bar.session != "regular" or bar.timeframe != "1d" or bar.volume is None
+                or bar.session != session or bar.timeframe != "1d" or bar.volume is None
                 or bar.low <= 0 or bar.info or bar.scope_description is not None
                 or bar.complete is not None or bar.retrieved_at is not None
                 or bar.source_timestamp is not None):
