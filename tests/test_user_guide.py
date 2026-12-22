@@ -249,11 +249,11 @@ def test_us_example_also_runs_on_meritz(monkeypatch, tmp_path, capsys):
     assert BLOCKS[13].count(call) == 1 and 'kt.open_broker("meritz", "live")' in GUIDE.read_text(encoding="utf-8")
     monkeypatch.setattr(f"{__name__}.BLOCKS",
                         [block.replace(call, 'kt.open_broker("meritz", "live")') for block in BLOCKS])
-    bars = [{**MERITZ_US_BAR, "date": day} for day in ("20261221", "20261218", "20261127")]
+    bars = [{**MERITZ_US_BAR, "date": day} for day in ("20261218", "20261217", "20261127")]
     _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
             *(connection(data=body(answer(data))) for data in ({**MERITZ_US}, meritz_us_book(), bars)), block=13)
     assert capsys.readouterr().out.splitlines() == [
-        "201.4700 USD", "101.5000 99.2500", "2026-12-18 201.0000 5", "2026-12-21 201.0000 5"]
+        "201.4700 USD", "101.5000 99.2500", "2026-12-17 201.0000 5", "2026-12-18 201.0000 5"]
 
 
 def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
