@@ -24,7 +24,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 | 증권사 | 구현한 기능 | 실제 서버 확인 |
 | --- | --- | --- |
 | 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전)와 [모의 주문](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23) (1주). 실전 주문은 아직 |
-| 메리츠 | 현재가, 호가, 일봉, 잔고 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
+| 메리츠 | 현재가, 호가, 일봉, 잔고, 미체결·체결 조회 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
 | 한국투자 | 현재가, 호가 | 아직 |
 | DB | 현재가, 호가 | 아직 |
 | 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |

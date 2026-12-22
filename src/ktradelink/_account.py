@@ -1,5 +1,6 @@
 """Kiwoom account reads (ADR 0034, 0041), order lookups (ADR 0035), Meritz live
-account reads (ADR 0038, 0046) and US reads of a Kiwoom paper account (ADR 0045).
+account reads (ADR 0038, 0046), its order lookups (ADR 0047) and US reads of a
+Kiwoom paper account (ADR 0045).
 
 The token selects the account. No account number is sent, read or returned,
 although each ka10075 row contains one.
@@ -8,6 +9,7 @@ although each ka10075 row contains one.
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -38,7 +40,27 @@ _MERITZ_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
 _MERITZ_US_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "fetch_balance": ("/trading/v1/overseas/orders/estimate", (("intg_marg_iqry_yn", "N"),)),
     "fetch_positions": ("/accounts/v1/me/overseas/holdings", ()),
+    "fetch_open_orders": ("/trading/v1/overseas/orders/today",
+                          (("cntg_cls_code", "2"), ("seln_byov_clcd", "0"))),
+    "fetch_fills": ("/trading/v1/overseas/orders/today",
+                    (("cntg_cls_code", "1"), ("seln_byov_clcd", "0"))),
 }
+_MERITZ_HISTORY = {"fetch_open_orders": "2", "fetch_fills": "1"}  # shares left, shares filled
+# Names that the publisher gives for its codes. An unlisted code is shown as received.
+_MERITZ_SIDES: dict[str | None, Literal["buy", "sell"]] = {"1": "sell", "2": "buy"}
+_MERITZ_SIDE_NAMES = {"1": "매도", "2": "매수"}
+_MERITZ_CHANGES = {"KRX": {"1": "", "2": "정정", "3": "취소"}, "US": {"0": "", "1": "정정", "2": "취소"}}
+_MERITZ_TYPES = {
+    "KRX": {"01": "지정가", "05": "시장가", "06": "조건부지정가", "12": "최유리지정가", "13": "최우선지정가",
+            "61": "장전시간외", "71": "장후시간외", "81": "시간외단일가"},
+    "US": {"1": "시장가", "2": "지정가", "4": "LOO", "5": "LOC", "6": "MOO", "7": "MOC",
+           "8": "Limit VWAP", "9": "Limit TWAP", "A": "VWAP", "B": "TWAP"},
+}
+_MERITZ_STATES = {
+    "KRX": {"0": "미접수", "1": "접수", "2": "확인", "3": "거부"},
+    "US": {"0": "정상", "1": "거부", "2": "자동거부", "3": "자동취소(체결후)", "4": "미접수"},
+}
+_DAY = re.compile("[0-9]{8}")
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
 _SIDES: dict[str | None, Literal["buy", "sell"]] = {
@@ -65,10 +87,33 @@ class AccountPlan:
     path: str = "/api/dostk/acnt"
     query: tuple[tuple[str, str], ...] = ()
     venue: str = "KRX"
+    day: str | None = None  # Only the Meritz KRX order list asks for one day, as YYYYMMDD.
+
+
+def _meritz_history(environment: str, account_method: str, symbol: str | None,
+                    day: str | None) -> AccountPlan:
+    try:
+        if type(day) is not str or not _DAY.fullmatch(day):
+            raise ValueError
+        datetime.strptime(day, "%Y%m%d")
+    except ValueError:
+        raise QuotePlanUnavailable("order list needs one day") from None
+    query: tuple[tuple[str, str], ...] = (
+        ("oder_date", day), ("deal_cls_code", "0"),
+        ("cntg_cls_code", _MERITZ_HISTORY[account_method]), ("sort_stnd_code", "2"))
+    if symbol is not None:
+        query += (("iscd", _checked_symbol("meritz", symbol)),)
+    return AccountPlan("meritz", environment, account_method, symbol, _origin("meritz", environment),
+                       (), None, "GET", "/trading/v1/orders/history", query, day=day)
 
 
 def plan_account(broker: str, environment: str, account_method: str,
-                 symbol: str | None = None, *, venue: str = "KRX") -> AccountPlan:
+                 symbol: str | None = None, *, venue: str = "KRX", day: str | None = None) -> AccountPlan:
+    if (broker, environment, venue) == ("meritz", "live", "KRX") and account_method in (
+            "fetch_open_orders", "fetch_fills"):
+        return _meritz_history(environment, account_method, symbol, day)
+    if day is not None:
+        raise QuotePlanUnavailable("account read takes no day")
     if (broker, environment, venue) == ("meritz", "live", "US"):
         if type(account_method) is not str or account_method not in _MERITZ_US_REQUESTS:
             raise QuotePlanUnavailable("account route not enabled")
@@ -216,6 +261,77 @@ def _meritz_position(plan: AccountPlan, row: dict) -> Position:
         value=_meritz_number(row, "vltn_amt"), profit=_meritz_number(row, "vltn_prls_amt"),
         profit_rate=_meritz_number(row, "ert"),
     )
+
+
+def _meritz_order_id(row: dict, field: str) -> str | None:
+    """A JSON integer of at most eleven digits. Zero means that there is none."""
+    number = _meritz_whole(row, field)
+    if number is not None and not 0 <= number < 10**11:
+        raise ValueError(f"{field}: InvalidNumber")
+    return str(number) if number else None
+
+
+def _meritz_identity(plan: AccountPlan, row: dict) -> tuple[
+    str, str, str, str | None, str, str | None, str | None, Literal["buy", "sell"] | None,
+    str | None, str | None, str | None,
+]:
+    domestic = plan.venue == "KRX"
+    name, side, change, kind, state = (
+        ("kor_issu_abwr_name", "deal_cls_code", "rctf_cncl_cls_code", "oder_cls_code",
+         "oder_pros_stat_cls_code") if domestic else
+        ("iscd_name", "seln_byov_clcd", "oder_rctf_cncl_cls_code", "aspr_type_code",
+         "ovrs_stck_oder_stat_cls_code"))
+    number, code = _meritz_order_id(row, "oder_no"), _need_text(row, "iscd")
+    if number is None:
+        raise ValueError("oder_no: MissingField")
+    if domestic:
+        match = _CODE.fullmatch(code)
+        symbol = match[1] if match else None
+        if plan.symbol not in (None, symbol):
+            raise ValueError("iscd: SymbolMismatch")
+    else:
+        symbol = _text(row, "ovrs_stck_symb_iscd")
+    sold, changed = _text(row, side), _text(row, change)
+    label = None if sold is None else (
+        _MERITZ_SIDE_NAMES.get(sold, sold) + _MERITZ_CHANGES[plan.venue].get(changed or "", changed or ""))
+    sort, status = _text(row, kind), _text(row, state)
+    return (plan.broker, plan.environment, number, _meritz_order_id(row, "orgl_oder_no"), code,
+            symbol, _text(row, name), _MERITZ_SIDES.get(sold), label,
+            None if sort is None else _MERITZ_TYPES[plan.venue].get(sort, sort),
+            None if status is None else _MERITZ_STATES[plan.venue].get(status, status))
+
+
+def _meritz_orders(plan: AccountPlan, root: dict) -> tuple[OpenOrder, ...] | tuple[Fill, ...]:
+    if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
+        return ()
+    rows, domestic = _rows(root, "data"), plan.venue == "KRX"
+    if not domestic:
+        rows = [row for row in rows if _need_text(row, "ovrs_stck_mrkt_tr_cls_code") == "01"]
+    currency = "KRW" if domestic else "USD"
+    asked, filled, paid = (("oder_unpr", "total_cntg_qty", "cntg_unpr") if domestic
+                           else ("ovrs_stck_oder_prc", "cntg_qty", "cntg_crnc_prc"))
+    orders, fills = [], []
+    for row in rows:
+        time = _text(row, "oder_pros_sta_time" if domestic else "oder_exec_ymdh")
+        if time is not None:  # HHMMSS and more digits, or "YYYY-MM-DD HH:MM:SS".
+            time = time[:6] if domestic else time[11:] or time
+        left = _meritz_whole(row, "ncnt_qty")
+        if plan.account_method == "fetch_open_orders":
+            if left is None:
+                raise ValueError("ncnt_qty: MissingField")
+            orders.append(OpenOrder(
+                *_meritz_identity(plan, row), quantity=_meritz_whole(row, "odqt"), remaining=left,
+                price=_meritz_number(row, asked), time=time, currency=currency))
+            continue
+        quantity, price = _meritz_whole(row, filled), _meritz_number(row, paid)
+        if quantity is None or price is None:
+            raise ValueError(f"{filled if quantity is None else paid}: MissingField")
+        fills.append(Fill(
+            *_meritz_identity(plan, row), price=price, quantity=quantity,
+            order_quantity=_meritz_whole(row, "odqt"), remaining=left,
+            commission=None if domestic else _meritz_number(row, "oder_cfee"), tax=None,
+            order_time=time, currency=currency))
+    return tuple(orders) if plan.account_method == "fetch_open_orders" else tuple(fills)
 
 
 def _decode_meritz(plan: AccountPlan, root: dict) -> AccountResult:
@@ -415,6 +531,8 @@ def decode_account(plan: AccountPlan, text: str) -> AccountResult:
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
     if plan.broker == "meritz":
+        if plan.account_method in ("fetch_open_orders", "fetch_fills"):
+            return _meritz_orders(plan, root)
         return _decode_meritz(plan, root) if plan.venue == "KRX" else _decode_meritz_us(plan, root)
     if plan.venue != "KRX":
         return _decode_us(plan, root)

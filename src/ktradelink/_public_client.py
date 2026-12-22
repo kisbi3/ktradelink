@@ -18,7 +18,7 @@ import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from os import getpid
 from time import monotonic_ns, sleep
@@ -152,6 +152,7 @@ UNSUPPORTED = "unsupported"
 # lifetime left is not reused, so it does not expire while a quote is in flight.
 TOKEN_REUSE_MARGIN_MS = 60_000
 _PROFILE_ALIAS = "public"
+_SEOUL = timezone(timedelta(hours=9))
 _SPEC_VENUES = ("KRX", "NXT", "BROKER_COMPOSITE", "NASDAQ", "NYSE", "AMEX", ANY_US)
 _DECODER_DETAIL = re.compile(r"[A-Za-z0-9_.]{1,64}: [A-Za-z]{1,32}")
 
@@ -220,12 +221,12 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
-    "fetch_minute_ohlcv": _FETCH_MINUTES,
+    "fetch_minute_ohlcv": _FETCH_MINUTES,  # KRX. US minute bars are Meritz only.
     "load_markets": {"toss": QuoteStatus(None, None), "kiwoom": QuoteStatus("return_code", 0)},
     "fetch_balance": _ACCOUNT_READS,
     "fetch_positions": _ACCOUNT_READS,
-    "fetch_open_orders": _ACCOUNT,
-    "fetch_fills": _ACCOUNT,
+    "fetch_open_orders": _ACCOUNT_READS,
+    "fetch_fills": _ACCOUNT_READS,
     "create_order": _ACCOUNT,
     "amend_order": _ACCOUNT,
     "cancel_order": _ACCOUNT,
@@ -291,7 +292,7 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 
     Anything not listed is unsupported. Toss books are composite only.
     One row per method and environment describes Korean venues. US tickers,
-    order books and daily bars (ADR 0042, 0043) have no row of their own.
+    order books, daily and minute bars (ADR 0042, 0043, 0047) have no row.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -946,7 +947,15 @@ class BrokerClient:
         ``limit`` (1-900) keeps only the newest bars of the page. Nothing
         promises that the page reaches back to a given time. See
         ``MinuteCandle`` for gaps, extended hours and unfinished bars.
+
+        Meritz has US bars only, with ``venue="US"`` or an exchange: 1, 3, 5,
+        10, 15, 30 or 60 minutes and at most the newest 40 bars.
         """
+        if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
+            if until_date is not None:
+                raise InvalidParameter("invalid_minute_options")
+            return cast(tuple[MinuteCandle, ...], self._us_quote(
+                "fetch_minute_ohlcv", symbol, venue, None, limit=limit, minutes=minutes))
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, None)
         if self._broker not in _METHODS["fetch_minute_ohlcv"]:
@@ -982,7 +991,8 @@ class BrokerClient:
         else:
             invalid = False
         if invalid:
-            raise InvalidParameter("invalid_daily_interval_or_limit")
+            raise InvalidParameter("invalid_minute_options" if method == "fetch_minute_ohlcv"
+                                   else "invalid_daily_interval_or_limit")
         if plan is None:
             self._require_open()
             return ()
@@ -1003,7 +1013,7 @@ class BrokerClient:
         if plan.symbol == asked:
             return result
         if isinstance(result, tuple):
-            return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle, ...], result))
+            return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle | MinuteCandle, ...], result))
         return replace(cast(Ticker | OrderBook, result), symbol=asked)
 
     def _us_listing(self, asked: str, end: int | None) -> tuple[str, str, bool]:
@@ -1060,8 +1070,11 @@ class BrokerClient:
         if symbol is not None:
             _check_symbol(symbol, self._broker)
         self._require_network()
+        day = None
+        if self._broker == "meritz" and venue == "KRX" and method in ("fetch_open_orders", "fetch_fills"):
+            day = datetime.fromtimestamp(_now_ms("quote") / 1000, _SEOUL).strftime("%Y%m%d")
         return plan_account(self._broker, self._environment, method, cast(str | None, symbol),
-                            venue=cast(str, venue))
+                            venue=cast(str, venue), day=day)
 
     def _require_us_account(self) -> None:
         if self._broker != "kiwoom":
@@ -1098,7 +1111,7 @@ class BrokerClient:
 
     def fetch_open_orders(self, symbol: str | None = None, *,
                           venue: str = "KRX") -> tuple[OpenOrder, ...]:
-        """KRX orders of the account that are not completely filled.
+        """KRX orders of the account that are not completely filled. Meritz: today's, in Korea.
 
         Same conditions as ``fetch_positions``. Pass a symbol to narrow it.
         ``venue="US"`` takes no symbol and lists the orders of the broker's
@@ -1111,7 +1124,7 @@ class BrokerClient:
 
     def fetch_fills(self, symbol: str | None = None, *,
                     venue: str = "KRX") -> tuple[Fill, ...]:
-        """KRX fills of the account, in the broker's order.
+        """KRX fills of the account, in the broker's order. Meritz: one row per order, today's.
 
         Same conditions as ``fetch_open_orders``. The publisher does not
         state which period the list covers. ``venue="US"`` takes no symbol.
@@ -1447,7 +1460,8 @@ class BrokerClient:
             # exchange lookup checks its own rows.
             symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) or (
                 type(plan) is UsPlan and (
-                    self._broker == "kis" or plan.quote_method in ("fetch_ohlcv", FIND_VENUE))
+                    self._broker == "kis" or plan.quote_method in (
+                        "fetch_ohlcv", "fetch_minute_ohlcv", FIND_VENUE))
             ) else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan or (
                 type(plan) is UsPlan and self._broker == "toss"

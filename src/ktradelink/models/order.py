@@ -31,7 +31,9 @@ class OpenOrder:
     ``side`` is set only for the buy and sell labels, amended or not. ``side_label``,
     ``type_label`` and ``status`` keep the broker's text. ``time`` is HHmmss
     in Korean time as received. A US row has ``currency="USD"``, its own code
-    as ``symbol`` and ``time`` as HH:mm:ss, whose time zone is not published. The default ``repr`` hides every field.
+    as ``symbol`` and ``time`` as HH:mm:ss, whose time zone is not published.
+    Meritz sends codes, shown here as the names the publisher gives for them.
+    The default ``repr`` hides every field.
     """
 
     broker: str
@@ -58,7 +60,9 @@ class Fill:
 
     The publisher does not say whether a row is one execution or the total of
     an order, so add rows up only after checking that. ``order_time`` is the
-    time of the order, not of the fill. US rows differ as in ``OpenOrder``. The default ``repr`` hides every field.
+    time of the order, not of the fill. US rows differ as in ``OpenOrder``.
+    A Meritz row is one order with the total filled so far.
+    The default ``repr`` hides every field.
     """
 
     broker: str

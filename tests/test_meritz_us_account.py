@@ -115,10 +115,6 @@ def test_only_the_two_reads_open_and_orders_stay_closed(monkeypatch):
             "account_access_not_enabled")
         for venue in ("NASDAQ", "us", None):
             assert isinstance(fails(getattr(client(), method), venue=venue), kt.KTradeLinkError)
-    for method in ("fetch_open_orders", "fetch_fills"):
-        assert type(fails(getattr(client(), method), venue="US")) is kt.UnsupportedCapability
-        with pytest.raises(ValueError):
-            plan_account("meritz", "live", method, venue="US")
     order = fails(client().create_order, "KO", "buy", 1, order_type="limit", price=1, venue="US")
     assert type(order) is kt.UnsupportedCapability
     assert type(fails(client().cancel_order, "123456789", "KO", venue="US")) is kt.UnsupportedCapability

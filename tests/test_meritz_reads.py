@@ -284,10 +284,6 @@ def test_account_needs_its_own_opt_in_and_orders_stay_closed(monkeypatch):
     for method in READS:
         assert fails(getattr(session, method)).reason == "account_access_not_enabled"
         assert type(fails(getattr(client(allow_network=False), method))) is kt.NetworkDisabled
-    for method in ("fetch_open_orders", "fetch_fills"):
-        assert type(fails(getattr(client(), method))) is kt.UnsupportedCapability
-        with pytest.raises(ValueError):
-            plan_account("meritz", "live", method)
     assert type(fails(client().create_order, "005930", "buy", 1, order_type="market")) is (
         kt.UnsupportedCapability)
     assert fails(client, allow_orders=True).reason == "order_route_not_enabled"

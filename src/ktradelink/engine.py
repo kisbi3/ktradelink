@@ -279,7 +279,7 @@ class BrokerEngine:
         self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
         limit: int | None = None, venue: str = "KRX",
     ) -> tuple[MinuteCandle, ...]:
-        return self._client(broker, "fetch_minute_ohlcv").fetch_minute_ohlcv(
+        return self._quote_client(broker, "fetch_minute_ohlcv", venue).fetch_minute_ohlcv(
             symbol, minutes, until_date=until_date, limit=limit, venue=venue,
         )
 
