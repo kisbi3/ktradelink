@@ -344,7 +344,7 @@ def test_open_orders_keep_rows_and_hide_the_account(https):
                           {"all_stk_tp": "0", "trde_tp": "0", "stk_cd": "", "stex_tp": "1"})
     values = [getattr(row, name) for name in OpenOrder.__slots__]
     assert ACCOUNT not in values
-    assert "0000069" not in repr(row) and "가상전자" not in repr(row)
+    assert repr(row) == object.__repr__(row)  # Type and address only.
 
 
 def test_fills_keep_rows_and_the_symbol_filter(https):
@@ -355,7 +355,7 @@ def test_fills_keep_rows_and_the_symbol_filter(https):
         "시장가", "체결", Decimal(910), 1, 2, 1, Decimal(310), None, "153815"),) * 2
     assert sent(conn)[2] == {"stk_cd": CODE, "qry_tp": "1", "sell_tp": "0", "ord_no": "",
                              "stex_tp": "1"}
-    assert "910" not in repr(rows)
+    assert repr(rows[0]) == object.__repr__(rows[0])
 
 
 @pytest.mark.parametrize("label,side", [
