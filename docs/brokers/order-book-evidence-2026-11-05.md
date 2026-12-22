@@ -77,8 +77,10 @@ Not documented / unverified:
 - The response has **no symbol echo** (`stk_cd` is not a response field).
 - `bid_req_base_tm` is named "호가잔량기준시간" but described as `YYYYMMDD`;
   contradictory, so `timestamp=None`.
-- Empty-level encoding, `return_code` universe and `cont-yn` paging for this
-  API are not shown.
+- The field table does not explain empty levels. The publisher's example shows
+  0/0 pairs, and [ADR 0032](../decisions/0032-kiwoom-book-tails.md) infers the
+  trailing-pair rule from it.
+- `return_code` universe and `cont-yn` paging for this API are not shown.
 
 ### LS — `t1101`, 주식현재가호가조회
 
