@@ -14,6 +14,7 @@ from ktradelink._credential_runtime import EngineLifetime
 from ktradelink._pacing import SharedRequestBudget
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import (
+    ANY_US,
     DOCUMENTED_CANDIDATE,
     ENVIRONMENTS,
     KNOWN_BROKERS,
@@ -35,6 +36,7 @@ from ktradelink.models import (
     Position,
     Ticker,
 )
+from ktradelink.models._validation import US_VENUES
 
 __all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
 
@@ -210,6 +212,11 @@ class BrokerEngine:
                 self.close()
                 raise kt.ClientClosed("engine_closed")
 
+    def _quote_client(self, broker: str, method: str, venue: str) -> kt.BrokerClient:
+        """Route rows describe Korean venues. The client itself checks a US quote."""
+        us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
+        return self._client(broker, "fetch_ticker" if us else method)
+
     def _client(self, broker: str, method: str) -> kt.BrokerClient:
         self._check_process()
         with self._lock:
@@ -245,7 +252,7 @@ class BrokerEngine:
     def fetch_order_book(self, broker: str, symbol: str, *, venue: str = "KRX",
                          limit: int | None = None,
                          params: Mapping[str, object] | None = None) -> OrderBook:
-        return self._client(broker, "fetch_order_book").fetch_order_book(
+        return self._quote_client(broker, "fetch_order_book", venue).fetch_order_book(
             symbol, venue=venue, limit=limit, params=params,
         )
 
@@ -254,7 +261,7 @@ class BrokerEngine:
         limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
         adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
     ) -> tuple[Candle, ...]:
-        return self._client(broker, "fetch_ohlcv").fetch_ohlcv(
+        return self._quote_client(broker, "fetch_ohlcv", venue).fetch_ohlcv(
             symbol, timeframe, since, limit, until=until, venue=venue,
             adjustment=adjustment, session=session, params=params,
         )

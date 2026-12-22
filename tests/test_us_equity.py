@@ -238,6 +238,32 @@ def test_symbol_grammar(symbol, ok):
     assert is_us_symbol(symbol) is ok
 
 
+@pytest.mark.parametrize("environment,broker", [
+    *(("live", broker) for broker in ("kis", "ls", "db", "toss", "kiwoom", "meritz")),
+    ("paper", "kis"), ("paper", "kiwoom")])
+def test_an_engine_opens_the_same_us_quotes_as_a_client(environment, broker, https):
+    """The engine's own route check describes Korean venues, where fewer brokers have daily bars."""
+    options = {"credentials": kt.Credentials(KEY, SECRET), "accept_unverified": True}
+    if broker == "kis":
+        options["kis_expiry_timezone"] = timezone(timedelta(hours=9))
+    single = kt.connect(broker, environment=environment, **options)
+    with BrokerEngine(environment=environment) as engine:
+        engine.add_broker(broker, **options)
+        for venue in ("NASDAQ", "US"):
+            window = dict(since=ms("20261221"), until=ms("20261223"), venue=venue,
+                          adjustment="adjusted", session="extended")
+            for method, arguments in (("fetch_ticker", {"venue": venue}),
+                                      ("fetch_order_book", {"venue": venue}), ("fetch_ohlcv", window)):
+                expected = failure(getattr(single, method), "NVDA", **arguments)
+                found = failure(getattr(engine, method), broker, "NVDA", **arguments)
+                assert (type(found), found.reason) == (type(expected), expected.reason)
+                paper_book = (environment, broker, method) == ("paper", "kis", "fetch_order_book")
+                assert type(found) is (kt.UnsupportedCapability if paper_book else kt.NetworkDisabled)
+        if broker in ("kis", "ls", "db", "toss"):
+            error = failure(engine.fetch_ohlcv, broker, "005930", since=1, until=2, adjustment="adjusted")
+            assert error.reason in ("broker_method_not_enabled", "broker_paper_route_unsupported")
+
+
 def test_both_engines_read_us_quotes(https):
     options = {"credentials": kt.Credentials(KEY, SECRET), "allow_network": True,
                "accept_unverified": True}
