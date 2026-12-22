@@ -6,10 +6,10 @@
 > [small set of Kiwoom paper reads](../brokers/kiwoom-paper-reads-2026-12-22.md) and
 > a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes),
 > gateways remain unverified. Network
-> access is disabled by default. [Kiwoom paper](guide.ko.md#12-모의-계좌-잔고) and
+> access is disabled by default. [Kiwoom](guide.ko.md#12-모의-계좌-잔고) and
 > [Meritz live](guide.ko.md#16-메리츠-일봉과-실전-잔고) balance reads and
-> [Kiwoom paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in. No live
-> order or WebSocket operations are exposed.
+> [Kiwoom paper orders](guide.ko.md#14-모의-주문) each need a separate opt-in,
+> [Kiwoom live orders](guide.ko.md#17-키움-실전-잔고와-주문) one more. No WebSocket operations are exposed.
 
 This page is the single entry point for using KTradeLink and finding every
 usage guide in `docs/usage/`.

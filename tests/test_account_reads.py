@@ -209,6 +209,16 @@ def test_request_is_fixed_and_has_no_account_number(method, https):
 
 
 @pytest.mark.parametrize("method", METHODS)
+def test_live_reads_use_only_the_live_server(method, https):
+    https.side_effect = [token(), sent := reply(method)]
+    result = getattr(client(environment="live"), method)()
+    assert {call.args[0] for call in https.call_args_list} == {"api.kiwoom.com"}
+    row = result if method == "fetch_balance" else result[0]
+    assert (row.broker, row.environment) == ("kiwoom", "live")
+    sent.request.assert_called_once()
+
+
+@pytest.mark.parametrize("method", METHODS)
 def test_account_access_needs_its_own_opt_in(method, https):
     error = failure(client(account=False), method)
     assert (type(error), error.reason) == (kt.UnsupportedCapability, "account_access_not_enabled")
@@ -216,15 +226,16 @@ def test_account_access_needs_its_own_opt_in(method, https):
     closed = client()
     closed.close()
     assert type(failure(closed, method)) is kt.ClientClosed
-    for session in (client("kiwoom", "live", account=False), client("ls", "live", account=False)):
-        assert failure(session, method).reason == "account_route_not_enabled"
+    assert failure(client("kiwoom", "live", account=False), method).reason == (
+        "account_access_not_enabled")
+    assert failure(client("ls", "live", account=False), method).reason == "account_route_not_enabled"
     https.assert_not_called()
 
 
 @pytest.mark.parametrize("broker,environment", [
-    ("kiwoom", "live"), ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("toss", "live"),
+    ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("toss", "live"), ("meritz", "paper"),
 ])
-def test_opt_in_is_refused_outside_kiwoom_paper(broker, environment, https):
+def test_opt_in_is_refused_for_other_brokers(broker, environment, https):
     with pytest.raises(kt.UnsupportedCapability):
         client(broker, environment)
     with pytest.raises(kt.InvalidParameter):

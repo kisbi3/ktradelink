@@ -1,4 +1,4 @@
-"""Kiwoom paper cash orders, kt10000 to kt10003 (ADR 0035).
+"""Kiwoom cash orders, kt10000 to kt10003 (ADR 0035 for paper, 0041 for live).
 
 Plans and receipts only. The public client owns the send and its outcome.
 """
@@ -50,7 +50,7 @@ def plan_order(
     broker: str, environment: str, action: str, symbol: str, *, quantity: int,
     price: int | None = None, order_type: str | None = None, order_id: str | None = None,
 ) -> OrderPlan:
-    if ((broker, environment) != ("kiwoom", "paper") or type(action) is not str
+    if (broker != "kiwoom" or environment not in ("paper", "live") or type(action) is not str
             or action not in _API_IDS):
         raise QuotePlanUnavailable("order route not enabled")
     code = _checked_symbol(broker, symbol)

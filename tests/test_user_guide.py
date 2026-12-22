@@ -59,9 +59,10 @@ def run(monkeypatch, tmp_path, capsys):
     pytest.importorskip("_ktradelink_native")
     calls = []
     open_rows = [MINE]
+    server = {"host": "mockapi.kiwoom.com"}
 
     def connect(host, **_options):
-        assert host == "mockapi.kiwoom.com"
+        assert host == server["host"]
         conn = MagicMock()
 
         def request(_method, _path, body=None, headers=None):
@@ -122,6 +123,7 @@ def run(monkeypatch, tmp_path, capsys):
         return output.out.splitlines(), calls, bool(shown)
 
     execute.keys = keys
+    execute.server = server
     execute.open_rows = open_rows
     return execute
 
@@ -164,7 +166,16 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 12
+    assert len(BLOCKS) == 13
+
+
+def test_live_balance_example_uses_only_the_live_folder_and_server(run):
+    run.server["host"] = "api.kiwoom.com"
+    assert run(12)[1:] == ([], True)
+    run.keys.rename(run.keys.with_name("kiwoom-live"))
+    output, calls, stopped = run(12)
+    assert [api for api, _symbol in calls] == ["au10001", "kt00001", "kt00018"]
+    assert len(output) == 2 and not stopped
 
 
 def test_declaring_a_broker_sends_nothing(run):

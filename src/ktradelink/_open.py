@@ -124,8 +124,8 @@ def load_credentials(
 def open_broker(
     broker: str, environment: str, *, account: str = "",
     key_dir: str | os.PathLike[str] | None = None, meritz_client_name: str | None = None,
-    allow_account: bool = False, allow_orders: bool = False, deadline_ms: int = 10_000,
-    **options: Any,
+    allow_account: bool = False, allow_orders: bool = False, allow_live_orders: bool = False,
+    deadline_ms: int = 10_000, **options: Any,
 ) -> BrokerClient:
     """Declare a broker once, then call its methods without naming it again.
 
@@ -134,8 +134,8 @@ def open_broker(
 
     Calling this accepts network access and the ``documented_candidate`` state
     for this client. Nothing is sent until a method is called. ``environment``
-    is never guessed. Account reads and paper orders still need
-    ``allow_account`` and ``allow_orders``, and there are no live orders.
+    is never guessed. Account reads and orders still need
+    ``allow_account`` and ``allow_orders``. Live orders also need ``allow_live_orders``.
 
     Keys come from ``load_credentials()``. Local pacing is on. Broker-specific
     ``options`` are passed to ``connect()``, which stays available for callers
@@ -146,5 +146,6 @@ def open_broker(
     return connect(
         broker, environment=environment, credentials=credentials, allow_network=True,
         accept_unverified=True, rate_limit=True, deadline_ms=deadline_ms,
-        allow_account=allow_account, allow_orders=allow_orders, **options,
+        allow_account=allow_account, allow_orders=allow_orders,
+        allow_live_orders=allow_live_orders, **options,
     )

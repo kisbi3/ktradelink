@@ -22,8 +22,8 @@ broker.fetch_ticker("005930")
 - **The environment is a required argument** with no default. Paper and live keys live in separate
   folders, `~/.ktradelink/<broker>-<environment>`. Neither is ever used in place of the other.
 - **Opt-ins.** The call itself accepts network access and the `documented_candidate` state for that
-  client. Opening sends nothing. `allow_account` and `allow_orders` stay off by default. Kiwoom live
-  offers quotes only, and no broker has live orders.
+  client. Opening sends nothing. `allow_account` and `allow_orders` stay off by default. Live
+  orders need one more, see [ADR 0041](0041-kiwoom-live-account-and-orders.md).
 - **`load_credentials()`** reads the same files for use with `connect()` or `BrokerEngine`. Files are
   read only in these two calls, only from the documented folder or `key_dir`, never from the
   environment. Meritz has no paper environment, so `~/.ktradelink/meritz` is accepted too. If both

@@ -19,11 +19,12 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > and a few [Meritz live reads](docs/brokers/meritz-reads-2026-12-22.md#wider-live-quotes).
 > Everything else remains unverified. Network access is
 > off by default. [`open_broker`](docs/decisions/0040-declared-broker.md) declares a broker and
-> an environment once and turns it on for that client. Two more opt-ins enable reading a
-> [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) and sending it
-> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md), or reading a
+> an environment once and turns it on for that client. Separate opt-ins enable reading a
+> [Kiwoom account](docs/decisions/0034-kiwoom-paper-account-reads.md), sending it
+> [paper orders](docs/decisions/0035-kiwoom-paper-orders.md) or, with one more,
+> [live orders](docs/decisions/0041-kiwoom-live-account-and-orders.md), and reading a
 > [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders are
-> tested with mocked HTTPS only. No live order or streaming operations exist.
+> tested with mocked HTTPS only. No live order has been sent. No streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.

@@ -64,6 +64,7 @@ _REASONS = (
     "invalid_market_options", "market_list_not_enabled", "market_more_pages_indicated",
     "invalid_minute_options", "minute_route_not_enabled",
     "broker_paper_market_closed", "order_access_not_enabled", "order_route_not_enabled",
+    "live_orders_not_acknowledged", "live_orders_opt_in_without_live_orders",
     "order_refused_by_broker", "order_answer_contradictory", "order_result_unavailable",
     "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
     "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",

@@ -1,7 +1,7 @@
 # KTradeLink 사용 가이드
 
 내 Python 코드에서 KTradeLink로 시세를 읽고 모의 주문을 내는 방법을 처음부터 순서대로 설명합니다.
-15장과 16장을 뺀 예제는 모두 **키움증권 모의투자** 기준입니다.
+15장부터 17장까지를 뺀 예제는 모두 **키움증권 모의투자** 기준입니다.
 
 - [1. 지금 할 수 있는 것](#1-지금-할-수-있는-것)
 - [2. 설치](#2-설치)
@@ -19,16 +19,18 @@
 - [14. 모의 주문](#14-모의-주문)
 - [15. 메리츠 실전 시세](#15-메리츠-실전-시세)
 - [16. 메리츠 일봉과 실전 잔고](#16-메리츠-일봉과-실전-잔고)
+- [17. 키움 실전 잔고와 주문](#17-키움-실전-잔고와-주문)
 
 ## 1. 지금 할 수 있는 것
 
 아직 개발 초기 단계(pre-alpha)입니다. 시세 조회와 키움 모의 계좌의
 [잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌는
-[메리츠 잔고](#16-메리츠-일봉과-실전-잔고)만 읽을 수 있습니다. 실전 주문과 실시간 시세 연결은 없습니다.
+[메리츠 잔고](#16-메리츠-일봉과-실전-잔고)를 읽을 수 있고, 키움은 [잔고와 주문](#17-키움-실전-잔고와-주문)까지
+구현했지만 실제 계좌에서는 아직 확인하지 않았습니다. 실시간 시세 연결은 없습니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
-| 키움 `kiwoom` | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | 현재가, 호가, 일봉, 분봉, 종목 목록 |
+| 키움 `kiwoom` | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 |
 | 한국투자 `kis` | 현재가, 호가 | 현재가, 호가 |
 | LS `ls` | 없음 | 현재가 |
 | DB `db` | 없음 | 현재가, 호가 |
@@ -106,7 +108,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 | 선언 | 키를 읽는 폴더 | 할 수 있는 것 |
 | --- | --- | --- |
 | `kt.open_broker("kiwoom", "paper")` | `.ktradelink/kiwoom-paper` | 모의투자 시세, 잔고, 모의 주문 |
-| `kt.open_broker("kiwoom", "live")` | `.ktradelink/kiwoom-live` | 실전 시세만 |
+| `kt.open_broker("kiwoom", "live")` | `.ktradelink/kiwoom-live` | 실전 시세, 실전 잔고, [따로 허용한 실전 주문](#17-키움-실전-잔고와-주문) |
 | `kt.open_broker("meritz", "live")` | `.ktradelink/meritz-live` 또는 `.ktradelink/meritz` | 실전 시세, 실전 잔고 |
 
 - **모의(`"paper"`)와 실전(`"live"`)은 꼭 직접 적어야 합니다.** 기본값이 없고, 모의투자가 안 된다고
@@ -115,7 +117,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - 선언만으로는 아무것도 보내지 않습니다. 첫 조회 때 토큰을 자동으로 발급받고 유효한 동안 다시 씁니다.
   조회할 때마다 선언하지 말고 **한 번 열어서 계속** 쓰세요.
 - 이 선언은 실제 통신과, 아직 검증 중인 기능을 쓰는 것에 동의한다는 뜻입니다. 잔고 조회와 모의 주문은
-  `allow_account=True`, `allow_orders=True`를 따로 넣어야 합니다. 실전 주문은 없습니다.
+  `allow_account=True`, `allow_orders=True`를 따로 넣어야 합니다. 실전 주문은 하나를 더 넣어야 합니다.
 - `with`를 벗어나면 연결이 닫히고 메모리의 키와 토큰 참조를 버립니다.
 - 다른 폴더를 쓰려면 `key_dir="폴더 경로"`를 넣으세요.
 
@@ -335,7 +337,7 @@ KTradeLink는 이 숫자도 **받은 그대로** 돌려줍니다. 실제 거래�
 
 키움 **모의 계좌**의 돈과 보유 종목을 읽습니다. 실제 모의 서버에서 조회가 되는 것은 확인했지만,
 금액은 증권사 화면과 비교하지 않았고 보유 종목이 있는 계좌로는 시험하지 못했습니다.
-`allow_account=True`를 직접 넣어야 하고, 키움 실전 계좌는 막혀 있습니다.
+`allow_account=True`를 직접 넣어야 합니다. 실전 계좌는 [17장](#17-키움-실전-잔고와-주문)을 보세요.
 
 ```python
 import time
@@ -405,7 +407,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 ## 14. 모의 주문
 
 키움 **모의 계좌**에 주문을 냅니다. 아직 실제 모의 서버에서 확인하지 않은 기능입니다.
-`allow_account=True`와 `allow_orders=True`를 둘 다 넣어야 하고, 실전 주문은 막혀 있습니다.
+`allow_account=True`와 `allow_orders=True`를 둘 다 넣어야 합니다. 이 설정만으로는 실전 주문이 나가지 않습니다.
 
 아래 예제는 가장 높은 매수 호가에 1주를 주문하고, 남아 있으면 취소합니다.
 
@@ -569,6 +571,42 @@ with kt.open_broker("meritz", "live", allow_account=True) as broker:
 - 메리츠는 팔 수 있는 수량을 알려 주지 않습니다. `sellable_quantity`는 항상 `None`입니다.
 - **해외 주식은 결과에 없습니다.** 가격이 원화가 아니라서 뺍니다. 해외 주식만 있으면 빈 목록이 나옵니다.
 - 나머지 규칙은 [키움 모의 잔고](#12-모의-계좌-잔고)와 같습니다.
+
+## 17. 키움 실전 잔고와 주문
+
+**실제 계좌이고, 주문하면 진짜 돈이 움직입니다.** 아직 실제 계좌에서 확인하지 않은 기능입니다.
+모의투자에서 같은 코드를 충분히 시험한 뒤에 쓰세요.
+
+**실전용** 키 두 개를 `.ktradelink/kiwoom-live` 폴더에 [3장](#3-키-준비)과 같은 이름으로 넣습니다.
+
+```python
+import time
+
+import ktradelink as kt
+
+with kt.open_broker("kiwoom", "live", account="1234", allow_account=True) as broker:
+    cash = broker.fetch_balance()
+    print("예수금", cash.deposit, "주문가능", cash.orderable_amount)
+
+    time.sleep(0.5)
+    for position in broker.fetch_positions():
+        print(position.symbol, position.name, position.quantity, "주")
+```
+
+값을 읽는 규칙은 [모의 계좌 잔고](#12-모의-계좌-잔고)와 같습니다.
+
+실전 주문은 선언에 `allow_live_orders=True`까지 넣어야 나갑니다. 주문하는 코드는 [모의 주문](#14-모의-주문)과 같습니다.
+
+```text
+kt.open_broker("kiwoom", "live", account="1234",
+               allow_account=True, allow_orders=True, allow_live_orders=True)
+```
+
+- **모의 코드에서 `"paper"`를 `"live"`로 바꾸기만 하면 주문되지 않습니다.** `live_orders_not_acknowledged`를 내고 멈춥니다.
+- `allow_live_orders=True`는 모의투자에 넣어도 오류입니다. 실전에서만, 필요할 때만 넣으세요.
+- **주문 금액, 수량, 횟수, 손실 한도는 KTradeLink가 막아 주지 않습니다.** 내 코드에서 직접 제한하세요.
+- 현금이 없어도 보유 주식을 파는 주문은 체결될 수 있습니다.
+- `OrderOutcomeUnknown`이 나오면 다시 보내지 말고 미체결, 체결과 증권사 화면을 먼저 확인하세요.
 
 ## 더 보기
 

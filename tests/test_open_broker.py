@@ -64,15 +64,17 @@ def test_each_environment_reads_only_its_own_folder(home, environment):
     assert broker.closed
 
 
-@pytest.mark.parametrize("flags,reason", [
-    ({"allow_account": True}, "account_route_not_enabled"),
-    ({"allow_account": True, "allow_orders": True}, "account_route_not_enabled"),
-    ({"allow_orders": True}, "order_route_not_enabled"),
-])
-def test_kiwoom_live_offers_quotes_only(home, flags, reason):
+def test_changing_only_the_environment_never_opens_live_orders(home):
     keys(home / "kiwoom-live")
-    with pytest.raises(kt.UnsupportedCapability, match=reason):
+    keys(home / "kiwoom-paper")
+    flags = {"allow_account": True, "allow_orders": True}
+    kt.open_broker("kiwoom", "paper", **flags).close()
+    with pytest.raises(kt.InvalidParameter, match="live_orders_not_acknowledged"):
         kt.open_broker("kiwoom", "live", **flags)
+    flags["allow_live_orders"] = True
+    kt.open_broker("kiwoom", "live", **flags).close()
+    with pytest.raises(kt.InvalidParameter, match="live_orders_opt_in_without_live_orders"):
+        kt.open_broker("kiwoom", "paper", **flags)
 
 
 def test_account_and_orders_stay_separate_opt_ins(home):

@@ -303,15 +303,17 @@ def test_orders_need_their_own_opt_in(action, https):
     closed = client()
     closed.close()
     assert type(failure(send, closed, action)) is kt.ClientClosed
-    for session in (client("kiwoom", "live", account=False, orders=False),
-                    client("ls", "live", account=False, orders=False)):
-        assert failure(send, session, action).reason == "order_route_not_enabled"
+    for account in (True, False):
+        session = client("kiwoom", "live", account=account, orders=False)
+        assert failure(send, session, action).reason == "order_access_not_enabled"
+    session = client("ls", "live", account=False, orders=False)
+    assert failure(send, session, action).reason == "order_route_not_enabled"
     https.assert_not_called()
 
 
 @pytest.mark.parametrize("broker,environment", [
-    ("kiwoom", "live"), ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("toss", "live")])
-def test_live_and_other_brokers_cannot_enable_orders(broker, environment, https):
+    ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("toss", "live"), ("meritz", "live")])
+def test_other_brokers_cannot_enable_orders(broker, environment, https):
     for account in (True, False):
         with pytest.raises(kt.UnsupportedCapability):
             client(broker, environment, account=account)
@@ -321,6 +323,75 @@ def test_live_and_other_brokers_cannot_enable_orders(broker, environment, https)
         client(account=False)
     with pytest.raises(kt.InvalidParameter):
         client(orders=1)
+    https.assert_not_called()
+
+
+LIVE = {"environment": "live", "allow_live_orders": True}
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+def test_live_orders_are_written_once_to_the_live_server(action, https):
+    _, _, _, api_id, body = ORDERS[action]
+    answer = ACCEPTED if action in ("buy", "sell") else CHANGED
+    https.side_effect = [token(), conn := reply(answer, api_id)]
+    receipt = send(client(**LIVE), action)
+    assert sent(conn) == (("POST", "/api/dostk/ordr"), api_id, body)
+    assert [call.args[0] for call in https.call_args_list] == ["api.kiwoom.com"] * 2
+    assert (receipt.environment, receipt.order_id) == ("live", answer["ord_no"])
+
+
+@pytest.mark.parametrize("data,options,cls", [
+    ({"return_code": 20, "return_msg": MESSAGE}, {}, kt.BrokerRejected),
+    (OK, {}, UNKNOWN), (ACCEPTED, {"status": 500}, UNKNOWN), (b"", {}, UNKNOWN),
+])
+def test_a_live_order_is_never_repeated(data, options, cls, https):
+    https.side_effect = [token(), conn := reply(data, "kt10000", **options)]
+    assert type(failure(send, client(**LIVE), "buy")) is cls
+    conn.request.assert_called_once()
+    assert https.call_count == 2
+
+
+@pytest.mark.parametrize("orders,options,reason", [
+    (True, {"environment": "live"}, "live_orders_not_acknowledged"),
+    (True, {"environment": "live", "allow_live_orders": 1}, "flags_must_be_bool"),
+    (False, LIVE, "live_orders_opt_in_without_live_orders"),
+    (True, {"allow_live_orders": True}, "live_orders_opt_in_without_live_orders"),
+    (False, {"allow_live_orders": True}, "live_orders_opt_in_without_live_orders"),
+])
+def test_live_orders_need_an_exact_declaration(orders, options, reason, https):
+    error = failure(client, orders=orders, **options)
+    assert (type(error), error.reason) == (kt.InvalidParameter, reason)
+    with pytest.raises(kt.InvalidParameter, match="orders_require_account_access"):
+        client(account=False, **LIVE)
+    https.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["fetch_open_orders", "fetch_fills"])
+def test_live_order_lookups_use_the_live_server(method, https):
+    api_id, field, row = (("ka10075", "oso", OPEN) if method == "fetch_open_orders"
+                          else ("ka10076", "cntr", FILL))
+    https.side_effect = [token(), reply({**OK, field: [row]}, api_id)]
+    result, = getattr(client(environment="live", orders=False), method)()
+    assert result.environment == "live"
+    assert {call.args[0] for call in https.call_args_list} == {"api.kiwoom.com"}
+
+
+def test_engines_pass_the_live_declaration_on(https):
+    options = dict(credentials=kt.Credentials(KEY, SECRET), allow_network=True,
+                   accept_unverified=True, allow_account=True, allow_orders=True)
+    with BrokerEngine(environment="live") as engine:
+        with pytest.raises(kt.InvalidParameter, match="live_orders_not_acknowledged"):
+            engine.add_broker("kiwoom", **options)
+        assert engine.brokers == ()
+        engine.add_broker("kiwoom", allow_live_orders=True, **options)
+
+    async def register():
+        async with AsyncBrokerEngine(environment="live") as engine:
+            with pytest.raises(kt.InvalidParameter, match="live_orders_not_acknowledged"):
+                engine.add_broker("kiwoom", **options)
+            engine.add_broker("kiwoom", allow_live_orders=True, **options)
+
+    asyncio.run(register())
     https.assert_not_called()
 
 

@@ -7,9 +7,9 @@ boards and Toss adds explicit composite depth.
 Tests use synthetic inputs and mocked HTTPS. The separate simulation module
 replays local data with no credential or network path.
 Few gateway reads have been checked, see the documentation.
-Network access is off by default. A Kiwoom paper or Meritz live account can be
-read, and Kiwoom paper orders sent, after separate opt-ins. There are no live
-order or streaming operations.
+Network access is off by default. A Kiwoom or Meritz account can be read,
+and Kiwoom orders sent, after separate opt-ins. Live orders need one more.
+There are no streaming operations.
 """
 
 from ktradelink._open import load_credentials, open_broker
