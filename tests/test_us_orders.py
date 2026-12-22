@@ -230,6 +230,21 @@ def test_transport_rebuilds_every_order(change, https):
 # --- account reads
 
 
+@pytest.mark.parametrize(("text", "value"), [("-.0346", "-0.0346"), (".9900", "0.99"), ("+.5", "0.5"), ("-.0000", "0")])
+def test_an_amount_below_one_dollar_may_have_no_leading_zero(text, value, https):
+    https.side_effect = [token(), rows("fetch_positions", {**HELD, "pl_amt": text})]
+    with client() as session:
+        assert session.fetch_positions(venue="US")[0].profit == Decimal(value)
+
+
+@pytest.mark.parametrize("text", [".", "-", "-.", "5.", "1..5", " .5", ".5 ", ".123456789", "1,000.5", "1e3"])
+def test_other_number_texts_are_still_refused(text, https):
+    https.side_effect = [token(), rows("fetch_positions", {**HELD, "pl_amt": text})]
+    with client() as session:
+        error = failure(session.fetch_positions, venue="US")
+    assert type(error) is kt.ResponseSchemaError and error.detail == "pl_amt: InvalidNumber"
+
+
 @pytest.mark.parametrize("method", READS)
 def test_reads_use_the_published_request(method, https):
     api_id, body, row = READS[method]

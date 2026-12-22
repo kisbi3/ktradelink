@@ -38,7 +38,8 @@ _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
 _SIDES: dict[str | None, Literal["buy", "sell"]] = {"매수": "buy", "매도": "sell"}
 AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[Fill, ...]
-_NUMBER = re.compile(r"[+-]?[0-9]{1,18}(?:\.[0-9]{1,8})?")
+# Kiwoom leaves out the zero before the point in some US amounts, as in "-.0346".
+_NUMBER = re.compile(r"[+-]?(?:[0-9]{1,18}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
 _WHOLE = re.compile(r"[+-]?[0-9]{1,18}")
 _CODE = re.compile(r"[A-Z]?([0-9A-Z]{6})")
 
