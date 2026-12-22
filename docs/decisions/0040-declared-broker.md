@@ -28,6 +28,12 @@ broker.fetch_ticker("005930")
   read only in these two calls, only from the documented folder or `key_dir`, never from the
   environment. Meritz has no paper environment, so `~/.ktradelink/meritz` is accepted too. If both
   Meritz folders exist, the call stops.
+- **Loaded keys stay with their declaration.** `load_credentials("kiwoom", "live")` returns an object that
+  `connect()` and `BrokerEngine` refuse for any other broker or environment, before any request. A
+  `Credentials` object that the caller builds has no such record and works as before.
+- **The key folder must not be a link.** A symbolic link, or a Windows junction or other reparse
+  point, could make the live folder return paper keys. The default folders and `key_dir` are both
+  checked, before listing and again after reading. Links higher in the path are followed.
 - **Selecting an account.** `account` is matched against the end of the account number in the file
   names. No match, several matches, a missing half, a duplicate, a link or a file replaced between
   check and read stops the call. Errors carry a fixed reason, never a path, file name or number.

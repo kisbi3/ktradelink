@@ -127,10 +127,12 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 | --- | --- |
 | `key_folder_unavailable` | 폴더 이름과 위치 |
 | `key_folder_ambiguous` | 메리츠 폴더가 두 개인지 |
+| `key_folder_unsafe` | 바로 가기나 링크가 아니라 직접 만든 폴더인지 |
 | `key_account_not_selected` | 끝자리에 맞는 계좌가 하나뿐인지. 둘 이상이면 숫자를 더 길게 넣습니다 |
 | `key_pair_missing` | `_appkey.txt`와 `_secretkey.txt`가 하나씩 있는지 |
 | `key_file_unsafe` | 바로 가기나 링크가 아니라 직접 옮겨 넣은 파일인지 |
 | `key_file_unreadable` | 파일이 비어 있거나 키가 아닌 내용이 있는지 |
+| `credentials_for_another_connection` | `load_credentials`에 적은 증권사와 환경이 연결할 때와 같은지 |
 
 ## 5. 현재가
 

@@ -1,5 +1,6 @@
 """Declared connections with synthetic key files. Nothing here reaches a network."""
 
+import os
 import subprocess
 import sys
 import traceback
@@ -10,6 +11,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink.diagnostics import diagnose, recovery_hint
+from ktradelink.engine import BrokerEngine
 from tests.test_meritz_wire import DEVICE
 
 
@@ -169,6 +171,10 @@ def _write(kind, data):
     (_write("appkey", b""), "key_file_unreadable"), (_write("secretkey", b"two words"), "key_file_unreadable"),
     (_write("secretkey", b"K" * 4097), "key_file_unreadable"), (_write("appkey", b"K" * 9000), "key_file_unreadable"),
     (_write("appkey", b"\xffKEY"), "key_file_unreadable"),
+    # A bounded read must not hide what follows the bound behind trimmed spaces.
+    (_write("appkey", b"K" * 4096 + b" " * 4096 + b"X"), "key_file_unreadable"),
+    (_write("secretkey", b"K" * 4096 + b" " * 4096 + b"X"), "key_file_unreadable"),
+    (_write("secretkey", b"K" + b" " * 8192), "key_file_unreadable"),
 ])
 def test_refusal_names_no_path_or_account(home, change, reason):
     keys(home / "kiwoom-paper")
@@ -197,3 +203,62 @@ def test_import_and_connect_read_no_file_and_no_address(home, monkeypatch):
             "def no(*a, **k): raise SystemExit('lookup')\n"
             "uuid.getnode = no; pathlib.Path.home = no\nimport ktradelink")
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_a_file_at_the_size_limit_is_accepted(home):
+    keys(home / "kiwoom-paper")
+    _write("appkey", b"K" * 4096 + b" " * 4096)(home / "kiwoom-paper")
+    assert pair(kt.load_credentials("kiwoom", "paper"))[0] == "K" * 4096
+
+
+@pytest.mark.parametrize("loaded,target", [
+    (("kiwoom", "live"), ("kiwoom", "paper")), (("kiwoom", "paper"), ("kiwoom", "live")),
+    (("kiwoom", "live"), ("ls", "live")), (("kiwoom", "live"), ("toss", "live")),
+    (("kiwoom", "live"), ("meritz", "live")), (("meritz", "live"), ("kiwoom", "live")),
+])
+def test_loaded_keys_work_only_where_they_were_declared(home, device, loaded, target):
+    keys(home / "-".join(loaded))
+    credentials = kt.load_credentials(*loaded)
+    options = {"credentials": credentials, "allow_network": True, "accept_unverified": True}
+    with pytest.raises(kt.InvalidParameter, match="credentials_for_another_connection"):
+        kt.connect(target[0], environment=target[1], **options)
+    with BrokerEngine(environment=target[1]) as engine:
+        with pytest.raises(kt.InvalidParameter, match="credentials_for_another_connection"):
+            engine.add_broker(target[0], **options)
+    kt.connect(loaded[0], environment=loaded[1], **options).close()
+    with BrokerEngine(environment=loaded[1]) as engine:
+        engine.add_broker(loaded[0], **options)
+
+
+def link_folder(link, target):
+    """A Windows junction needs no privilege, unlike a symbolic link there."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_linked_key_folder_is_refused(home, named):
+    keys(home / "kiwoom-paper")
+    link = home / "kiwoom-live"
+    link_folder(link, home / "kiwoom-paper")
+    with pytest.raises(kt.InvalidParameter, match="key_folder_unsafe") as refused:
+        kt.open_broker("kiwoom", "live", key_dir=link if named else None)
+    assert recovery_hint(diagnose(refused.value)) == "check_key_files"
+    kt.open_broker("kiwoom", "paper").close()
+
+
+def test_a_key_folder_replaced_while_reading_is_refused(home, monkeypatch):
+    keys(home / "kiwoom-live", mark="LIVE")
+    keys(home / "kiwoom-paper", mark="PAPER")
+    listing = Path.iterdir
+
+    def swap(folder):
+        folder.rename(home / "moved")
+        (home / "kiwoom-paper").rename(folder)
+        return listing(folder)
+    monkeypatch.setattr(Path, "iterdir", swap)
+    with pytest.raises(kt.InvalidParameter, match="key_folder_unsafe"):
+        kt.load_credentials("kiwoom", "live")

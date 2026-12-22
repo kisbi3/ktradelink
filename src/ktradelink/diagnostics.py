@@ -38,6 +38,7 @@ _REASONS = (
     "token_rejected_by_broker", "token_response_not_received_by_transport",
     "token_expiry_timezone_not_supplied", "caller_acknowledgement_not_supplied",
     "key_folder_unavailable", "key_folder_ambiguous", "key_account_not_selected", "key_pair_missing",
+    "key_folder_unsafe", "credentials_for_another_connection",
     "key_file_unsafe", "key_file_unreadable", "invalid_account_ending", "invalid_key_folder",
     "meritz_device_not_found",
     "listing_required", "listing_venue_required", "venue_not_supported", "broker_not_registered",
@@ -139,6 +140,8 @@ _ACTIONS = {
     "key_folder_ambiguous": "check_key_files",
     "key_account_not_selected": "check_key_files",
     "key_pair_missing": "check_key_files",
+    "key_folder_unsafe": "check_key_files",
+    "credentials_for_another_connection": "check_key_files",
     "key_file_unsafe": "check_key_files",
     "key_file_unreadable": "check_key_files",
 }

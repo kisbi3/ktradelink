@@ -29,10 +29,16 @@ _KEY = re.compile(r"[!-~]{1,4096}")
 _MAX_BYTES = 8192
 
 
+def _linked(info: os.stat_result) -> bool:
+    """A symbolic link, or on Windows a junction or another reparse point."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _plain(info: os.stat_result) -> bool:
     """A regular file with one name. A link could supply another account's key."""
     return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_ino != 0
-            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and not _linked(info))
 
 
 def _read_pair(app_path: Path, secret_path: Path) -> list[str] | str:
@@ -45,15 +51,22 @@ def _read_pair(app_path: Path, secret_path: Path) -> list[str] | str:
             opened = os.fstat(file.fileno())
             if not _plain(opened) or not os.path.samestat(before, opened):
                 return "key_file_unsafe"
-        keys = [file.read(_MAX_BYTES).decode("utf-8-sig").strip() for file in (app, secret)]
+        raw = [file.read(_MAX_BYTES + 1) for file in (app, secret)]
+    if any(len(data) > _MAX_BYTES for data in raw):
+        return "key_file_unreadable"
+    keys = [data.decode("utf-8-sig").strip() for data in raw]
     return keys if all(_KEY.fullmatch(key) for key in keys) else "key_file_unreadable"
 
 
 def _find_pair(folders: list[Path], account: str) -> list[str] | str:
     try:
-        present = [folder for folder in folders if folder.is_dir()]
+        # A linked folder could supply another environment's keys.
+        present = [folder for folder in folders if folder.is_dir() or folder.is_symlink()]
         if len(present) != 1:
             return "key_folder_ambiguous" if present else "key_folder_unavailable"
+        before = present[0].lstat()
+        if _linked(before):
+            return "key_folder_unsafe"
         accounts: dict[str, list[tuple[str, Path]]] = {}
         for path in present[0].iterdir():
             if match := _KEY_FILE.fullmatch(path.name):
@@ -65,7 +78,11 @@ def _find_pair(folders: list[Path], account: str) -> list[str] | str:
         files = dict(found[0])
         if len(found[0]) != 2 or len(files) != 2:
             return "key_pair_missing"
-        return _read_pair(files["appkey"], files["secretkey"])
+        pair = _read_pair(files["appkey"], files["secretkey"])
+        after = present[0].lstat()
+        if _linked(after) or not os.path.samestat(before, after):
+            return "key_folder_unsafe"
+        return pair
     except (OSError, RuntimeError, ValueError):
         return "key_file_unreadable"
 
@@ -89,6 +106,8 @@ def load_credentials(
       when the folder holds one account. Anything ambiguous is refused.
     - Meritz requires the caller's MAC address on every request. Only for
       ``"meritz"``, this call looks up this computer's address and adds it.
+    - The result works only with this broker and environment. ``connect()``
+      refuses it for any other.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -118,7 +137,9 @@ def load_credentials(
     device = _this_device() if broker == "meritz" else None
     if broker == "meritz" and device is None:
         raise UnsupportedCapability("meritz_device_not_found")
-    return Credentials(*pair, meritz_mac_address=device, meritz_client_name=meritz_client_name)
+    credentials = Credentials(*pair, meritz_mac_address=device, meritz_client_name=meritz_client_name)
+    credentials._declared = (broker, environment)
+    return credentials
 
 
 def open_broker(

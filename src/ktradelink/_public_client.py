@@ -287,7 +287,7 @@ class Credentials:
     Without it a generic Python name is sent.
     """
 
-    __slots__ = ("_pair",)
+    __slots__ = ("_pair", "_declared")
 
     def __init__(self, app_key: str, app_secret: str, *,
                  meritz_mac_address: str | None = None,
@@ -302,6 +302,8 @@ class Credentials:
         if pair is None:  # raised outside the handler: no chained context
             raise InvalidParameter("invalid_credentials")
         self._pair = pair
+        # (broker, environment) when load_credentials() read the keys, else None.
+        self._declared: tuple[str, str] | None = None
 
     def __repr__(self) -> str:
         return "Credentials(<redacted>)"
@@ -1370,6 +1372,8 @@ def connect(
         raise UnsupportedCapability("broker_or_environment_not_enabled")
     if type(credentials) is not Credentials:
         raise InvalidParameter("credentials_required")
+    if credentials._declared not in (None, (broker, environment)):
+        raise InvalidParameter("credentials_for_another_connection")
     if (type(allow_network) is not bool or type(accept_unverified) is not bool
             or type(db_production_key_acknowledged) is not bool
             or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool
