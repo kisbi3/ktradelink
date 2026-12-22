@@ -48,8 +48,9 @@ published and have not been seen here.
   failure. An expired token reported that way would have been kept.
 - The FAQ defines `EGW00201` as exceeding the calls per second. It now maps to
   `RateLimitExceeded` along with `EGW00200`.
-- The FAQ states 20 REST calls per second in total. The MCP catalogue gives 20 for each quote,
-  the pinned OpenAPI file 10 for the ticker. The optional local pacing stays at 100 ms per read.
+- Published limits differ. The [common specification](https://openapi.imeritz.com/apiservice/common)
+  gives 10 REST calls per second for one app key, all calls and PCs combined. The FAQ says 20 in
+  total, the MCP catalogue 20 for each quote, and the pinned OpenAPI file 10 for the ticker. The optional local pacing stays at 100 ms per read.
 - `detail` shows a code of the forms seen in publisher material: three capitals and five
   digits, or four to five digits. Messages are never kept.
 

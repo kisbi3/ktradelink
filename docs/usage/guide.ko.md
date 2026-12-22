@@ -514,15 +514,19 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요청뿐입니다. 계좌 조회와 주문은 없습니다.
 다만 같은 키로 다른 프로그램은 실제 주문을 낼 수 있으니 특히 조심해서 보관하세요.
 
-사용자 폴더의 `.ktradelink/meritz-live`에 다음 세 파일을 만들고 한 줄씩 적으세요.
+사용자 폴더에 `.ktradelink/meritz-live` 폴더를 만들고, [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서
+발급받은 키를 키움과 같은 이름으로 넣으세요. 이 예제는 계좌 하나만 읽으므로 한 쌍만 두어야 합니다.
 메신저나 채팅으로 보내지 말고 저장소 폴더에도 넣지 마세요.
 
-- `appkey.txt`, `secretkey.txt`: [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서 발급받은 App Key와 App Secret
-- `mac.txt`: 이 PC의 MAC 주소. Windows에서는 PowerShell에서 `getmac`을 실행하면 `물리적 주소`로 나옵니다.
-  메리츠가 모든 조회에 요구하는 값이고 메리츠 서버로 전송됩니다. KTradeLink는 이 값을 스스로 찾지 않습니다.
+- `<계좌번호>_appkey.txt`: App Key
+- `<계좌번호>_secretkey.txt`: App Secret
+
+메리츠는 모든 조회에 이 PC의 MAC 주소(랜카드 고유번호)를 요구합니다. 예제가 Python 표준 기능으로 찾아
+넣으므로 따로 준비할 것은 없습니다. 이 값은 메리츠 서버로 전송되고 화면에는 나오지 않습니다.
 
 ```python
 import time
+import uuid
 from pathlib import Path
 
 import ktradelink as kt
@@ -531,17 +535,28 @@ from ktradelink.engine import BrokerEngine
 FOLDER = Path.home() / ".ktradelink" / "meritz-live"
 
 
-def load_meritz():
+def this_pc():
+    """이 PC의 MAC 주소입니다. 찾지 못하면 uuid가 임의의 값을 만들므로 쓰지 않습니다."""
+    node = uuid.getnode()
+    return None if node >> 40 & 1 else f"{node:012X}"
+
+
+def load_meritz(mac):
+    """같은 계좌의 App Key와 App Secret이 정확히 한 쌍일 때만 읽습니다."""
     try:
-        app, secret, mac = ((FOLDER / name).read_text(encoding="utf-8-sig").strip()
-                            for name in ("appkey.txt", "secretkey.txt", "mac.txt"))
-        mac = mac.replace("-", "").replace(":", "").upper()
-        return kt.Credentials(app, secret, meritz_mac_address=mac)
+        (app,), (secret,) = (list(FOLDER.glob(f"*_{kind}.txt")) for kind in ("appkey", "secretkey"))
+        if app.name.rsplit("_", 1)[0] != secret.name.rsplit("_", 1)[0]:
+            return None
+        keys = [path.read_text(encoding="utf-8-sig").strip() for path in (app, secret)]
+        return kt.Credentials(*keys, meritz_mac_address=mac)
     except (OSError, ValueError, kt.InvalidParameter):
         return None
 
 
-credentials = load_meritz()
+mac = this_pc()
+if mac is None:
+    raise SystemExit("이 PC의 MAC 주소를 찾지 못했습니다. 아무것도 보내지 않았습니다.")
+credentials = load_meritz(mac)
 if credentials is None:
     raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
 

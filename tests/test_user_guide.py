@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -168,15 +169,16 @@ def test_guide_has_only_the_tested_examples():
     assert len(BLOCKS) == 11
 
 
-MERITZ = {"appkey.txt": "TEST_KEY\n", "secretkey.txt": "TEST_SECRET\n", "mac.txt": "00-00-00-00-00-00\n"}
+MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
 
 
-def _meritz(monkeypatch, tmp_path, files, *answers):
+def _meritz(monkeypatch, tmp_path, files, *answers, node=int(DEVICE, 16)):
     folder = tmp_path / ".ktradelink/meritz-live"
     folder.mkdir(parents=True)
     for name, text in files.items():
         (folder / name).write_text(text, encoding="utf-8")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(uuid, "getnode", lambda: node)
     factory = serve(monkeypatch, *answers)
     exec(compile(BLOCKS[10], "guide block 10", "exec"), {"__name__": "__main__"})
     return factory
@@ -202,13 +204,20 @@ def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("change", [
-    {"mac.txt": None}, {"mac.txt": "00-00"}, {"appkey.txt": ""}, {"secretkey.txt": None},
+    {"555501234_appkey.txt": None}, {"555501234_secretkey.txt": None}, {"555501234_appkey.txt": ""},
+    {"555509999_appkey.txt": "OTHER"}, {"555509999_secretkey.txt": "OTHER"},
+    {"555501234_secretkey.txt": None, "555509999_secretkey.txt": "OTHER"},
 ])
 def test_meritz_example_stops_without_keys(monkeypatch, tmp_path, change):
     files = {name: text for name, text in (MERITZ | change).items() if text is not None}
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(SystemExit, match="키 파일") as stopped:
         _meritz(monkeypatch, tmp_path, files)
     assert stopped.value.__cause__ is stopped.value.__context__ is None
+
+
+def test_meritz_example_never_sends_an_invented_device(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="MAC"):
+        _meritz(monkeypatch, tmp_path, MERITZ, node=1 << 40)
 
 
 @pytest.mark.parametrize("index,expected", [
