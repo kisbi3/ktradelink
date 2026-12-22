@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Topic branches are checked by their pull request, so a push alone runs only on main.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
