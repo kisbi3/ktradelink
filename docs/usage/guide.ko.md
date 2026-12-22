@@ -37,7 +37,7 @@
 
 표는 코드가 구현된 범위입니다. 실제 서버에서 확인한 것은
 [키움 모의투자 조회 일부](../brokers/kiwoom-paper-reads-2026-12-22.md)와
-[메리츠 현재가와 호가 한 번](../brokers/meritz-reads-2026-12-22.md#first-live-quotes)뿐입니다.
+[메리츠 조회 일부](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes)뿐입니다.
 나머지는 공식 자료와 가짜 응답으로만 검사했습니다.
 
 ## 2. 설치
@@ -572,7 +572,10 @@ with open_meritz() as engine:
         print("현재가", ticker.last, "시가", ticker.open, "고가", ticker.high, "저가", ticker.low)
         time.sleep(0.5)    # 바로 이어서 부르면 호출 간격 제한에 걸립니다.
         book = engine.fetch_order_book("meritz", "005930")
-        print("매도", book.asks[0].price, "매수", book.bids[0].price)
+        if book.asks and book.bids:
+            print("매도", book.asks[0].price, "매수", book.bids[0].price)
+        else:
+            print("지금은 한쪽이나 양쪽 호가가 비어 있습니다.")
     except kt.KTradeLinkError as error:
         print("실패", error.stage, error.reason, error.detail)
 ```
@@ -585,13 +588,15 @@ with open_meritz() as engine:
 - 실패하면 `rsp_cd: IGW50024`처럼 메리츠 오류 코드가 함께 나옵니다. 메리츠 안내문은 출력하지 않습니다.
 - `broker_answered_with_web_page`는 메리츠가 토큰 발급이나 조회 요청에 웹 페이지로 응답했다는 뜻입니다. 차단이나 점검 안내일 수 있으니
   반복해서 호출하지 말고 메리츠 공지를 확인하세요.
-- 호가 10단계 중 하나라도 비어 있으면 지금은 오류로 처리합니다. 상한가나 하한가인 종목이 그럴 수 있습니다.
+- 호가가 비어 있으면 `asks`나 `bids`가 빈 목록입니다. 2026년 12월 22일 밤에 ETF 두 종목이 그랬습니다.
+  값을 쓰기 전에 예제처럼 먼저 확인하세요.
 - 장이 끝난 뒤의 `last`와 `low`는 정규장 종가, 저가와 다를 수 있습니다. [5장](#5-현재가)을 보세요.
 - 분봉은 없습니다. 메리츠가 날짜 없이 시각만 보내기 때문입니다.
 
 ## 16. 메리츠 일봉과 실전 잔고
 
-**실제 계좌의 돈과 보유 종목**을 읽는 예제입니다. 아직 실제 서버에서 확인하지 않은 기능입니다.
+**실제 계좌의 돈과 보유 종목**을 읽는 예제입니다. 2026년 12월 22일에 조회가 되는 것은 확인했지만,
+금액을 증권사 화면과 비교하지는 않았습니다.
 `allow_account=True`를 넣어야 잔고를 읽습니다. 일봉만 필요하면 빼세요.
 
 ```python
@@ -631,8 +636,10 @@ with open_meritz(allow_account=True) as engine:
 ```
 
 **일봉**
-- `session="extended"`를 꼭 넣어야 합니다. 메리츠의 KRX 일봉에는 정규장이 끝난 뒤의 거래도 들어 있어
-  **정규장 종가와 다를 수 있기** 때문입니다. 정규장 일봉이 필요하면 [키움 일봉](#7-일봉)을 쓰세요.
+- `session="extended"`를 꼭 넣어야 합니다. 메리츠의 KRX 일봉에는 정규장이 끝난 뒤의 거래도 들어 있기 때문입니다.
+- **오늘 봉의 종가와 저가는 정규장 값과 다를 수 있습니다.** 2026년 12월 22일 밤에 5개 종목을 키움과 비교했더니
+  지난 날짜의 가격은 모두 같았고, 오늘 봉만 3개 종목이 달랐습니다. 언제 정규장 값으로 바뀌는지는 아직 모릅니다.
+- **거래량은 지난 날짜도 정규장보다 많은 날이 대부분입니다.** 정규장 거래량이 필요하면 [키움 일봉](#7-일봉)을 쓰세요.
 - 한 번에 최대 1년까지입니다. 필요한 날짜가 빠졌으면 일부만 주지 않고 `IncompleteMarketData`를 냅니다.
 - 메리츠는 일봉 응답에 종목코드를 넣지 않습니다. 그래서 다른 종목의 값인지 대조하지 못합니다.
 

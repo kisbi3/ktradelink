@@ -48,7 +48,8 @@ order lookups and overseas holdings.
 
 ## Unverified
 
-None of the three requests has been sent. Unknown: the status of an empty account, how an empty
-holdings list looks, whether the daily `rsp_cd` is damaged as the publisher says, and which venues
-the trades after the regular session come from. The daily response has no symbol, so a wrong
-instrument could not be detected.
+All three requests were [answered live](../brokers/meritz-reads-2026-12-22.md#first-live-daily-and-account-reads)
+after this decision. Unknown: whether amounts equal the broker's own screen, the format of a real
+holding row, when the current day's close becomes the regular close, and which venues the trades
+after the regular session come from. The daily response has no symbol, so a wrong instrument could
+not be detected.

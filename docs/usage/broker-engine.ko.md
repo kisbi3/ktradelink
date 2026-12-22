@@ -27,7 +27,7 @@ python tools/paper_smoke.py --broker kis --book
 
 다음은 공식 자료와 합성 응답으로 확인한 조회 후보입니다. 실제 서버에서는
 [키움 모의투자 조회 몇 건](../brokers/kiwoom-paper-reads-2026-12-22.md)과
-[메리츠 현재가와 호가 한 번](../brokers/meritz-reads-2026-12-22.md#first-live-quotes)만 확인했습니다.
+[메리츠 조회 몇 건](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes)만 확인했습니다.
 다른 증권사와 계좌별 권한은 아직 검증하지 않았습니다.
 
 | 증권사 | 실전 설정에서 구현한 조회 | 공식 모의투자 설정에서 구현한 조회 |

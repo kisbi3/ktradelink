@@ -16,13 +16,13 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > [`fetch_minute_ohlcv`](docs/usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
 > evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md)
-> and [one Meritz live ticker and order book](docs/brokers/meritz-reads-2026-12-22.md#first-live-quotes).
+> and a few [Meritz live reads](docs/brokers/meritz-reads-2026-12-22.md#wider-live-quotes).
 > Everything else remains unverified. Network access is
 > off by default. Two more opt-ins enable reading a
 > [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) and sending it
 > [paper orders](docs/decisions/0035-kiwoom-paper-orders.md), or reading a
-> [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders and Meritz
-> account reads are tested with mocked HTTPS only. No live order or streaming operations exist.
+> [Meritz live account](docs/decisions/0038-meritz-daily-and-account-reads.md). Orders are
+> tested with mocked HTTPS only. No live order or streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.
