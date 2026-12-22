@@ -41,6 +41,17 @@ def test_device_input_is_an_exact_header_value(device):
 
 
 @pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss"])
+def test_cannot_forward_program_name_to_another_broker(broker):
+    ident = CredentialIdentity(broker, "live", "synthetic")
+    provider = InMemoryCredentialProvider()
+    provider.put(ident, CredentialPair("TEST+KEY", "TEST&SECRET", meritz_client_name="my-app"))
+    with pytest.raises(wire.TransportError, match="broker_wire_contract_not_verified"):
+        wire.build_token_request(ident, provider)
+    with pytest.raises(CredentialError):
+        CredentialPair("TEST", "TEST", meritz_client_name="my app")
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss"])
 def test_cannot_forward_device_to_another_broker(broker):
     ident, provider, _ = setup_wire(broker)
     with pytest.raises(wire.TransportError, match="broker_wire_contract_not_verified"):

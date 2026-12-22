@@ -21,7 +21,8 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
   A refusal names the field.
 - Send `accept: */*` and `user-agent: python-http-client/3` with every Meritz request. Without
   them the server answered HTTP 200 with a block page. Report such a page as
-  `broker_answered_with_web_page` and never retry it.
+  `broker_answered_with_web_page` and never retry it. A caller can set its own program name
+  with `Credentials(..., meritz_client_name="my-app/1.0")`. Only the default was checked live.
 - Refuse a token that comes with an `rsp_cd` other than `0000` or a `code` other than `0`,
   `200` or `0000`. The damaged-code rule above does not apply to tokens.
 

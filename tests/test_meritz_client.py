@@ -313,6 +313,34 @@ def test_refused_token_is_never_used_async(monkeypatch, ready, read):
     asyncio.run(main())
 
 
+def test_caller_can_name_the_program(monkeypatch, ready):
+    pytest.importorskip("_ktradelink_native")
+    token, quote = connection(data=body(TOKEN)), connection(data=body(QUOTE))
+    serve(monkeypatch, token, quote)
+    named = kt.Credentials("TEST_KEY", "TEST_SECRET", meritz_mac_address=DEVICE,
+                           meritz_client_name="my-app/1.0")
+    with kt.connect("meritz", environment="live", credentials=named, allow_network=True,
+                    accept_unverified=True) as c:
+        c.fetch_ticker("005930")
+    for call in (token.request.call_args, quote.request.call_args):
+        assert call.kwargs["headers"]["user-agent"] == "my-app/1.0"
+        assert call.kwargs["headers"]["accept"] == "*/*"
+
+
+@pytest.mark.parametrize("name", ["", " ", "my app", "/1.0", "app/", "a/b/c", "app\r\nx: y", "app\n",
+                                  "내앱", "a" * 65, "app/" + "1" * 33, "a@b.c", 1, True, b"app"])
+def test_program_name_is_one_plain_header_value(name):
+    with pytest.raises(kt.InvalidParameter, match="invalid_meritz_client_name"):
+        kt.Credentials("TEST_KEY", "TEST_SECRET", meritz_client_name=name)
+
+
+@pytest.mark.parametrize("broker", ["kis", "kiwoom", "ls", "db", "toss"])
+def test_program_name_is_only_for_meritz(broker):
+    named = kt.Credentials("TEST_KEY", "TEST_SECRET", meritz_client_name="my-app/1.0")
+    with pytest.raises(kt.InvalidParameter, match="client_name_only_for_meritz"):
+        kt.connect(broker, environment="live", credentials=named)
+
+
 @pytest.mark.parametrize("deadline", [None, 5000])
 @pytest.mark.parametrize("read", ["fetch_ticker", "fetch_order_book"])
 @pytest.mark.parametrize("stage", ["token", "quote"])

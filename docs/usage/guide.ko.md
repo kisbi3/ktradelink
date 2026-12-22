@@ -562,6 +562,10 @@ with BrokerEngine(environment="live") as engine:
         print("실패", error.stage, error.reason, error.detail)
 ```
 
+- 메리츠에는 접속하는 프로그램의 이름도 전송됩니다. 정하지 않으면 `python-http-client/3`이라는 일반적인 이름을 씁니다.
+  자기 프로그램 이름을 쓰려면 `kt.Credentials(*keys, meritz_mac_address=mac, meritz_client_name="my-app/1.0")`처럼
+  넣으세요. 영문자, 숫자, `.`, `_`, `-`만 쓸 수 있고, 뒤에 `/버전`을 붙일 수 있습니다. 이름이나 계좌번호 같은
+  개인 정보는 넣지 마세요. 실제로 토큰 발급을 확인한 것은 기본 이름뿐입니다.
 - 실패하면 `rsp_cd: IGW50024`처럼 메리츠 오류 코드가 함께 나옵니다. 메리츠 안내문은 출력하지 않습니다.
 - `broker_answered_with_web_page`는 메리츠가 시세 대신 웹 페이지를 보냈다는 뜻입니다. 차단이나 점검 안내일 수 있으니
   반복해서 호출하지 말고 메리츠 공지를 확인하세요.

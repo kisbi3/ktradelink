@@ -45,7 +45,8 @@ answer text, key or token was kept, and no quote has been sent.
 So the server answers a request without these headers with a block page, although the status is
 200. The publisher documents no such rule. Its [own client](https://github.com/meritz-securities/open-api-mcp/blob/f47c1e68acb4dbc079cffb4085ad2f6952b311e6/meritz/client.py#L21-L25)
 names itself. Which of the two headers is required was not tested, so the SDK sends both, on
-token and quote requests. The value names Python's HTTP client only, no user, host or project.
+token and quote requests. The default value names Python's HTTP client only, no user, host or
+project. A caller can set its own name with `meritz_client_name`, which was not tested live.
 Any answer that starts with `<` is now `broker_answered_with_web_page`, without its text.
 
 The accepted answer had `access_token`, `token_type` and `scope` as strings, `expires_in` as an

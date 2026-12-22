@@ -33,6 +33,7 @@ from ktradelink._credential_runtime import (
     CredentialPair,
     InMemoryCredentialProvider,
     InMemoryTokenCache,
+    valid_client_name,
 )
 from ktradelink._daily_history import (
     DailyContinuation,
@@ -266,14 +267,22 @@ class Credentials:
     The library never reads them from the environment, files or a keychain.
     ``repr``/``str`` are redacted and the object cannot be pickled or copied.
     Python memory stays introspectable: do not dump private attributes.
+
+    ``meritz_client_name`` is the program name Meritz sees, such as
+    ``my-app/1.0``. It is not secret, so never put personal data in it.
+    Without it a generic Python name is sent.
     """
 
     __slots__ = ("_pair",)
 
     def __init__(self, app_key: str, app_secret: str, *,
-                 meritz_mac_address: str | None = None):
+                 meritz_mac_address: str | None = None,
+                 meritz_client_name: str | None = None):
+        if meritz_client_name is not None and not valid_client_name(meritz_client_name):
+            raise InvalidParameter("invalid_meritz_client_name")
         try:
-            pair = CredentialPair(app_key, app_secret, meritz_mac_address=meritz_mac_address)
+            pair = CredentialPair(app_key, app_secret, meritz_mac_address=meritz_mac_address,
+                                  meritz_client_name=meritz_client_name)
         except CredentialError:
             pair = None
         if pair is None:  # raised outside the handler: no chained context
@@ -1296,6 +1305,7 @@ def connect(
       does not confirm. Other brokers reject it.
     - Meritz requires a caller-supplied ``Credentials(..., meritz_mac_address=...)``
       before network opt-in. No device information is collected by the SDK.
+      An optional ``meritz_client_name`` replaces the generic program name.
     - ``rate_limit=True`` enables local, non-blocking pacing per client.
     - Optional ``request_budget`` coordinates paced writes with other clients
       that explicitly use the same budget. Requires ``rate_limit=True``.
@@ -1334,6 +1344,8 @@ def connect(
         raise InvalidParameter("invalid_shared_request_budget")
     if credentials._pair.meritz_mac_address is not None and broker != "meritz":
         raise InvalidParameter("device_only_for_meritz")
+    if credentials._pair.meritz_client_name is not None and broker != "meritz":
+        raise InvalidParameter("client_name_only_for_meritz")
     if allow_network and broker == "meritz" and credentials._pair.meritz_mac_address is None:
         raise UnsupportedCapability("meritz_explicit_device_required")
     if broker != "db" and (db_production_key_acknowledged or db_no_prior_token_acknowledged):
