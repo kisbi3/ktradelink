@@ -27,6 +27,9 @@ from tests.test_public_fetch_ticker import QUOTE_BODIES, body, connection, serve
 from tests.test_us_equity import QUOTE as US_QUOTE
 from tests.test_us_equity import bars as us_bars
 from tests.test_us_equity import book as us_book
+from tests.test_us_equity_meritz import BAR as MERITZ_US_BAR
+from tests.test_us_equity_meritz import DATA as MERITZ_US
+from tests.test_us_equity_meritz import book as meritz_us_book
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
@@ -236,6 +239,21 @@ def test_meritz_daily_and_account_example(monkeypatch, tmp_path, capsys):
     assert lines[5:] == ["예수금 17534 D+2 12550", "주문가능 85341 출금가능 0",
                          "005930 가상전자 3 주", "  매입가 1000.50 평가손익 -310"]
     assert factory.call_count == 4
+
+
+def test_us_example_also_runs_on_meritz(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(clock, "datetime", FixedDatetime)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("guide", 0))
+    call = 'kt.open_broker("kiwoom", "paper", account="1234")'
+    assert BLOCKS[13].count(call) == 1 and 'kt.open_broker("meritz", "live")' in GUIDE.read_text(encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.BLOCKS",
+                        [block.replace(call, 'kt.open_broker("meritz", "live")') for block in BLOCKS])
+    bars = [{**MERITZ_US_BAR, "date": day} for day in ("20261221", "20261218", "20261127")]
+    _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
+            *(connection(data=body(answer(data))) for data in ({**MERITZ_US}, meritz_us_book(), bars)), block=13)
+    assert capsys.readouterr().out.splitlines() == [
+        "201.4700 USD", "101.5000 99.2500", "2026-12-18 201.0000 5", "2026-12-21 201.0000 5"]
 
 
 def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):

@@ -1,6 +1,6 @@
 # Kiwoom US quotes on the paper server · 2026-12-22
 
-Authorized market-data reads for [ADR 0042](../decisions/0042-kiwoom-us-quotes.md). One paper account,
+Authorized market-data reads for [ADR 0042](../decisions/0042-us-quotes.md). One paper account,
 origin `https://mockapi.kiwoom.com`, Windows, before the New York open. Prices, account details, keys
 and raw responses were not recorded. There was no account read and no order.
 
@@ -29,9 +29,10 @@ and raw responses were not recorded. There was no account read and no order.
 - For NVDA, KO and SPY the ticker's previous close equaled the daily close of 2026-12-21.
 - NVDA from 2026-10-23 and KO from 2026-08-24, both through 2026-12-22, returned 42 and 85 bars. That is
   the number of weekdays without Labor Day and Thanksgiving.
+- All closed days in those two ranges equaled [Meritz's bars](meritz-us-reads-2026-12-22.md).
 - KO over 400 days stopped with `daily_more_pages_indicated`, as designed.
 
 ## Not checked
 
-The live server, values against another source, an AMEX symbol, whether closed bars use the official
+The live server, an AMEX symbol, whether closed bars use the official
 close, and adjusted prices around a split.
