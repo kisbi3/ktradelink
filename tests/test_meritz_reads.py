@@ -284,9 +284,9 @@ def test_account_needs_its_own_opt_in_and_orders_stay_closed(monkeypatch):
     for method in READS:
         assert fails(getattr(session, method)).reason == "account_access_not_enabled"
         assert type(fails(getattr(client(allow_network=False), method))) is kt.NetworkDisabled
-    assert type(fails(client().create_order, "005930", "buy", 1, order_type="market")) is (
-        kt.UnsupportedCapability)
-    assert fails(client, allow_orders=True).reason == "order_route_not_enabled"
+    assert fails(client().create_order, "005930", "buy", 1, order_type="limit", price=1).reason == (
+        "order_access_not_enabled")
+    assert fails(client, allow_orders=True).reason == "live_orders_not_acknowledged"
     for broker, environment, symbol in (("meritz", "paper", None), ("meritz", "live", "005930")):
         with pytest.raises(ValueError):
             plan_account(broker, environment, "fetch_positions", symbol)

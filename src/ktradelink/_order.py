@@ -1,5 +1,6 @@
 """Kiwoom cash orders, kt10000 to kt10003 (ADR 0035 for paper, 0041 for live),
-and US limit orders on paper, ust20000 to ust20003 (ADR 0045).
+US limit orders on paper, ust20000 to ust20003 (ADR 0045), and Meritz limit
+orders on a live account, KRX and US (ADR 0048).
 
 Plans and receipts only. The public client owns the send and its outcome.
 """
@@ -26,6 +27,15 @@ ORDER_ID = re.compile(r"(?!0+\Z)[0-9]{7}")
 US_ORDER_ID = re.compile(r"(?!0+\Z)[0-9]{9}")
 _US_CODE = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
 assert US_EXCHANGES.keys() == US_VENUES
+MERITZ_ORDER_ID = re.compile("[1-9][0-9]{0,10}")
+_MERITZ_LEAVES = {"buy": "buy", "sell": "sell", "amend": "modify", "cancel": "cancel"}
+_MERITZ_VENDORS = {"NASDAQ": "0537", "NYSE": "0321", "AMEX": "0066"}
+_DAY = re.compile("20[0-9]{6}")
+_WARNING = re.compile("[1-9a-h]")
+
+
+class OrderNotAccepted(Exception):
+    """Meritz held the order back behind a warning. The publisher: it was not accepted."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -45,6 +55,12 @@ class OrderPlan:
     path: str = "/api/dostk/ordr"
     query: tuple[tuple[str, str], ...] = ()
     venue: str = "KRX"
+    day: str | None = None  # The order date a Meritz US change has to name.
+
+
+def order_id_known(broker: str, venue: str, order_id: object) -> bool:
+    form = MERITZ_ORDER_ID if broker == "meritz" else ORDER_ID if venue == "KRX" else US_ORDER_ID
+    return type(order_id) is str and form.fullmatch(order_id) is not None
 
 
 def whole_won(price: object) -> int | None:
@@ -114,11 +130,73 @@ def _plan_us_order(
     )
 
 
+def _plan_meritz_order(
+    environment: str, action: str, symbol: str, quantity: int | None,
+    price: int | Decimal | None, order_type: str | None, order_id: str | None, venue: str,
+    day: str | None,
+) -> OrderPlan:
+    """Limit orders only. ``warn_cnfr_yn`` is always N: a warning is never confirmed here."""
+    new, domestic = action in ("buy", "sell"), venue == "KRX"
+    if environment != "live" or not (domestic or venue in _MERITZ_VENDORS or venue == "US" and not new):
+        raise QuotePlanUnavailable("order route not enabled")
+    if order_type != ("limit" if new else None):
+        raise QuotePlanUnavailable("invalid order type")
+    if quantity is None:
+        if not (domestic and action == "cancel"):
+            raise QuotePlanUnavailable("invalid order quantity")
+    elif type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT:
+        raise QuotePlanUnavailable("invalid order quantity")
+    if (order_id is not None) if new else not order_id_known("meritz", venue, order_id):
+        raise QuotePlanUnavailable("invalid order number")
+    if (day is not None) if new or domestic else type(day) is not str or not _DAY.fullmatch(day):
+        raise QuotePlanUnavailable("invalid order date")
+    number = int(order_id) if order_id is not None else 0
+    body: dict[str, object]
+    if domestic:
+        code, path = _checked_symbol("meritz", symbol), "/trading/v1/orders/"
+        if (price is not None) if action == "cancel" else (
+                type(price) is not int or whole_won(price) is None):
+            raise QuotePlanUnavailable("invalid order price")
+        body = {"iscd": "A" + code}
+        if action != "cancel":
+            body["oder_unpr"] = price
+        if quantity is not None:
+            body["odqt"] = quantity
+        # A named count is always a part, so nothing beyond it is ever changed.
+        body |= {"oder_cls_code": "01", "oder_cond_cls_code": "0", "orgl_oder_no": number,
+                 "whol_rctf_cncl_yn": "Y" if quantity is None else "N", "warn_cnfr_yn": "N",
+                 "exch_kind_code": "01"}
+    else:
+        code, path = symbol, "/trading/v1/overseas/orders/"
+        if type(symbol) is not str or not _US_CODE.fullmatch(symbol):
+            raise QuotePlanUnavailable("invalid US symbol")
+        text = dollars(price)
+        if (price is not None) if action == "cancel" else text is None:
+            raise QuotePlanUnavailable("invalid order price")
+        body = ({"ovrs_stck_symb_iscd": symbol, "ovrs_exch_vndr_idno": _MERITZ_VENDORS[venue]} if new
+                else {"oder_date": day, "orgl_oder_no": number})
+        body |= {"oder_cls_code": "01", "odqt": quantity}
+        if text is not None:
+            body |= {"oder_cond_cls_code": "0", "ovrs_stck_oder_prc": text}
+        body["warn_cnfr_yn"] = "N"
+    return OrderPlan(
+        "meritz", environment, action, code, quantity, price, order_type, order_id,
+        _origin("meritz", environment), (("content-type", "application/json; charset=utf-8"),),
+        json.dumps(body, separators=(",", ":")), path=path + _MERITZ_LEAVES[action], venue=venue,
+        day=day,
+    )
+
+
 def plan_order(
     broker: str, environment: str, action: str, symbol: str, *, quantity: int | None,
     price: int | Decimal | None = None, order_type: str | None = None,
-    order_id: str | None = None, venue: str = "KRX",
+    order_id: str | None = None, venue: str = "KRX", day: str | None = None,
 ) -> OrderPlan:
+    if broker == "meritz" and type(action) is str and action in _MERITZ_LEAVES:
+        return _plan_meritz_order(environment, action, symbol, quantity, price, order_type,
+                                  order_id, venue, day)
+    if day is not None:
+        raise QuotePlanUnavailable("order takes no date")
     if (broker != "kiwoom" or environment not in ("paper", "live") or type(action) is not str
             or action not in _API_IDS):
         raise QuotePlanUnavailable("order route not enabled")
@@ -158,11 +236,32 @@ def plan_order(
     )
 
 
+def _meritz_receipt(plan: OrderPlan, root: dict) -> OrderReceipt:
+    data = root.get("data")
+    if type(data) is not dict:
+        raise ValueError("data: MissingField")
+    number, warning = data.get("oder_no"), data.get("warn_cls_code")
+    if warning != "0":
+        if (type(warning) is str and _WARNING.fullmatch(warning)
+                and number in (None, 0, "") and type(number) is not bool):
+            raise OrderNotAccepted(f"warn_cls_code: {warning}")
+        raise ValueError("warn_cls_code: UnclearWarning")
+    if type(number) is not int or not 0 < number < 10**11:
+        raise ValueError("oder_no: InvalidNumber")
+    return OrderReceipt(
+        plan.broker, plan.environment,
+        cast(Literal["buy", "sell", "amend", "cancel"], plan.action), plan.symbol, str(number), None,
+        plan.venue,
+    )
+
+
 def decode_receipt(plan: OrderPlan, text: str) -> OrderReceipt:
     """Read the order number of an accepted instruction, exactly as received."""
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
+    if plan.broker == "meritz":
+        return _meritz_receipt(plan, root)
     number = root.get("ord_no")
     if number is None or number == "":
         raise ValueError("ord_no: MissingField")

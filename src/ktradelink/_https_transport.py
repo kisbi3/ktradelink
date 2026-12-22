@@ -84,7 +84,8 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan, UsPlan)
+_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan, UsPlan,
+                 OrderPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 
@@ -268,6 +269,7 @@ class WireRequest:
                         self.source.symbol, quantity=self.source.quantity,
                         price=self.source.price, order_type=self.source.order_type,
                         order_id=self.source.order_id, venue=self.source.venue,
+                        day=self.source.day,
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(

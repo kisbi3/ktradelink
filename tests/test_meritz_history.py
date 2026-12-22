@@ -75,7 +75,8 @@ def test_us_orders_and_fills(monkeypatch):
     with client() as session:
         (order,), (fill,) = session.fetch_open_orders(venue="US"), session.fetch_fills(venue="US")
     assert order == OpenOrder("meritz", "live", "7654321", "7654320", "ZZZQ.OQ", "ZZZQ", "가상전자", "sell",
-                              "매도정정", "지정가", "정상", 3, 2, Decimal("93.25"), "23:41:05", currency="USD")
+                              "매도정정", "지정가", "정상", 3, 2, Decimal("93.25"), "23:41:05", currency="USD",
+                              date="20261222")
     assert fill == Fill("meritz", "live", "7654321", "7654320", "ZZZQ.OQ", "ZZZQ", "가상전자", "sell", "매도정정",
                         "지정가", "정상", Decimal("93.3"), 1, 3, 2, Decimal("0.07"), None, "23:41:05",
                         currency="USD")
@@ -133,7 +134,7 @@ def test_part_of_a_list_is_never_returned(method, venue, row, monkeypatch):
     assert type(fails(getattr(client(), method), venue=venue)) is kt.IncompleteAccountData
 
 
-def test_order_lookups_need_the_account_opt_in_and_orders_stay_closed(monkeypatch):
+def test_order_lookups_need_the_account_opt_in(monkeypatch):
     factory = serve(monkeypatch)
     for method in LOOKUPS:
         for venue in ("KRX", "US"):
@@ -147,7 +148,6 @@ def test_order_lookups_need_the_account_opt_in_and_orders_stay_closed(monkeypatc
             plan_account("meritz", "live", "fetch_fills", **options)
     with pytest.raises(ValueError):
         plan_account("kiwoom", "paper", "fetch_fills", day="20261222")
-    assert type(fails(client().create_order, "005930", "buy", 1, order_type="market")) is kt.UnsupportedCapability
     factory.assert_not_called()
 
 

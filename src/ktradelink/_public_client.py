@@ -63,12 +63,12 @@ from ktradelink._meritz_daily import (
 from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
-    ORDER_ID,
-    US_ORDER_ID,
+    OrderNotAccepted,
     OrderPlan,
     decode_receipt,
     dollars,
     names_an_order,
+    order_id_known,
     plan_order,
     whole_won,
 )
@@ -217,6 +217,7 @@ _ACCOUNT_READS = {
     **_ACCOUNT,
     "meritz": QuoteStatus("rsp_cd", "5766", also_ok=("0000", "5762", "5820", "5822")),
 }
+_ORDERS = {**_ACCOUNT, "meritz": QuoteStatus("rsp_cd", "0001")}
 _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
@@ -227,9 +228,9 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_positions": _ACCOUNT_READS,
     "fetch_open_orders": _ACCOUNT_READS,
     "fetch_fills": _ACCOUNT_READS,
-    "create_order": _ACCOUNT,
-    "amend_order": _ACCOUNT,
-    "cancel_order": _ACCOUNT,
+    "create_order": _ORDERS,
+    "amend_order": _ORDERS,
+    "cancel_order": _ORDERS,
 }
 
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
@@ -418,11 +419,16 @@ def _from_transport(error: _transport.TransportError, stage: str,
 _ORDER_REFUSED = KIWOOM_REFUSALS | {"quote_status_not_success"}
 
 
-def _order_failure(error: KTradeLinkError) -> RequestFailure:
-    """Outcome of one order send. Anything unproven stays unknown, including HTTP errors."""
+def _order_failure(error: KTradeLinkError, broker: str) -> RequestFailure:
+    """Outcome of one order send. Anything unproven stays unknown, including HTTP errors.
+
+    Meritz answers every error with HTTP 500, also ones that prove nothing. Only
+    its published warning says that an order was not accepted.
+    """
+    refused = {"order_held_by_warning"} if broker == "meritz" else _ORDER_REFUSED
     if error.delivery is DeliveryState.NOT_SENT:
         return RequestFailure(type(error), error.reason, "order", DeliveryState.NOT_SENT)
-    if error.delivery is DeliveryState.RESPONSE_RECEIVED and error.reason in _ORDER_REFUSED:
+    if error.delivery is DeliveryState.RESPONSE_RECEIVED and error.reason in refused:
         reason = "order_refused_by_broker" if error.reason == "quote_status_not_success" else error.reason
         return RequestFailure(type(error), reason, "order", error.delivery, error.detail)
     return RequestFailure(OrderOutcomeUnknown, error.reason, "order", error.delivery, error.detail)
@@ -1139,7 +1145,7 @@ class BrokerClient:
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
         venue: str = "KRX",
     ) -> OrderReceipt:
-        """Send one KRX cash order to the Kiwoom account that issued the key.
+        """Send one KRX cash order to the Kiwoom or Meritz account that issued the key.
 
         Requires ``allow_orders=True``, and ``allow_live_orders=True`` for a live
         account, where it trades with real money. ``price`` is in whole won: required
@@ -1152,8 +1158,12 @@ class BrokerClient:
         sending anything again. Interrupting the call leaves the same doubt.
 
         ``venue="US"`` or a named US exchange sends a limit order in dollars,
-        with up to four decimals, to a Kiwoom paper account only. ``"US"`` may
-        first ask for the exchange. If that fails, no order was sent.
+        with up to four decimals, to a Kiwoom paper or Meritz live account. ``"US"``
+        may first ask for the exchange. If that fails, no order was sent.
+
+        Meritz has no paper server and takes limit orders only here. It answers
+        every error with HTTP 500, so a refusal there is ``OrderOutcomeUnknown``
+        with the broker's code in ``detail``.
         """
         if type(side) is not str or side not in ("buy", "sell"):
             raise InvalidParameter("invalid_order_side")
@@ -1169,8 +1179,8 @@ class BrokerClient:
 
         Same send rules as ``create_order``. The receipt carries a new
         ``order_id``. Use that number for the next instruction.
-        KRX needs ``quantity``. A US order refuses it, because Kiwoom takes no
-        count there.
+        KRX needs ``quantity``. A US order refuses it and changes all that is left.
+        At Meritz that first reads the open US orders, for the count and the date.
         """
         return self._send_order("amend_order", "amend", symbol, quantity, price, None, order_id, venue)
 
@@ -1180,14 +1190,16 @@ class BrokerClient:
 
         Same send rules as ``create_order``. The share count is explicit.
         Take it from ``OpenOrder.remaining`` to cancel everything left.
-        A US order refuses a count, because Kiwoom takes none there.
+        A US order refuses a count and cancels all that is left. Without a count
+        a KRX order at Meritz is cancelled whole.
         """
         return self._send_order("cancel_order", "cancel", symbol, quantity, None, None, order_id, venue)
 
     def _us_order_plan(self, action: str, symbol: object, quantity: object, price: object,
                        order_type: str | None, order_id: object, venue: str,
                        end: int | None) -> OrderPlan:
-        self._require_us_account()
+        if self._broker != "meritz":
+            self._require_us_account()
         if not is_us_symbol(symbol):
             raise InvalidSymbol("invalid_us_symbol")
         if order_type == "market":
@@ -1195,7 +1207,7 @@ class BrokerClient:
         if order_type is None:
             if quantity is not None:
                 raise InvalidParameter("us_order_change_takes_no_share_count")
-            if type(order_id) is not str or not US_ORDER_ID.fullmatch(order_id):
+            if not order_id_known(self._broker, venue, order_id):
                 raise InvalidParameter("invalid_order_id")
         elif type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT:
             raise InvalidParameter("explicit_share_count_required")
@@ -1203,10 +1215,15 @@ class BrokerClient:
             raise InvalidParameter("positive_dollar_price_required")
         self._require_network()
         sent, exchange, looked_up = cast(str, symbol), venue, False
-        if venue == ANY_US:
+        day, change = None, self._broker == "meritz" and order_type is None
+        if change or venue == ANY_US:
             failure: RequestFailure | None = None
             try:
-                sent, exchange, looked_up = self._us_listing(sent, end)
+                if change:
+                    quantity, day = self._open_us_order(cast(str, order_id), sent, end)
+                    looked_up = True
+                else:
+                    sent, exchange, looked_up = self._us_listing(sent, end)
             except KTradeLinkError as error:
                 # The lookup may have been answered or not. The order was not sent.
                 failure = RequestFailure(type(error), error.reason,
@@ -1218,10 +1235,23 @@ class BrokerClient:
         plan = plan_order(self._broker, self._environment, action, sent,
                           quantity=cast(int | None, quantity), price=cast(int | Decimal | None, price),
                           order_type=order_type, order_id=cast(str | None, order_id),
-                          venue=exchange)
+                          venue=exchange, day=day)
         if looked_up:
             self._wait_turn(plan, end)
         return plan
+
+    def _open_us_order(self, order_id: str, symbol: str, end: int | None) -> tuple[int, str]:
+        """Shares left and order date, which Meritz wants with every change of a US order.
+
+        Meritz takes no symbol there, so the caller's symbol is compared here.
+        """
+        plan = self._account_plan("fetch_open_orders", venue=ANY_US)
+        self._ensure_token(plan, end)
+        rows = [row for row in cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end))
+                if row.order_id == order_id]
+        if len(rows) != 1 or rows[0].symbol != symbol or rows[0].remaining < 1 or rows[0].date is None:
+            raise InvalidParameter("order_not_in_open_list", stage="order")
+        return rows[0].remaining, rows[0].date
 
     def _send_order(self, method: str, action: str, symbol: object, quantity: object,
                     price: object, order_type: str | None, order_id: object,
@@ -1238,18 +1268,21 @@ class BrokerClient:
             return replace(receipt, symbol=cast(str, symbol))
         _check_venue(venue)
         _check_symbol(symbol, self._broker)
-        if type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT:
+        if self._broker == "meritz" and order_type == "market":
+            raise UnsupportedCapability("meritz_orders_are_limit_only")
+        everything = self._broker == "meritz" and action == "cancel" and quantity is None
+        if not everything and (type(quantity) is not int or not 0 < quantity <= MAX_AMOUNT):
             raise InvalidParameter("explicit_share_count_required")
         won = None
         if order_type == "limit" or action == "amend":
             won = whole_won(price)
             if won is None:
                 raise InvalidParameter("positive_whole_won_price_required")
-        if order_type is None and (type(order_id) is not str or not ORDER_ID.fullmatch(order_id)):
+        if order_type is None and not order_id_known(self._broker, "KRX", order_id):
             raise InvalidParameter("invalid_order_id")
         self._require_network()
         plan = plan_order(self._broker, self._environment, action, cast(str, symbol),
-                          quantity=quantity, price=won, order_type=order_type,
+                          quantity=cast(int | None, quantity), price=won, order_type=order_type,
                           order_id=cast(str | None, order_id))
         return self._write_order(plan, end)
 
@@ -1259,7 +1292,7 @@ class BrokerClient:
         try:
             return cast(OrderReceipt, self._fetch_quote(plan, end))
         except KTradeLinkError as error:
-            failure = _order_failure(error)
+            failure = _order_failure(error, self._broker)
         except Exception:
             failure = RequestFailure(OrderOutcomeUnknown, "order_result_unavailable", "order",
                                      DeliveryState.UNKNOWN)
@@ -1449,7 +1482,7 @@ class BrokerClient:
         elif type(plan) is UsPlan:
             profile = _FETCH_TICKER[self._broker]
         elif type(plan) is OrderPlan:
-            profile = _ACCOUNT[self._broker]
+            profile = _ORDERS[self._broker]
         elif type(plan) is OrderBookRequestPlan:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
@@ -1509,7 +1542,7 @@ class BrokerClient:
                 raise ResponseSchemaError("us_lookup_continuation_invalid", delivery=received,
                                           stage="quote")
         result: _Result | None = None
-        detail = None
+        detail = held = None
         try:
             if type(plan) is RegularDailyPlan:
                 from ktradelink._native import decode_kiwoom_regular_daily_candidate
@@ -1536,10 +1569,14 @@ class BrokerClient:
             elif type(plan) is QuoteRequestPlan:
                 result = decode_offline_quote_response(plan, http_status=response.status,
                                                        json_text=text)
+        except OrderNotAccepted as error:
+            held = str(error)
         except Exception as error:
             # The Rust decoder's ValueError text is a static "<field>: <Kind>".
             message = str(error) if type(error) is ValueError else ""
             detail = message if _DECODER_DETAIL.fullmatch(message) else None
+        if held is not None:
+            raise BrokerRejected("order_held_by_warning", delivery=received, stage="order", detail=held)
         if result is None:
             raise ResponseSchemaError("quote_rejected_by_decoder", delivery=received,
                                       stage="quote", detail=detail)
@@ -1596,9 +1633,9 @@ def connect(
       capability is only ``documented_candidate``.
     - ``allow_account=True`` additionally enables ``fetch_balance``,
       ``fetch_positions``, ``fetch_open_orders`` and ``fetch_fills`` for a
-      Kiwoom account, or the first two for a Meritz live account.
+      Kiwoom account or a Meritz live account.
     - ``allow_orders=True`` additionally enables ``create_order``,
-      ``amend_order`` and ``cancel_order``. Kiwoom only. It requires
+      ``amend_order`` and ``cancel_order``, for Kiwoom and Meritz. It requires
       ``allow_account=True``, because an unclear outcome can only be settled
       by reading the account.
     - ``allow_live_orders=True`` is required in addition to send orders to a live

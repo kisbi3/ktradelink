@@ -33,6 +33,7 @@ class OpenOrder:
     in Korean time as received. A US row has ``currency="USD"``, its own code
     as ``symbol`` and ``time`` as HH:mm:ss, whose time zone is not published.
     Meritz sends codes, shown here as the names the publisher gives for them.
+    ``date`` is YYYYMMDD as received, reported only for US orders at Meritz.
     The default ``repr`` hides every field.
     """
 
@@ -52,6 +53,7 @@ class OpenOrder:
     price: Decimal | None
     time: str | None
     currency: str = "KRW"
+    date: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)

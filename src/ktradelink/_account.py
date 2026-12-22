@@ -321,7 +321,8 @@ def _meritz_orders(plan: AccountPlan, root: dict) -> tuple[OpenOrder, ...] | tup
                 raise ValueError("ncnt_qty: MissingField")
             orders.append(OpenOrder(
                 *_meritz_identity(plan, row), quantity=_meritz_whole(row, "odqt"), remaining=left,
-                price=_meritz_number(row, asked), time=time, currency=currency))
+                price=_meritz_number(row, asked), time=time, currency=currency,
+                date=None if domestic else _text(row, "oder_date")))
             continue
         quantity, price = _meritz_whole(row, filled), _meritz_number(row, paid)
         if quantity is None or price is None:

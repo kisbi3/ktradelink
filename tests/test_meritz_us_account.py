@@ -116,8 +116,8 @@ def test_only_the_two_reads_open_and_orders_stay_closed(monkeypatch):
         for venue in ("NASDAQ", "us", None):
             assert isinstance(fails(getattr(client(), method), venue=venue), kt.KTradeLinkError)
     order = fails(client().create_order, "KO", "buy", 1, order_type="limit", price=1, venue="US")
-    assert type(order) is kt.UnsupportedCapability
-    assert type(fails(client().cancel_order, "123456789", "KO", venue="US")) is kt.UnsupportedCapability
+    assert order.reason == "order_access_not_enabled"
+    assert fails(client().cancel_order, "123456789", "KO", venue="US").reason == "order_access_not_enabled"
     for environment, symbol, venue in (("paper", None, "US"), ("live", "KO", "US"), ("live", None, "NYSE")):
         with pytest.raises(ValueError):
             plan_account("meritz", environment, "fetch_positions", symbol, venue=venue)

@@ -26,7 +26,7 @@ kt00018, ka10075, ka10076 and kt10000 to kt10003.
   share counts and order types, and an unclear answer raises `OrderOutcomeUnknown`.
 - The transport rebuilds the request for its own environment. A paper plan cannot reach the live
   origin, and a live plan cannot reach the paper origin.
-- Meritz and all other brokers still have no order route.
+- Meritz and all other brokers still have no order route. [ADR 0048](0048-meritz-limit-orders.md) later adds one for Meritz.
 
 ## Limits
 

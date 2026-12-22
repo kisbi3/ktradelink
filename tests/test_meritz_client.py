@@ -415,4 +415,5 @@ def test_paper_stays_closed():
     assert {key for key, state in rows.items() if state != "unsupported"} == {
         (method, "live") for method in ("fetch_ticker", "fetch_order_book", "fetch_ohlcv",
                                         "fetch_balance", "fetch_positions",
-                                        "fetch_open_orders", "fetch_fills")}
+                                        "fetch_open_orders", "fetch_fills",
+                                        "create_order", "amend_order", "cancel_order")}

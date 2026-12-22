@@ -1,0 +1,51 @@
+# ADR 0048 — Meritz limit orders on a live account
+
+Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). The maintainer asked to try orders at
+Meritz. Extends [ADR 0041](0041-kiwoom-live-account-and-orders.md) and
+[ADR 0047](0047-meritz-order-lookups-and-us-minutes.md). Meritz has no paper environment, so **every order trades with
+real money**. [ADR 0001](0001-scope-and-architecture.md) requires a dedicated safety review before order routing. The
+independent review of this change has to be that review.
+
+## Evidence
+
+[Meritz Open API portal](https://openapi.imeritz.com/) specification export, `generatedAt` 2026-12-22 17:59:01,
+SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`, with the corrections file of the
+publisher's `open-api-mcp`.
+
+| Action | KRX | US |
+| --- | --- | --- |
+| Buy, sell | `POST /trading/v1/orders/buy`, `/sell` | `POST /trading/v1/overseas/orders/buy`, `/sell` |
+| Amend, cancel | `POST /trading/v1/orders/modify`, `/cancel` | `POST /trading/v1/overseas/orders/modify`, `/cancel` |
+
+- Success is `rsp_cd` `0001` with `data.oder_no` and `warn_cls_code` `0`.
+- Another `warn_cls_code` means that the order was **not accepted**, although `rsp_cd` still says success. The publisher
+  lists 1 to 9 and a to h for KRX, and 1 to 3 for US orders. Some are accepted if sent again with `warn_cnfr_yn` Y.
+- Every error is HTTP 500, whatever its kind.
+- A change names the number of the order to change, which is that of the last amendment.
+- A US change also needs the order date and a share count, and takes no symbol.
+
+## Decision
+
+- `create_order`, `amend_order` and `cancel_order` need `allow_account=True`, `allow_orders=True` **and
+  `allow_live_orders=True`**, as for Kiwoom live. At most one order is written per call and nothing is sent again.
+- **Limit orders only**, for whole shares, on `KRX` (`exch_kind_code` 01) and US exchanges. Market, stop, credit and
+  reserved orders, NXT and SOR stay closed. US prices have at most four decimals.
+- **A warning is never confirmed.** `warn_cnfr_yn` is always `N`. A held order raises `BrokerRejected` with
+  `order_held_by_warning` and the code. A warning together with an order number is unclear.
+- **Everything else is `OrderOutcomeUnknown`**, including every HTTP error. The publisher sends timeouts and refusals
+  alike as HTTP 500, so the status cannot prove that nothing was accepted. `detail` keeps the short broker code.
+- **KRX changes.** A given share count is sent as a partial change, so nothing beyond it is touched. `cancel_order`
+  without a count cancels the whole order.
+- **US changes** first read today's open US orders. The order must be listed once, with the caller's symbol. Its date and
+  remaining shares are sent. Otherwise nothing is written and the error is `order_not_in_open_list`.
+- `OpenOrder.date` is new and set only for US orders at Meritz.
+- The transport rebuilds each request and compares it before writing.
+
+## Limits
+
+- **No order has been sent to Meritz.** All tests use synthetic answers. The first one needs its own approval that names the
+  instrument, side, share count and price.
+- The SDK does not limit order value, loss or the number of orders, and does not compare the price with the market.
+- A price far from the market can still fill, or be refused outside the daily price limit.
+- Not known: whether a partial change by the full remaining count behaves like a whole one, how long the open US list
+  keeps an order, and whether the table (text) or the example (number) is right for US prices. Text is sent.

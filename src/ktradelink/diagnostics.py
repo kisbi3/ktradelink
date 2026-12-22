@@ -74,7 +74,8 @@ _REASONS = (
     "broker_paper_account_ended",
     "order_access_not_enabled", "order_route_not_enabled",
     "live_orders_not_acknowledged", "live_orders_opt_in_without_live_orders",
-    "order_refused_by_broker", "order_answer_contradictory", "order_result_unavailable",
+    "order_refused_by_broker", "order_held_by_warning", "order_not_in_open_list",
+    "us_orders_are_limit_only", "meritz_orders_are_limit_only", "order_answer_contradictory", "order_result_unavailable",
     "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
     "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",
 )
@@ -146,6 +147,8 @@ _ACTIONS = {
     "broker_paper_account_not_for_orders": "check_paper_account",
     "broker_paper_account_ended": "check_paper_account",
     "order_refused_by_broker": "check_order_details",
+    "order_held_by_warning": "check_order_details",
+    "order_not_in_open_list": "check_order_details",
     "key_folder_unavailable": "check_key_files",
     "key_folder_ambiguous": "check_key_files",
     "key_account_not_selected": "check_key_files",
