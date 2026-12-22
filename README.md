@@ -16,7 +16,10 @@ from the [CCXT](https://github.com/ccxt/ccxt) unified API approach.
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
 > evidence is a [small set of Kiwoom paper reads](docs/brokers/kiwoom-paper-reads-2026-12-22.md).
 > Every live gateway and all other brokers remain unverified. Network access is
-> off by default. No account, order or streaming operations exist.
+> off by default. `fetch_balance` and `fetch_positions` read a
+> [Kiwoom paper account](docs/decisions/0034-kiwoom-paper-account-reads.md) after a
+> separate opt-in and are tested with mocked HTTPS only. No live account,
+> order or streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](docs/usage/paper-smoke.md) or the
 > [six-broker simulator](docs/usage/simulator.md) without keys.
@@ -72,7 +75,7 @@ planned but not promised for a particular release.
 **Near term:** Python package foundation, unified domestic-equity market-data
 specification, KIS and Kiwoom adapters with tests.
 
-**Later:** accounts, paper-trading-verified order workflows, WebSocket event
+**Later:** live accounts, paper-trading-verified order workflows, WebSocket event
 streams, additional brokers, and other asset classes.
 
 **Not in scope for the core library:** strategy hosting, portfolio management

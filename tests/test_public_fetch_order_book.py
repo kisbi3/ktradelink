@@ -79,6 +79,8 @@ def test_capabilities_by_method_and_environment():
             ("fetch_order_book", "live"), ("fetch_order_book", "paper"),
             ("fetch_ohlcv", "live"), ("fetch_ohlcv", "paper"),
             ("load_markets", "live"), ("load_markets", "paper"),
+            ("fetch_balance", "live"), ("fetch_balance", "paper"),
+            ("fetch_positions", "live"), ("fetch_positions", "paper"),
         ]
         for row in rows[2:4]:
             assert (row.broker, row.venue) == (
@@ -87,7 +89,7 @@ def test_capabilities_by_method_and_environment():
             assert row.state == ("documented_candidate" if broker in FILES or (
                 broker in ("db", "toss") and row.environment == "live"
             ) else "unsupported")
-        assert client(broker, enabled=False).capabilities == (rows[0], rows[2], rows[4], rows[6])
+        assert client(broker, enabled=False).capabilities == rows[::2]
 
 
 @pytest.mark.parametrize("broker", ["ls", "toss", "meritz"])

@@ -15,7 +15,7 @@ from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine, SessionStatus, SharedRequestBudget, TickerResult
-from ktradelink.models import Candle, Market, OrderBook, Ticker
+from ktradelink.models import Balance, Candle, Market, OrderBook, Position, Ticker
 
 __all__ = ["AsyncBrokerEngine"]
 
@@ -120,7 +120,7 @@ class AsyncBrokerEngine:
         self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
-        db_no_prior_token_acknowledged: bool = False,
+        db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
     ) -> None:
         """Local registration only. Network access remains off by default."""
         self._active_loop()
@@ -129,6 +129,7 @@ class AsyncBrokerEngine:
             accept_unverified=accept_unverified, kis_expiry_timezone=kis_expiry_timezone,
             db_production_key_acknowledged=db_production_key_acknowledged,
             db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
+            allow_account=allow_account,
         )
 
     def status(self, broker: str) -> SessionStatus:
@@ -264,3 +265,9 @@ class AsyncBrokerEngine:
         return await self._read(partial(
             self._engine.load_markets, broker, market=market, reload=reload,
         ))
+
+    async def fetch_balance(self, broker: str) -> Balance:
+        return await self._read(partial(self._engine.fetch_balance, broker))
+
+    async def fetch_positions(self, broker: str) -> tuple[Position, ...]:
+        return await self._read(partial(self._engine.fetch_positions, broker))

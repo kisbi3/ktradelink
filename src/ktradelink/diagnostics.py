@@ -1,4 +1,4 @@
-"""Value-free, allowlisted classifications for market-data failures."""
+"""Value-free, allowlisted classifications for read failures."""
 
 from dataclasses import dataclass
 
@@ -11,6 +11,7 @@ _KINDS = {
     errors.BrokerRejected: "rejected",
     errors.BrokerUnavailable: "unavailable",
     errors.ClientClosed: "closed",
+    errors.IncompleteAccountData: "incomplete",
     errors.IncompleteMarketData: "incomplete",
     errors.InvalidParameter: "parameter",
     errors.InvalidSymbol: "symbol",
@@ -49,6 +50,8 @@ _REASONS = (
     "broker_token_rejected", "broker_paper_route_unsupported", "token_response_invalid_or_unverified",
     "token_reissued_with_unverifiable_expiry", "newer_token_already_cached",
     "daily_more_pages_indicated", "daily_coverage_unproven", "daily_bar_on_closure",
+    "account_access_not_enabled", "account_route_not_enabled", "account_more_pages_indicated",
+    "account_continuation_invalid", "broker_method_not_enabled",
 )
 
 

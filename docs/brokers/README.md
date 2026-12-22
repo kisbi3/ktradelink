@@ -32,4 +32,5 @@ the current official specification and sanitized authorized responses. See
 - [Cash-equity intent and external status evidence](prepaper-orders-2026-12-19.md)
 
 These contracts use synthetic inputs. They do not grant account access
-or introduce an order transport.
+or introduce an order transport. The opt-in Kiwoom paper balance reads are
+described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md).

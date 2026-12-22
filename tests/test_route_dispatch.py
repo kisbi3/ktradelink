@@ -11,7 +11,7 @@ from ktradelink import _paper, _public_client, _request_plan, engine
 @pytest.mark.parametrize("broker", _public_client.KNOWN_BROKERS)
 def test_selection_preserves_all_capability_rows(broker):
     rows = kt.capabilities(broker)
-    assert len(rows) == 8
+    assert len(rows) == 12
     for row in rows:
         if row.state == "documented_candidate":
             engine._check_route(broker, row.environment, row.method)

@@ -1,4 +1,4 @@
-"""Scoped broker sessions and explicit multi-broker market-data reads."""
+"""Scoped broker sessions and explicit multi-broker reads."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack, nullcontext
@@ -22,7 +22,7 @@ from ktradelink._public_client import (
 )
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
-from ktradelink.models import Candle, Market, OrderBook, Ticker
+from ktradelink.models import Balance, Candle, Market, OrderBook, Position, Ticker
 
 __all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
 
@@ -162,7 +162,7 @@ class BrokerEngine:
         self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
         accept_unverified: bool = False, kis_expiry_timezone: timezone | None = None,
         db_production_key_acknowledged: bool = False,
-        db_no_prior_token_acknowledged: bool = False,
+        db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
     ) -> None:
         """Register one client without sending. Duplicate registrations are rejected."""
         self._check_process()
@@ -179,6 +179,7 @@ class BrokerEngine:
                 deadline_ms=self._deadline_ms, request_budget=self._budget,
                 db_production_key_acknowledged=db_production_key_acknowledged,
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
+                allow_account=allow_account,
             )
             if (client.broker != broker or client.environment != self.environment
                     or client.network_enabled is not allow_network):
@@ -246,6 +247,12 @@ class BrokerEngine:
 
     def load_markets(self, broker: str, *, market: str, reload: bool = False) -> tuple[Market, ...]:
         return self._client(broker, "load_markets").load_markets(market=market, reload=reload)
+
+    def fetch_balance(self, broker: str) -> Balance:
+        return self._client(broker, "fetch_balance").fetch_balance()
+
+    def fetch_positions(self, broker: str) -> tuple[Position, ...]:
+        return self._client(broker, "fetch_positions").fetch_positions()
 
     def fetch_tickers(self, symbol: str, *, brokers: tuple[str, ...],
                       venue: str = "KRX") -> tuple[TickerResult, ...]:

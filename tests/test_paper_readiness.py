@@ -7,6 +7,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _paper, _request_plan
+from ktradelink._account import plan_account
 from ktradelink._candle_plan import plan_daily_candle_request
 from ktradelink._credential_runtime import CredentialError, CredentialIdentity
 from ktradelink._daily_history import plan_regular_daily
@@ -23,12 +24,13 @@ from ktradelink._request_plan import QuotePlanUnavailable, plan_ticker_request
 _TICKER = "fetch_ticker"
 _BOOK = "fetch_order_book"
 _DAILY = "fetch_ohlcv"
+_ACCOUNT = {"fetch_balance": "kt00001", "fetch_positions": "kt00018"}
 _DATES = {"since": "2026-01-02", "until": "2026-01-05", "adjustment": "adjusted"}
 
 
 @pytest.mark.parametrize("broker,origin,candidates,metadata", [
     ("kis", "https://openapivts.koreainvestment.com:29443", {_TICKER, _BOOK}, set()),
-    ("kiwoom", "https://mockapi.kiwoom.com", {_TICKER, _BOOK, _DAILY}, set()),
+    ("kiwoom", "https://mockapi.kiwoom.com", {_TICKER, _BOOK, _DAILY, *_ACCOUNT}, set()),
     ("ls", None, set(), set()),
     ("db", None, set(), {_TICKER, _BOOK, _DAILY}),
     ("toss", None, set(), set()),
@@ -40,12 +42,17 @@ def test_paper_matrix_matches_sdk_without_promoting_metadata(broker, origin, can
         row.method for row in kt.capabilities(broker)
         if row.environment == "paper" and row.state == "documented_candidate"
     }
-    for method in (_TICKER, _BOOK, _DAILY, "load_markets"):
+    for method in (_TICKER, _BOOK, _DAILY, "load_markets", *_ACCOUNT):
         profile = paper_profile(broker, method)
         assert (profile.broker, profile.environment, profile.method) == (broker, "paper", method)
         assert profile.reason
         if method in candidates:
             assert profile.state == "documented_candidate"
+            if method in _ACCOUNT:
+                account = plan_account(broker, "paper", method)
+                assert profile.origin == account.origin == origin
+                assert ("api-id", _ACCOUNT[method]) in account.public_headers
+                continue
             if method == _DAILY:
                 plan = plan_regular_daily(
                     broker, "005930", environment="paper", venue="KRX",

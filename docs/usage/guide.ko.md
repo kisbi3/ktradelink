@@ -14,15 +14,16 @@
 - [9. 오류 처리](#9-오류-처리)
 - [10. 데이터를 쓸 때 알아둘 점](#10-데이터를-쓸-때-알아둘-점)
 - [11. 안전하게 쓰기](#11-안전하게-쓰기)
+- [12. 모의 계좌 잔고](#12-모의-계좌-잔고)
 
 ## 1. 지금 할 수 있는 것
 
-아직 개발 초기 단계(pre-alpha)입니다. **시세 조회만** 됩니다. 계좌 조회, 주문,
-실시간 시세 연결은 없습니다. 매수·매도 신호를 계산할 수는 있지만 주문을 낼 수는 없습니다.
+아직 개발 초기 단계(pre-alpha)입니다. 시세 조회와 [키움 모의 계좌의 잔고
+조회](#12-모의-계좌-잔고)만 됩니다. 실전 계좌 조회, 주문, 실시간 시세 연결은 없습니다. 매수·매도 신호를 계산할 수는 있지만 주문을 낼 수는 없습니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
-| 키움 `kiwoom` | 현재가, 호가, 일봉 | 현재가, 호가, 일봉 |
+| 키움 `kiwoom` | 현재가, 호가, 일봉, 잔고 | 현재가, 호가, 일봉 |
 | 한국투자 `kis` | 현재가, 호가 | 현재가, 호가 |
 | LS `ls` | 없음 | 현재가 |
 | DB `db` | 없음 | 현재가, 호가 |
@@ -148,13 +149,14 @@ def load_credentials(ending):
     return kt.Credentials(*keys)
 
 
-def open_kiwoom(ending):
+def open_kiwoom(ending, allow_account=False):
     credentials = load_credentials(ending)
     engine = BrokerEngine(environment="paper")
     engine.add_broker(
         "kiwoom", credentials=credentials,
         allow_network=True,        # 실제 통신을 허용합니다. 기본값은 차단입니다.
         accept_unverified=True,    # 아직 검증 중인 기능임을 알고 씁니다.
+        allow_account=allow_account,  # 잔고 조회를 허용합니다. 기본값은 차단입니다.
     )
     return engine
 ```
@@ -313,6 +315,7 @@ with open_kiwoom("1234") as engine:
 | `PermissionDenied` | 등록하지 않은 IP에서 접속 | 증권사에 등록한 공인 IP 확인 |
 | `RateLimitExceeded` | 요청이 너무 잦음 | 간격을 늘림 |
 | `ResponseSchemaError` | 응답을 믿을 수 없음, 없는 종목 | 종목코드와 [10번](#10-데이터를-쓸-때-알아둘-점) 확인 |
+| `IncompleteAccountData` | 보유 종목이 한 페이지를 넘음 | 이 버전에서는 조회할 수 없음 |
 | `IncompleteMarketData` | 요청한 기간의 일봉이 다 오지 않음 | 거래정지, 상장일, 기간 확인 |
 | `TransportError` | 인터넷 연결 문제, 시간 초과 | 연결 확인 |
 
@@ -366,6 +369,39 @@ KTradeLink는 이 숫자도 **받은 그대로** 돌려줍니다. 실제 거래�
 - 같은 키를 여러 프로그램에서 동시에 쓰지 마세요. 요청 간격은 프로그램끼리
   공유되지 않습니다.
 - 받은 시세를 다시 배포하기 전에 증권사 약관을 확인하세요.
+
+## 12. 모의 계좌 잔고
+
+키움 **모의 계좌**의 돈과 보유 종목을 읽습니다. 아직 실제 모의 서버에서 확인하지
+않은 기능입니다. `allow_account=True`를 직접 넣어야 하고, 실전 계좌는 막혀 있습니다.
+
+```python
+import time
+
+from common import open_kiwoom
+
+with open_kiwoom("1234", allow_account=True) as engine:
+    cash = engine.fetch_balance("kiwoom")
+    print("예수금", cash.deposit, "D+2", cash.deposit_d2)
+    print("주문가능", cash.orderable_amount, "출금가능", cash.withdrawable_amount)
+
+    time.sleep(0.5)
+    for position in engine.fetch_positions("kiwoom"):
+        print(position.symbol, position.name, position.quantity, "주")
+        print("  매도 가능", position.sellable_quantity)
+        print("  매입가", position.average_price, "현재가", position.last)
+        print("  평가손익", position.profit, "수익률(%)", position.profit_rate)
+```
+
+- 계좌번호는 넣지 않습니다. 키움은 키를 발급한 계좌를 조회합니다.
+- 금액과 수량은 키움이 보낸 값 그대로입니다. 보내지 않은 값은 0이 아니라 `None`입니다.
+- 팔 수 있는 수량은 `quantity`가 아니라 `sellable_quantity`입니다.
+- `broker_symbol`은 키움이 보낸 원래 코드(`A005930`)이고, `symbol`은 시세 조회에 쓰는
+  여섯 자리 코드입니다. 모르는 형식이면 `symbol`이 `None`입니다.
+- 같은 종목이 여러 줄로 올 수 있습니다. 합치지 않고 받은 대로 줍니다.
+- 보유 종목이 많아 다음 페이지가 있으면 일부만 주지 않고 `IncompleteAccountData`를 냅니다.
+- 객체를 통째로 `print`하면 금액이 보이지 않습니다. 로그에 실수로 남는 것을 막기 위해서이며,
+  필요한 값은 예제처럼 하나씩 꺼내 쓰세요.
 
 ## 더 보기
 

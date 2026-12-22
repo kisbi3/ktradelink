@@ -1,4 +1,4 @@
-"""Experimental public market data (ADRs 0013, 0021, 0022 and 0023).
+"""Experimental market data and paper account reads (ADRs 0013, 0021-0023, 0034).
 
 This module only composes the existing private pieces:
 
@@ -7,10 +7,10 @@ This module only composes the existing private pieces:
     -> HttpsTransport quote send -> root status check -> native decoder -> typed model
 
 Nothing is sent unless the caller created the client with
-``allow_network=True`` and ``accept_unverified=True``. Each market-data
-call sends at most one token request and at most one quote request. Nothing
-is retried or refreshed in the background. Errors carry static reasons only
-(see ``ktradelink.errors``).
+``allow_network=True`` and ``accept_unverified=True``. Account reads also need
+``allow_account=True``. Each call sends at most one token request and at most
+one data request, reported as stage ``quote``. Nothing is retried or
+refreshed in the background. Errors carry static reasons only (see ``ktradelink.errors``).
 """
 
 import json
@@ -25,6 +25,7 @@ from time import monotonic_ns
 from typing import cast, overload
 
 from ktradelink import _https_transport as _transport
+from ktradelink._account import AccountPlan, decode_account, plan_account
 from ktradelink._credential_runtime import (
     CredentialError,
     CredentialFailure,
@@ -33,7 +34,12 @@ from ktradelink._credential_runtime import (
     InMemoryCredentialProvider,
     InMemoryTokenCache,
 )
-from ktradelink._daily_history import RegularDailyPlan, plan_regular_daily, select_daily
+from ktradelink._daily_history import (
+    DailyContinuation,
+    RegularDailyPlan,
+    plan_regular_daily,
+    select_daily,
+)
 from ktradelink._https_transport import (
     HttpsTransport,
     build_quote_request,
@@ -66,6 +72,7 @@ from ktradelink.errors import (
     BrokerUnavailable,
     ClientClosed,
     DeliveryState,
+    IncompleteAccountData,
     InvalidParameter,
     InvalidSymbol,
     InvalidVenue,
@@ -77,7 +84,15 @@ from ktradelink.errors import (
     TransportError,
     UnsupportedCapability,
 )
-from ktradelink.models import Candle, Market, OrderBook, OrderBookLevel, Ticker
+from ktradelink.models import (
+    Balance,
+    Candle,
+    Market,
+    OrderBook,
+    OrderBookLevel,
+    Position,
+    Ticker,
+)
 from ktradelink.models.candle import _session_anchor
 
 KNOWN_BROKERS = ("kis", "kiwoom", "ls", "db", "toss", "meritz")
@@ -142,12 +157,16 @@ _FETCH_ORDER_BOOK = {
     "toss": QuoteStatus(None, None),
 }
 _FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0)}
+_ACCOUNT = {"kiwoom": QuoteStatus("return_code", 0)}
 _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
     "load_markets": {"toss": QuoteStatus(None, None)},
+    "fetch_balance": _ACCOUNT,
+    "fetch_positions": _ACCOUNT,
 }
+_PAPER_ONLY = ("fetch_balance", "fetch_positions")
 
 _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.UNAUTHORIZED: AuthenticationError,
@@ -193,6 +212,8 @@ def _capability(broker: str, environment: str, method: str) -> Capability:
         state, reason = UNSUPPORTED, "environment_not_documented"
     elif broker not in _METHODS[method]:
         state, reason = UNSUPPORTED, "no_reviewed_token_and_quote_route"
+    elif method in _PAPER_ONLY and environment != "paper":
+        state, reason = UNSUPPORTED, "live_account_not_enabled"
     else:
         state, reason = DOCUMENTED_CANDIDATE, "publisher_documented_not_gateway_verified"
     venue = "BROKER_COMPOSITE" if method == "fetch_order_book" and broker == "toss" else "KRX"
@@ -508,6 +529,7 @@ def _daily_decoder_preflight() -> bool:
 
 
 _CONSTRUCT = object()
+_AccountResult = Balance | tuple[Position, ...]
 
 
 class BrokerClient:
@@ -519,7 +541,7 @@ class BrokerClient:
     """
 
     __slots__ = ("_broker", "_environment", "_identity", "_provider", "_cache",
-                 "_transport", "_deadline_ms", "_network", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
+                 "_transport", "_deadline_ms", "_network", "_account", "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_owner_pid", "_token_lock", "_state_lock", "_clearing", "_cleared", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock")
 
@@ -528,7 +550,7 @@ class BrokerClient:
                  kis_expiry_timezone: timezone | None, deadline_ms: int | None = None,
                  db_production_key_acknowledged: bool = False,
                  db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
-                 request_budget: SharedRequestBudget | None = None):
+                 request_budget: SharedRequestBudget | None = None, allow_account: bool = False):
         if key is not _CONSTRUCT:
             raise TypeError("create clients with ktradelink.connect()")
         self._broker = broker
@@ -540,6 +562,7 @@ class BrokerClient:
                                          rate_limit=rate_limit, request_budget=request_budget)
         self._deadline_ms = deadline_ms
         self._network = allow_network
+        self._account = allow_account
         self._kis_tz = kis_expiry_timezone
         self._db_prod_ack = db_production_key_acknowledged
         self._db_no_prior_ack = db_no_prior_token_acknowledged
@@ -762,6 +785,37 @@ class BrokerClient:
         self._ensure_token(plan, end)
         return self._fetch_quote(plan, end)
 
+    def _account_plan(self, method: str) -> AccountPlan:
+        if _capability(self._broker, self._environment, method).state != DOCUMENTED_CANDIDATE:
+            raise UnsupportedCapability("account_route_not_enabled")
+        if not self._account:
+            raise UnsupportedCapability("account_access_not_enabled")
+        self._require_network()
+        return plan_account(self._broker, self._environment, method)
+
+    def fetch_balance(self) -> Balance:
+        """Cash of the Kiwoom paper account that issued the key.
+
+        Requires ``allow_account=True``. Sends at most one token request and
+        one account request. Never retries.
+        """
+        end = self._deadline()
+        plan = self._account_plan("fetch_balance")
+        self._ensure_token(plan, end)
+        return cast(Balance, self._fetch_quote(plan, end))
+
+    def fetch_positions(self) -> tuple[Position, ...]:
+        """Holdings of the Kiwoom paper account that issued the key.
+
+        Same conditions as ``fetch_balance``. An empty account gives ``()``.
+        Raises ``IncompleteAccountData`` when the broker indicates more pages
+        and never returns part of the holdings.
+        """
+        end = self._deadline()
+        plan = self._account_plan("fetch_positions")
+        self._ensure_token(plan, end)
+        return cast(tuple[Position, ...], self._fetch_quote(plan, end))
+
     def _require_open(self) -> None:
         # Also guard local results that bypass authentication and the network.
         if self._token_owner_pid != getpid():
@@ -877,10 +931,12 @@ class BrokerClient:
     @overload
     def _fetch_quote(self, plan: MarketPlan, end: int | None = None) -> tuple[Market, ...]: ...
 
+    @overload
+    def _fetch_quote(self, plan: AccountPlan, end: int | None = None) -> _AccountResult: ...
+
     def _fetch_quote(
-        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
-        end: int | None = None,
-    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
+        self, plan: _transport._QuotePlan, end: int | None = None,
+    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | _AccountResult:
         failure: RequestFailure | None = None
         now = _now_ms("quote")
         try:
@@ -909,14 +965,14 @@ class BrokerClient:
         return result
 
     def _decode(
-        self, plan: QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan,
+        self, plan: _transport._QuotePlan,
         request: _transport.WireRequest, response: _transport.WireResponse,
-    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...]:
+    ) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | _AccountResult:
         received = DeliveryState.RESPONSE_RECEIVED
         _require_bound_response(request, response)
         # A mismatched transaction cannot authorize a cache change, even if
         # its HTTP 200 body looks like a documented authentication failure.
-        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan)
+        if (type(plan) in (QuoteRequestPlan, OrderBookRequestPlan, AccountPlan)
                 and self._broker in ("kis", "kiwoom") and response.quote_api_matched is not True):
             raise ResponseSchemaError("quote_api_id_mismatch", delivery=received, stage="quote")
         try:
@@ -932,20 +988,31 @@ class BrokerClient:
             profile = _FETCH_OHLCV[self._broker]
         elif type(plan) is MarketPlan:
             profile = _METHODS["load_markets"][self._broker]
+        elif type(plan) is AccountPlan:
+            profile = _ACCOUNT[self._broker]
         elif type(plan) is OrderBookRequestPlan:
             profile = _FETCH_ORDER_BOOK[self._broker]
         else:
             profile = _FETCH_TICKER[self._broker]
         status_result = status_failure(
             self._broker, profile, text,
-            symbol=None if isinstance(plan, MarketPlan) else plan.symbol,
+            symbol=None if isinstance(plan, (MarketPlan, AccountPlan)) else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan,
         )
         if status_result is not None:
             if status_result.drop_token:
                 self._drop_token(request.bearer_lease)
             raise status_result.error_cls(status_result.reason, delivery=received, stage="quote")
-        result: Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | None = None
+        if type(plan) is AccountPlan and plan.account_method == "fetch_positions":
+            if response.daily_continuation is DailyContinuation.MORE:
+                raise IncompleteAccountData("account_more_pages_indicated", delivery=received,
+                                            stage="quote")
+            if response.daily_continuation is not DailyContinuation.NONE:
+                raise ResponseSchemaError("account_continuation_invalid", delivery=received,
+                                          stage="quote")
+        result: (
+            Ticker | OrderBook | tuple[Candle, ...] | tuple[Market, ...] | _AccountResult | None
+        ) = None
         detail = None
         try:
             if type(plan) is RegularDailyPlan:
@@ -956,6 +1023,8 @@ class BrokerClient:
                 )
             elif type(plan) is MarketPlan:
                 result = decode_markets(plan, text)
+            elif type(plan) is AccountPlan:
+                result = decode_account(plan, text)
             elif type(plan) is OrderBookRequestPlan:
                 result = decode_offline_order_book_response(
                     plan, http_status=response.status, json_text=text
@@ -975,6 +1044,8 @@ class BrokerClient:
                                 continuation=response.daily_continuation)
         if type(plan) is MarketPlan:
             return cast(tuple[Market, ...], result)
+        if type(plan) is AccountPlan:
+            return cast(_AccountResult, result)
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (not isinstance(result, (Ticker, OrderBook)) or type(result) is not expected_type
                 or not isinstance(plan, (QuoteRequestPlan, OrderBookRequestPlan))
@@ -1004,7 +1075,7 @@ def connect(
     deadline_ms: int | None = None,
     db_production_key_acknowledged: bool = False,
     db_no_prior_token_acknowledged: bool = False, rate_limit: bool = False,
-    request_budget: SharedRequestBudget | None = None,
+    request_budget: SharedRequestBudget | None = None, allow_account: bool = False,
 ) -> BrokerClient:
     """Create an experimental client. Nothing is sent by this call.
 
@@ -1013,6 +1084,8 @@ def connect(
     - ``allow_network=True`` is required before a market-data method sends
       anything, and then ``accept_unverified=True`` must acknowledge that the
       capability is only ``documented_candidate``.
+    - ``allow_account=True`` additionally enables ``fetch_balance`` and
+      ``fetch_positions``. Kiwoom paper only. There are no orders.
     - KIS requires ``kis_expiry_timezone`` (a ``datetime.timezone``): the KIS
       token expiry is a naive timestamp whose time zone the publisher sample
       does not confirm. Other brokers reject it.
@@ -1037,8 +1110,13 @@ def connect(
         raise InvalidParameter("credentials_required")
     if (type(allow_network) is not bool or type(accept_unverified) is not bool
             or type(db_production_key_acknowledged) is not bool
-            or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool):
+            or type(db_no_prior_token_acknowledged) is not bool or type(rate_limit) is not bool
+            or type(allow_account) is not bool):
         raise InvalidParameter("flags_must_be_bool")
+    if allow_account and (
+        _capability(broker, environment, "fetch_balance").state != DOCUMENTED_CANDIDATE
+    ):
+        raise UnsupportedCapability("account_route_not_enabled")
     if request_budget is not None and (
         type(request_budget) is not SharedRequestBudget or not rate_limit
     ):
@@ -1070,5 +1148,5 @@ def connect(
         timeout_ms=timeout_ms, kis_expiry_timezone=kis_expiry_timezone, deadline_ms=deadline_ms,
         db_production_key_acknowledged=db_production_key_acknowledged,
         db_no_prior_token_acknowledged=db_no_prior_token_acknowledged, rate_limit=rate_limit,
-        request_budget=request_budget,
+        request_budget=request_budget, allow_account=allow_account,
     )
