@@ -13,7 +13,7 @@ existing `ktradelink.models.OrderBook`. Design: [ADR 0014](../decisions/0014-off
 | `ls` | `t1101` `t1101OutBlock`, JSON integers, `shcode` echo | yes | **no**: t1101 has no venue selector |
 | `db` | HOGA Out, five ranks, strings | yes | yes (live) |
 | `toss` | variable-depth result, BROKER_COMPOSITE | yes | yes (live) |
-| `meritz` | data, ten ranks, numeric, mandatory symbol | yes | no |
+| `meritz` | data, ten ranks, numeric, mandatory symbol | yes | yes (live) |
 
 See [additional source evidence](../brokers/market-data-controls-2026-12-19.md).
 

@@ -59,7 +59,10 @@ def status_failure(
     value = root[profile.status_field]
     if type(value) is not type(profile.status_ok):  # includes an explicit null
         return BodyErrorDecision(ResponseSchemaError, "quote_status_invalid")
-    success = value == profile.status_ok
+    # Meritz quotes can carry NUL bytes in the code next to valid data (ADR 0037).
+    # The native decoder then decides from the symbol echo and the prices.
+    success = value == profile.status_ok or (
+        broker == "meritz" and type(value) is str and "\0" in value)
     if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
         return BodyErrorDecision(ResponseSchemaError, "quote_status_conflict")
     if (symbol is not None and broker in ("kis", "kiwoom")

@@ -125,6 +125,7 @@ error chains the internal exception.
 A Meritz HTTP 500 with a recognized failure envelope can identify a
 token rejection, throttle or business error. An ambiguous HTTP 500 remains
 a server failure. The matching quote lease is dropped on EGW00121 or EGW00123.
+The short broker code is in `detail`, as `rsp_cd: IGW50024`, never the message.
 
 Other HTTP classes use the generic HTTP meaning of the status. Under
 [ADR 0017](../decisions/0017-broker-body-error-mapping.md) pinned KIS and

@@ -108,7 +108,8 @@ class TransportError(RuntimeError):
     """
 
     def __init__(self, kind: TransportFailure, delivery: DeliveryState,
-                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False):
+                 diagnostic: GatewayStatus | None = None, *, unauthorized: bool = False,
+                 detail: str | None = None):
         # A shallow copy shares field values but is a different send. Never
         # retain a request or its credentials just to identify a rejection.
         self._rejected_request: weakref.ReferenceType[WireRequest] | None = None
@@ -116,6 +117,7 @@ class TransportError(RuntimeError):
         self.kind = kind
         self.delivery = delivery
         self.diagnostic = diagnostic
+        self.detail = detail  # A short broker code such as "rsp_cd: IGW50024", or None.
         super().__init__(kind.value)
 
     def bind_rejection(self, receipt: ResponseReceipt) -> None:

@@ -1,7 +1,7 @@
 # KTradeLink 사용 가이드
 
 내 Python 코드에서 KTradeLink로 시세를 읽고 모의 주문을 내는 방법을 처음부터 순서대로 설명합니다.
-예제는 모두 **키움증권 모의투자** 기준입니다.
+15장을 뺀 예제는 모두 **키움증권 모의투자** 기준입니다.
 
 - [1. 지금 할 수 있는 것](#1-지금-할-수-있는-것)
 - [2. 설치](#2-설치)
@@ -17,6 +17,7 @@
 - [12. 모의 계좌 잔고](#12-모의-계좌-잔고)
 - [13. 분봉과 종목 목록](#13-분봉과-종목-목록)
 - [14. 모의 주문](#14-모의-주문)
+- [15. 메리츠 실전 시세](#15-메리츠-실전-시세)
 
 ## 1. 지금 할 수 있는 것
 
@@ -31,7 +32,7 @@
 | LS `ls` | 없음 | 현재가 |
 | DB `db` | 없음 | 현재가, 호가 |
 | 토스 `toss` | 없음 | 현재가, 통합 호가, 종목 목록 |
-| 메리츠 `meritz` | 없음 | 현재가 |
+| 메리츠 `meritz` | 없음 | 현재가, 호가 |
 
 표는 코드가 구현된 범위입니다. 실제 서버에서 확인한 것은
 [키움 모의투자 조회 일부](../brokers/kiwoom-paper-reads-2026-12-22.md)뿐입니다.
@@ -506,6 +507,60 @@ with open_kiwoom("1234", allow_account=True, allow_orders=True) as engine:
 - 장이 끝난 뒤에는 `broker_paper_market_closed`로 거절됩니다.
 - 체결 한 줄이 체결 한 번인지 주문 전체의 합계인지는 키움 문서에 없습니다. 더하기 전에
   직접 확인하세요.
+
+## 15. 메리츠 실전 시세
+
+메리츠는 [모의투자를 제공하지 않습니다](../brokers/meritz-reads-2026-12-22.md). 그래서 **실제 계좌의 키**로 실전 서버에 접속합니다.
+KTradeLink가 메리츠에 보내는 것은 토큰 발급, 현재가, 호가 요청뿐입니다. 계좌 조회와 주문은 없습니다.
+다만 같은 키로 다른 프로그램은 실제 주문을 낼 수 있으니 특히 조심해서 보관하세요.
+
+사용자 폴더의 `.ktradelink/meritz-live`에 다음 세 파일을 만들고 한 줄씩 적으세요.
+메신저나 채팅으로 보내지 말고 저장소 폴더에도 넣지 마세요.
+
+- `appkey.txt`, `secretkey.txt`: [메리츠 Open API](https://openapi.imeritz.com/howto-use)에서 발급받은 App Key와 App Secret
+- `mac.txt`: 이 PC의 MAC 주소. Windows에서는 PowerShell에서 `getmac`을 실행하면 `물리적 주소`로 나옵니다.
+  메리츠가 모든 조회에 요구하는 값이고 메리츠 서버로 전송됩니다. KTradeLink는 이 값을 스스로 찾지 않습니다.
+
+```python
+import time
+from pathlib import Path
+
+import ktradelink as kt
+from ktradelink.engine import BrokerEngine
+
+FOLDER = Path.home() / ".ktradelink" / "meritz-live"
+
+
+def load_meritz():
+    try:
+        app, secret, mac = ((FOLDER / name).read_text(encoding="utf-8-sig").strip()
+                            for name in ("appkey.txt", "secretkey.txt", "mac.txt"))
+        mac = mac.replace("-", "").replace(":", "").upper()
+        return kt.Credentials(app, secret, meritz_mac_address=mac)
+    except (OSError, ValueError, kt.InvalidParameter):
+        return None
+
+
+credentials = load_meritz()
+if credentials is None:
+    raise SystemExit("키 파일을 확인하세요. 아무것도 보내지 않았습니다.")
+
+with BrokerEngine(environment="live") as engine:
+    engine.add_broker("meritz", credentials=credentials,
+                      allow_network=True, accept_unverified=True)
+    try:
+        ticker = engine.fetch_ticker("meritz", "005930")
+        print("현재가", ticker.last, "시가", ticker.open, "고가", ticker.high, "저가", ticker.low)
+        time.sleep(0.5)    # 바로 이어서 부르면 호출 간격 제한에 걸립니다.
+        book = engine.fetch_order_book("meritz", "005930")
+        print("매도", book.asks[0].price, "매수", book.bids[0].price)
+    except kt.KTradeLinkError as error:
+        print("실패", error.stage, error.reason, error.detail)
+```
+
+- 실패하면 `rsp_cd: IGW50024`처럼 메리츠 오류 코드가 함께 나옵니다. 메리츠 안내문은 출력하지 않습니다.
+- 호가 10단계 중 하나라도 비어 있으면 지금은 오류로 처리합니다. 상한가나 하한가인 종목이 그럴 수 있습니다.
+- 일봉과 분봉은 아직 없습니다. 메리츠의 KRX 일봉은 정규장 뒤 거래까지 포함하고, 분봉에는 날짜가 없습니다.
 
 ## 더 보기
 

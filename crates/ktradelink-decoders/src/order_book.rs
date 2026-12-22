@@ -9,8 +9,8 @@ use ktradelink_core::{BookLevel, CoreOrderBook, OrderBookInput, Price, Venue};
 use serde_json::{Map, Value};
 
 use super::{
-    child_object, error, kiwoom_quote_price, object, required_identifier, required_status, Broker, DecodeError,
-    DecodeKind, StrictJson, MAX_JSON_BYTES,
+    child_object, error, kiwoom_quote_price, meritz_quote_status, object, required_identifier,
+    required_status, Broker, DecodeError, DecodeKind, StrictJson, MAX_JSON_BYTES,
 };
 
 /// Ten-rank routes. DB HOGA documents only five ranks.
@@ -260,7 +260,7 @@ pub fn decode_order_book_candidate(
             child_object(root, "Out")?
         }
         Broker::Meritz => {
-            required_status(root, "rsp_cd", "0000")?;
+            meritz_quote_status(root)?;
             let row = child_object(root, "data")?;
             required_identifier(row, "shrn_iscd", symbol)?;
             row

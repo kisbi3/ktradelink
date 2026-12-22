@@ -33,17 +33,19 @@ The portal is authoritative. No immutable revision was visible on the
   Device input is twelve uppercase hexadecimal characters from the operator.
   KTradeLink never discovers it. The actual device identifier goes to Meritz
   when a quote is sent. It is absent from the URL, token form, repr and errors.
-- Require HTTP 200, `rsp_cd` equal to `0000` and `data.shrn_iscd` matching
+- Require HTTP 200, `rsp_cd` equal to `0000` (or
+  [damaged by NUL bytes](meritz-reads-2026-12-22.md#damaged-success-code)) and `data.shrn_iscd` matching
   the requested symbol. The selector requests KRX but cannot prove venue.
   Time, entitlement, coverage and redistribution remain unverified.
 - Recognize only bounded, unambiguous HTTP 500 error bodies with a root
-  `rsp_cd` and optional string `rsp_msg`. Discard the message. Malformed,
+  `rsp_cd` and optional strings `rsp_msg` and `rsp_sub_msg`. Discard both messages. Malformed,
   duplicate, truncated or mixed HTTP 500 responses remain server failures.
   Interpret a quote refusal on HTTP 200 using the same pinned codes.
   `EGW00121` and `EGW00123` invalidate only the rejected quote lease.
   `EGW00200` is classified as throttling. The
   [historical note on conflicting codes](rate-limit-error-evidence-2026-11-05.md)
-  is still relevant. Do not infer a rate limit from `EGW00201` or text.
+  is still relevant. `EGW00201` is also throttling since the
+  [2026-12-22 check](meritz-reads-2026-12-22.md). Do not infer a limit from text.
   No status causes automatic retry.
 - Optional local pacing reserves 100 ms per quote and 1000 ms per token
   attempt for this client. The latter is local policy. Neither interval

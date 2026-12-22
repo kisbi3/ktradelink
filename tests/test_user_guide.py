@@ -16,8 +16,11 @@ import ktradelink as kt
 from ktradelink._krx_calendar import known_closure
 from tests.test_account_reads import CASH, ROW, holdings
 from tests.test_kiwoom_bundle import BAR, CHANGED, FILL, LISTED, OK, OPEN
+from tests.test_meritz_client import QUOTE, book_payload
+from tests.test_meritz_wire import DEVICE
+from tests.test_meritz_wire import TOKEN as TOKEN_BODY
 from tests.test_public_fetch_order_book import payload
-from tests.test_public_fetch_ticker import QUOTE_BODIES
+from tests.test_public_fetch_ticker import QUOTE_BODIES, body, connection, serve
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
@@ -162,7 +165,50 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 10
+    assert len(BLOCKS) == 11
+
+
+MERITZ = {"appkey.txt": "TEST_KEY\n", "secretkey.txt": "TEST_SECRET\n", "mac.txt": "00-00-00-00-00-00\n"}
+
+
+def _meritz(monkeypatch, tmp_path, files, *answers):
+    folder = tmp_path / ".ktradelink/meritz-live"
+    folder.mkdir(parents=True)
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    factory = serve(monkeypatch, *answers)
+    exec(compile(BLOCKS[10], "guide block 10", "exec"), {"__name__": "__main__"})
+    return factory
+
+
+def test_meritz_example_reads_once_each(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("_ktradelink_native")
+    quote, book = connection(data=body(QUOTE)), connection(data=body(book_payload()))
+    factory = _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)), quote, book)
+    assert capsys.readouterr().out.splitlines() == [
+        "현재가 71000 시가 None 고가 None 저가 None", "매도 71100 매수 70900"]
+    assert quote.request.call_args.kwargs["headers"]["mac_address"] == DEVICE
+    assert [call.args for call in factory.call_args_list] == [("openapi.imeritz.com",)] * 3
+
+
+def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("_ktradelink_native")
+    refusal = {"rsp_cd": "IGW50024", "rsp_msg": "PRIVATE", "rsp_sub_msg": "PRIVATE"}
+    factory = _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
+                      connection(500, body(refusal)))
+    assert capsys.readouterr().out == "실패 quote broker_request_rejected rsp_cd: IGW50024\n"
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("change", [
+    {"mac.txt": None}, {"mac.txt": "00-00"}, {"appkey.txt": ""}, {"secretkey.txt": None},
+])
+def test_meritz_example_stops_without_keys(monkeypatch, tmp_path, change):
+    files = {name: text for name, text in (MERITZ | change).items() if text is not None}
+    with pytest.raises(SystemExit) as stopped:
+        _meritz(monkeypatch, tmp_path, files)
+    assert stopped.value.__cause__ is stopped.value.__context__ is None
 
 
 @pytest.mark.parametrize("index,expected", [

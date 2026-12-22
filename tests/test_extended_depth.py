@@ -57,7 +57,7 @@ def test_db_validates_all_five_before_cap(field, value, monkeypatch):
     assert_clean(error.value)
 
 
-def test_meritz_offline_only_first_price_and_mandatory_echo():
+def test_meritz_first_price_and_mandatory_echo():
     pytest.importorskip("_ktradelink_native")
     data = {"shrn_iscd": "005930", "prpr_hour": "153000"}
     for n in range(1, 11):
