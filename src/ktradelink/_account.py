@@ -8,10 +8,10 @@ although each ka10075 row contains one.
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Literal
 
 from ktradelink._daily_history import DailyContinuation
 from ktradelink._order import MAX_AMOUNT, MERITZ_VENDORS, is_order_day
@@ -62,15 +62,16 @@ _MERITZ_STATES = {
     "US": {"0": "정상", "1": "거부", "2": "자동거부", "3": "자동취소(체결후)", "4": "미접수"},
 }
 _MERITZ_VENUES = {code: venue for venue, code in MERITZ_VENDORS.items()}
-# Refused, refused automatically, cancelled automatically: nothing is left to change.
-_MERITZ_ENDED = frozenset(_MERITZ_STATES["US"][code] for code in "123")
+# ovrs_stck_exch_idno of the publisher's exchange list. Its examples use OQ as the suffix of a code.
+_MERITZ_SUFFIXES = {"OQ": "NASDAQ", "NY": "NYSE", "AX": "AMEX"}
+_SUFFIX = re.compile("[A-Z]{1,2}")
 _DAY = re.compile("[0-9]{8}")
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
 _SIDES: dict[str | None, Literal["buy", "sell"]] = {
     "매수": "buy", "매도": "sell", "매수정정": "buy", "매도정정": "sell",
 }
-AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[Fill, ...]
+AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[Fill, ...] | tuple[int, str]
 # Kiwoom leaves out the zero before the point in some US amounts, as in "-.0346".
 _NUMBER = re.compile(r"[+-]?(?:[0-9]{1,18}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
 _WHOLE = re.compile(r"[+-]?[0-9]{1,18}")
@@ -92,6 +93,8 @@ class AccountPlan:
     query: tuple[tuple[str, str], ...] = ()
     venue: str = "KRX"
     day: str | None = None  # Only the Meritz KRX order list asks for one day, as YYYYMMDD.
+    # Order number, symbol and venue: read the list only to find this one order to change.
+    target: tuple[str, str, str] | None = field(default=None, repr=False)
 
 
 def _meritz_history(environment: str, account_method: str, symbol: str | None,
@@ -112,7 +115,11 @@ def _meritz_history(environment: str, account_method: str, symbol: str | None,
 
 
 def plan_account(broker: str, environment: str, account_method: str,
-                 symbol: str | None = None, *, venue: str = "KRX", day: str | None = None) -> AccountPlan:
+                 symbol: str | None = None, *, venue: str = "KRX", day: str | None = None,
+                 target: tuple[str, str, str] | None = None) -> AccountPlan:
+    if target is not None and (broker, environment, account_method, venue) != (
+            "meritz", "live", "fetch_open_orders", "US"):
+        raise QuotePlanUnavailable("account read takes no order")
     if (broker, environment, venue) == ("meritz", "live", "KRX") and account_method in (
             "fetch_open_orders", "fetch_fills"):
         return _meritz_history(environment, account_method, symbol, day)
@@ -125,7 +132,8 @@ def plan_account(broker: str, environment: str, account_method: str,
             raise QuotePlanUnavailable("account read takes no symbol")
         path, query = _MERITZ_US_REQUESTS[account_method]
         return AccountPlan(broker, environment, account_method, None,
-                           _origin(broker, environment), (), None, "GET", path, query, venue)
+                           _origin(broker, environment), (), None, "GET", path, query, venue,
+                           target=target)
     if venue != "KRX":
         if ((broker, environment, venue) != ("kiwoom", "paper", "US") or symbol is not None
                 or type(account_method) is not str or account_method not in _US_REQUESTS):
@@ -305,33 +313,50 @@ def _meritz_identity(plan: AccountPlan, row: dict) -> tuple[
             None if status is None else _MERITZ_STATES[plan.venue].get(status, status))
 
 
-def _names_listing(code: str, symbol: str) -> bool:
-    """Whether ``PLTR.OQ`` is ``PLTR`` with an exchange suffix. ``BRK.B`` may also be ``BRKb.N``."""
-    base, dot, suffix = code.rpartition(".")
+def _names_listing(code: str, symbol: str, venue: str) -> bool:
+    """Whether ``PLTR.OQ`` is ``PLTR`` on ``venue``. ``BRK.B`` may also be ``BRKb.NY``."""
+    base, _, suffix = code.rpartition(".")
     stem, share, letter = symbol.rpartition(".")
     names = (symbol, stem + letter.lower()) if share and len(letter) == 1 else (symbol,)
-    return bool(dot and suffix) and base in names
+    if base not in names or not _SUFFIX.fullmatch(suffix):
+        return False
+    # Only NASDAQ has published examples, so another spelling elsewhere is no conflict.
+    return _MERITZ_SUFFIXES.get(suffix, venue) == venue and (suffix == "OQ") == (venue == "NASDAQ")
 
 
-def us_order_to_change(orders: tuple[OpenOrder, ...], order_id: str, symbol: str,
-                       venue: str) -> tuple[int, str] | None:
-    """Shares left and date of the one listed order that a Meritz US change may name.
+def _us_order_to_change(target: tuple[str, str, str], root: dict) -> tuple[int, str] | tuple[()]:
+    """Shares left and date of the listed order that a US change may name, or nothing.
 
-    The change itself carries neither symbol nor exchange, so a row that contradicts
-    the caller or itself gives ``None``. ``venue`` is an exchange or ``"US"``.
+    The change itself carries neither symbol nor exchange. So the raw row has to show
+    an ordinary open limit order of the caller's instrument, with counts that agree.
+    ``target`` is order number, symbol, and an exchange or ``"US"``.
     """
-    rows = [row for row in orders if row.order_id == order_id]
+    if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
+        return ()
+    order_id, symbol, wanted = target
+    # Every market counts: the change names only the date and the number.
+    rows = [row for row in _rows(root, "data") if _meritz_order_id(row, "oder_no") == order_id]
     if len(rows) != 1:
-        return None
+        return ()
     row = rows[0]
-    if (row.symbol != symbol or not _names_listing(row.broker_symbol, symbol)
-            or venue not in ("US", row.venue)
-            or row.status in _MERITZ_ENDED or (row.side_label or "").endswith("취소")
-            or not 0 < row.remaining <= MAX_AMOUNT
-            or row.quantity is not None and row.remaining > row.quantity
-            or not is_order_day(row.date)):
-        return None
-    return row.remaining, cast(str, row.date)
+    venue = _MERITZ_VENUES.get(_text(row, "ovrs_exch_vndr_idno") or "")
+    ordered, filled, left, changeable = (
+        _meritz_whole(row, field) for field in ("odqt", "cntg_qty", "ncnt_qty", "oder_able_qty"))
+    day = _text(row, "oder_date")
+    if (venue is None or wanted not in ("US", venue)
+            or _text(row, "ovrs_stck_mrkt_tr_cls_code") != "01"
+            or _text(row, "ovrs_stck_symb_iscd") != symbol
+            or not _names_listing(_need_text(row, "iscd"), symbol, venue)
+            or _text(row, "aspr_type_code") != "2"  # limit
+            or _text(row, "oder_rctf_cncl_cls_code") not in ("0", "1")  # new or amended
+            or _text(row, "rctf_cncl_cls_code") not in (None, "1", "2")  # "3" is cancelled
+            or _text(row, "ovrs_stck_oder_stat_cls_code") not in ("0", "4")  # normal, not yet accepted
+            or _text(row, "loan_dtl_type_code") not in (None, "0000")
+            or ordered is None or filled is None or left is None
+            or filled < 0 or not 0 < left <= MAX_AMOUNT or filled + left > ordered
+            or changeable != left or day is None or not is_order_day(day)):
+        return ()
+    return left, day
 
 
 def _meritz_orders(plan: AccountPlan, root: dict) -> tuple[OpenOrder, ...] | tuple[Fill, ...]:
@@ -567,6 +592,8 @@ def decode_account(plan: AccountPlan, text: str) -> AccountResult:
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
     if plan.broker == "meritz":
+        if plan.target is not None:
+            return _us_order_to_change(plan.target, root)
         if plan.account_method in ("fetch_open_orders", "fetch_fills"):
             return _meritz_orders(plan, root)
         return _decode_meritz(plan, root) if plan.venue == "KRX" else _decode_meritz_us(plan, root)

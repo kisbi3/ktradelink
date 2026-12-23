@@ -38,14 +38,20 @@ publisher's `open-api-mcp`.
 - **KRX changes.** A given share count is sent as a partial change, so nothing beyond it is touched. `cancel_order`
   without a count cancels the whole order.
 - **US changes** first read today's open US orders, because the change itself names neither symbol nor exchange. The
-  order's date and remaining shares are sent. Nothing is written and the error is `order_not_in_open_list` unless
-  - the order number is listed exactly once;
-  - `ovrs_stck_symb_iscd` is the caller's symbol, and `iscd` is that symbol with an exchange suffix (`PLTR.OQ`). For
-    `BRK.B` both `BRK.B.N` and `BRKb.N` are taken, because the publisher shows no example;
-  - `ovrs_exch_vndr_idno` is the caller's exchange, unless the caller said `"US"`;
-  - the status is not `1` refused, `2` refused automatically or `3` cancelled automatically, and the row is not itself a
-    cancellation;
-  - the remaining count is positive and not above the ordered count, and the date exists in the calendar.
+  order's date and remaining shares are sent. The row as received has to **show an ordinary open limit order**; anything
+  else writes nothing and raises `order_not_in_open_list`. A missing required value counts as a mismatch.
+  - The order number is listed exactly once, over all countries, and the row is a US one.
+  - `ovrs_stck_symb_iscd` is the caller's symbol, and `iscd` is that symbol with an exchange suffix. For `BRK.B` both
+    `BRK.B.` and `BRKb.` are taken, because the publisher shows no example.
+  - `ovrs_exch_vndr_idno` is NASDAQ, NYSE or AMEX, and the caller's exchange unless the caller said `"US"`. The suffix
+    must not contradict it. All published examples are NASDAQ with `OQ`, so `OQ` and NASDAQ need each other. `NY` and
+    `AX`, from the exchange list, are bound too. Another suffix of one or two letters is taken for NYSE and AMEX.
+  - `aspr_type_code` is `2`, limit. A cancel has to repeat the type of the original, and only limit orders are in scope.
+  - `oder_rctf_cncl_cls_code` is a new or amended order, `ovrs_stck_oder_stat_cls_code` is `0` normal or `4` not yet
+    accepted, `rctf_cncl_cls_code` is not `3` cancelled, and it is not a loan order.
+  - Filled and remaining shares together are not above the ordered count, and `oder_able_qty`, the count that can be
+    changed, **equals** the remaining count. The count is never reduced silently.
+  - The date exists in the calendar.
 - **`venue="US"`** accepts an exchange only if the answer repeats the symbol with a positive price. A name without a
   usable price stops the call before the order.
 - `OpenOrder.date` and `OpenOrder.venue` are new and set only for US orders at Meritz.
@@ -58,7 +64,8 @@ publisher's `open-api-mcp`.
 - Only the optional caps of [ADR 0049](0049-order-limits.md) limit one order. Loss and the number of orders are not
   limited, and the price is not compared with the market.
 - A price far from the market can still fill, or be refused outside the daily price limit.
-- An open order whose status is missing or not published can still be changed. So can one whose separate
-  `rctf_cncl_cls_code` says `3`: that field is not read.
+- If the live server sends an open limit order in a form that these checks do not expect, it cannot be amended or
+  cancelled here. The error says that nothing was sent, and the broker's own app remains.
+- The list can change between the read and the change.
 - Not known: whether a partial change by the full remaining count behaves like a whole one, how long the open US list
   keeps an order, and whether the table (text) or the example (number) is right for US prices. Text is sent.

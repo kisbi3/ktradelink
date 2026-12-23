@@ -28,7 +28,7 @@ KRX = {"oder_no": 1234567, "orgl_oder_no": 0, "iscd": "A005930", "kor_issu_abwr_
        "rctf_cncl_cls_code": "1", "oder_cls_code": "01"}
 USA = {"oder_date": "20261222", "oder_no": 7654321, "orgl_oder_no": 7654320, "iscd": "ZZZQ.OQ",
        "ovrs_stck_mrkt_tr_cls_code": "01", "iscd_name": "가상전자", "ovrs_stck_symb_iscd": "ZZZQ",
-       "ovrs_exch_vndr_idno": "0537",
+       "ovrs_exch_vndr_idno": "0537", "oder_able_qty": 2, "rctf_cncl_cls_code": "1", "loan_dtl_type_code": "0000",
        "seln_byov_clcd": "1", "aspr_type_code": "2", "odqt": 3, "ovrs_stck_oder_prc": "93.2500",
        "cntg_qty": 1, "cntg_crnc_prc": "93.3000", "ncnt_qty": 2, "oder_rctf_cncl_cls_code": "1",
        "oder_exec_ymdh": "2026-12-22 23:41:05", "ovrs_stck_oder_stat_cls_code": "0", "oder_cfee": "0.0700"}
@@ -149,6 +149,13 @@ def test_order_lookups_need_the_account_opt_in(monkeypatch):
             plan_account("meritz", "live", "fetch_fills", **options)
     with pytest.raises(ValueError):
         plan_account("kiwoom", "paper", "fetch_fills", day="20261222")
+    target = ("1234567", "KO", "US")
+    for route in (("meritz", "live", "fetch_fills", "US"), ("meritz", "live", "fetch_open_orders", "KRX"),
+                  ("kiwoom", "paper", "fetch_open_orders", "US")):
+        with pytest.raises(ValueError):
+            plan_account(*route[:3], venue=route[3], day="20261222" if route[3] == "KRX" else None, target=target)
+    assert "1234567" not in repr(plan_account("meritz", "live", "fetch_open_orders", venue="US",
+                                              target=target))
     factory.assert_not_called()
 
 
@@ -214,6 +221,8 @@ def test_krx_minute_bars_stay_closed(monkeypatch):
 PLANS = {
     "orders": lambda: plan_account("meritz", "live", "fetch_open_orders", day="20261222"),
     "us_orders": lambda: plan_account("meritz", "live", "fetch_fills", venue="US"),
+    "us_change": lambda: plan_account("meritz", "live", "fetch_open_orders", venue="US",
+                                      target=("1234567", "KO", "NYSE")),
     "minutes": lambda: plan_us("meritz", "live", "fetch_minute_ohlcv", "KO", "NYSE", minutes=5),
 }
 

@@ -97,27 +97,6 @@ def test_a_us_change_takes_count_and_date_from_the_open_list(method, options, le
     assert (receipt.order_id, receipt.symbol, receipt.venue) == ("7654321", "KO", venue)
 
 
-@pytest.mark.parametrize("rows", [
-    [], [{**OPEN, "oder_no": 5}], [OPEN, OPEN], [{**OPEN, "ovrs_stck_symb_iscd": "AAPL"}],
-    [{**OPEN, "ncnt_qty": 0}], [{**OPEN, "ncnt_qty": 10**12}], [{**OPEN, "oder_date": ""}],
-    [{**OPEN, "oder_date": "2026-12-22"}], [{**OPEN, "oder_date": "19991222"}],
-    [{**OPEN, "oder_date": "20260230"}], [{**OPEN, "oder_date": "20261301"}],
-    [{**OPEN, "odqt": 3, "ncnt_qty": 4}], [{**OPEN, "odqt": 0}],
-    [{**OPEN, "ovrs_stck_oder_stat_cls_code": "1"}], [{**OPEN, "ovrs_stck_oder_stat_cls_code": "2"}],
-    [{**OPEN, "ovrs_stck_oder_stat_cls_code": "3"}], [{**OPEN, "oder_rctf_cncl_cls_code": "2"}],
-    [{**OPEN, "iscd": "PLTR.OQ"}], [{**OPEN, "iscd": "KO"}], [{**OPEN, "iscd": "KO."}],
-    [{**OPEN, "iscd": "KO.B.N"}], [{**OPEN, "iscd": "KOb.N"}],
-])
-@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
-def test_a_us_change_of_an_unlisted_order_writes_nothing(rows, engine_type, monkeypatch):
-    factory, _ = replies(monkeypatch, answer(rows, "5766"))
-    error = fails(on_engine, engine_type, "cancel_order", NO, "KO", venue="US")
-    assert (type(error), error.reason, error.stage, error.delivery) == (
-        kt.InvalidParameter, "order_not_in_open_list", "order", kt.DeliveryState.NOT_SENT)
-    assert diagnose(error).code == "order_not_in_open_list"
-    assert factory.call_count == 2
-
-
 def test_a_failed_lookup_says_that_no_order_was_sent(monkeypatch):
     factory, _ = replies(monkeypatch, answer([OPEN], "5762", tr_cont="1", tr_cont_key="x"))
     error = fails(client(**LIVE).cancel_order, NO, "KO", venue="US")
@@ -173,37 +152,96 @@ def on_engine(engine_type, method, *args, **options):
         return getattr(engine, method)("meritz", *args, **options)
 
 
+# What a listed row may not say when it is to be changed. None stands for a missing value.
+REFUSED = {
+    "oder_date": [None, "2026-12-22", "19991222", "20260230", "20261301"],
+    "ovrs_stck_mrkt_tr_cls_code": [None, "02"],
+    "ovrs_stck_symb_iscd": [None, "AAPL", "ko"],
+    "iscd": ["PLTR.OQ", "KO", "KO.", "KO.!", "KO.n", "KO.NYS", "KO.OQ", "KO.AX", "KO.B.N", "KOb.N", ".N"],
+    "ovrs_exch_vndr_idno": [None, "0000", "0104", "0537"],
+    "aspr_type_code": [None, *"1456789AB", "0"],
+    "oder_rctf_cncl_cls_code": [None, "2", "9"],
+    "rctf_cncl_cls_code": ["3", "9"],
+    "ovrs_stck_oder_stat_cls_code": [None, "1", "2", "3", "9"],
+    "loan_dtl_type_code": ["0101"],
+    "odqt": [None, 0, 1, 2, -3],
+    "cntg_qty": [None, -1, 2, 3],
+    "ncnt_qty": [None, 0, -1, 1, 3, 4, 10**12],
+    "oder_able_qty": [None, 0, 1, 3],
+}
+ROWS = [
+    [], [{**OPEN, "oder_no": 5}], [OPEN, OPEN], [OPEN, {**OPEN, "ovrs_stck_mrkt_tr_cls_code": "02"}],
+    [{**OPEN, "ncnt_qty": 10**12, "oder_able_qty": 10**12, "odqt": 10**12 + 1}],
+    *([{**OPEN, field: value}] for field, values in REFUSED.items() for value in values),
+    # A cancellation row stays one without a side.
+    *([{**OPEN, "oder_rctf_cncl_cls_code": "2", "seln_byov_clcd": side}] for side in ("1", "", None)),
+]
+
+
+def refused_change(engine_type, change, row, symbol, venue, monkeypatch):
+    factory, _ = replies(monkeypatch, answer(row, "5766"))
+    method, options = US_CHANGES[change]
+    error = fails(on_engine, engine_type, method, NO, symbol, venue=venue, **options)
+    assert error.stage == "order" and error.delivery is kt.DeliveryState.NOT_SENT
+    assert factory.call_count == 2  # the token and the list
+    return error
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("rows", ROWS)
+def test_only_an_ordinary_open_limit_order_is_changed(rows, change, engine_type, monkeypatch):
+    error = refused_change(engine_type, change, rows, "KO", "US", monkeypatch)
+    if rows and rows[0].get("iscd") is None:
+        assert type(error) is kt.ResponseSchemaError
+    else:
+        assert (type(error), error.reason) == (kt.InvalidParameter, "order_not_in_open_list")
+        assert diagnose(error).code == "order_not_in_open_list"
+
+
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("field", ["iscd", "oder_no", "odqt", "aspr_type_code"])
+@pytest.mark.parametrize("value", [None, True, [], 1.5])
+def test_an_unreadable_row_changes_nothing(field, value, change, monkeypatch):
+    refused_change(None, change, [{**OPEN, field: value}], "KO", "US", monkeypatch)
+
+
+NASDAQ = {"iscd": "PLTR.OQ", "ovrs_stck_symb_iscd": "PLTR", "ovrs_exch_vndr_idno": "0537"}
+BRK = {"iscd": "BRK.B.N", "ovrs_stck_symb_iscd": "BRK.B"}
+
+
 @pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
 @pytest.mark.parametrize("change", US_CHANGES)
 @pytest.mark.parametrize("row,symbol,venue", [
-    ({"ovrs_exch_vndr_idno": "0537"}, "KO", "NYSE"), ({"ovrs_exch_vndr_idno": "0321"}, "KO", "NASDAQ"),
-    ({"ovrs_exch_vndr_idno": "0000"}, "KO", "NYSE"), ({"ovrs_exch_vndr_idno": None}, "KO", "AMEX"),
-    ({"iscd": "PLTR.OQ"}, "KO", "US"), ({"ovrs_stck_symb_iscd": "PLTR"}, "KO", "US"),
-    ({"iscd": "BRKa.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
-    ({"iscd": "BRK.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
+    ({}, "KO", "NASDAQ"), ({}, "KO", "AMEX"), (NASDAQ, "PLTR", "NYSE"), (NASDAQ, "KO", "NASDAQ"),
+    ({**NASDAQ, "ovrs_exch_vndr_idno": "0321"}, "PLTR", "NYSE"), ({**NASDAQ, "iscd": "PLTR.N"}, "PLTR", "NASDAQ"),
+    ({**BRK, "iscd": "BRKa.N"}, "BRK.B", "US"), ({**BRK, "iscd": "BRK.N"}, "BRK.B", "US"),
+    ({**BRK, "iscd": "BRKB.N"}, "BRK.B", "US"),
 ])
 def test_a_us_change_never_names_another_listing(row, symbol, venue, change, engine_type, monkeypatch):
-    factory, _ = replies(monkeypatch, answer([{**OPEN, **row}], "5766"))
-    method, options = US_CHANGES[change]
-    error = fails(on_engine, engine_type, method, NO, symbol, venue=venue, **options)
-    assert (type(error), error.reason, error.delivery) == (
-        kt.InvalidParameter, "order_not_in_open_list", kt.DeliveryState.NOT_SENT)
-    assert factory.call_count == 2  # the token and the list
+    error = refused_change(engine_type, change, [{**OPEN, **row}], symbol, venue, monkeypatch)
+    assert (type(error), error.reason) == (kt.InvalidParameter, "order_not_in_open_list")
 
 
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
 @pytest.mark.parametrize("change", US_CHANGES)
 @pytest.mark.parametrize("row,symbol,venue", [
-    ({"iscd": "PLTR.OQ", "ovrs_stck_symb_iscd": "PLTR", "ovrs_exch_vndr_idno": "0537"}, "PLTR", "NASDAQ"),
-    ({"iscd": "BRK.B.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "NYSE"),
-    ({"iscd": "BRKb.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
-    ({"ovrs_exch_vndr_idno": "0000"}, "KO", "US"), ({"odqt": 2, "ncnt_qty": 2}, "KO", "NYSE"),
-    ({"odqt": None}, "KO", "NYSE"), ({"ovrs_stck_oder_stat_cls_code": "4"}, "KO", "NYSE"),
+    ({}, "KO", "NYSE"), ({}, "KO", "US"), ({"iscd": "KO.NY"}, "KO", "NYSE"),
+    (NASDAQ, "PLTR", "NASDAQ"), (NASDAQ, "PLTR", "US"), (BRK, "BRK.B", "NYSE"),
+    ({**BRK, "iscd": "BRKb.N"}, "BRK.B", "US"),
+    ({"iscd": "KO.AX", "ovrs_exch_vndr_idno": "0066"}, "KO", "AMEX"),
+    ({"odqt": 2, "cntg_qty": 0}, "KO", "NYSE"), ({"odqt": 9}, "KO", "NYSE"),
+    ({"oder_rctf_cncl_cls_code": "0", "ovrs_stck_oder_stat_cls_code": "4"}, "KO", "NYSE"),
+    ({"seln_byov_clcd": None, "loan_dtl_type_code": None, "rctf_cncl_cls_code": "2"}, "KO", "NYSE"),
 ])
-def test_a_consistent_open_order_can_be_changed(row, symbol, venue, change, monkeypatch):
+def test_a_consistent_open_order_can_be_changed(row, symbol, venue, change, engine_type, monkeypatch):
     _, (_, order) = replies(monkeypatch, answer([{**OPEN, **row}], "5766"), accepted())
     method, options = US_CHANGES[change]
-    receipt = getattr(client(**LIVE), method)(NO, symbol, venue=venue, **options)
-    assert written(order)[1]["odqt"] == 2 and (receipt.symbol, receipt.venue) == (symbol, venue)
+    receipt = on_engine(engine_type, method, NO, symbol, venue=venue, **options)
+    path, sent = written(order)
+    assert path == US + {"amend": "modify", "cancel": "cancel"}[change]
+    assert (sent["odqt"], sent["oder_cls_code"], sent["oder_date"]) == (2, "01", "20261222")
+    assert (receipt.symbol, receipt.venue) == (symbol, venue)
 
 
 @pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])

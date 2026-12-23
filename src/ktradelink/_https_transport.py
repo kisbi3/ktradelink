@@ -249,6 +249,7 @@ class WireRequest:
                     canonical = plan_account(
                         self.source.broker, self.source.environment, self.source.account_method,
                         self.source.symbol, venue=self.source.venue, day=self.source.day,
+                        target=self.source.target,
                     )
                 elif type(self.source) is MinutePlan:
                     canonical = plan_minutes(

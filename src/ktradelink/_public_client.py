@@ -31,7 +31,6 @@ from ktradelink._account import (
     decode_account,
     meritz_account_continuation,
     plan_account,
-    us_order_to_change,
 )
 from ktradelink._credential_runtime import (
     CredentialError,
@@ -1253,11 +1252,11 @@ class BrokerClient:
 
         Meritz takes no symbol or exchange there, so both are compared here.
         """
-        plan = self._account_plan("fetch_open_orders", venue=ANY_US)
+        plan = replace(self._account_plan("fetch_open_orders", venue=ANY_US),
+                       target=(order_id, symbol, venue))
         self._ensure_token(plan, end)
-        found = us_order_to_change(cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end)),
-                                   order_id, symbol, venue)
-        if found is None:
+        found = cast(tuple[int, str] | tuple[()], self._fetch_quote(plan, end))
+        if not found:
             raise InvalidParameter("order_not_in_open_list", stage="order")
         return found
 
