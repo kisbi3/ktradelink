@@ -32,7 +32,8 @@ USA = {"oder_date": "20261222", "oder_no": 7654321, "orgl_oder_no": 7654320, "is
        "deal_cls_code": "1", "cncl_cnfr_qty": 0, "ovrs_stck_rfus_idnt_code": "", "ovrs_stck_rfus_reas": "",
        "loan_date": "", "loan_srno": 0,
        "seln_byov_clcd": "1", "aspr_type_code": "2", "odqt": 3, "ovrs_stck_oder_prc": "93.2500",
-       "cntg_qty": 1, "cntg_crnc_prc": "93.3000", "ncnt_qty": 2, "oder_rctf_cncl_cls_code": "1",
+       "cntg_qty": 1, "cntg_crnc_prc": "93.3000", "cntg_camt": "93.3000", "ncnt_qty": 2,
+       "oder_rctf_cncl_cls_code": "1",
        "oder_exec_ymdh": "2026-12-22 23:41:05", "ovrs_stck_oder_stat_cls_code": "0", "oder_cfee": "0.0700"}
 BAR = {"korea_date": "20261223", "korea_hour": "000500", "oprc": "93.2126", "hprc": "93.2300",
        "lprc": "93.1900", "prpr": "93.2256", "cntg_vol": 21029, "acml_vol": 2569946}

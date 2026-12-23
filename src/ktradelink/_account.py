@@ -363,12 +363,15 @@ def _us_order_to_change(target: tuple[str, str, str], root: dict) -> tuple[int, 
             or not _names_listing(_need_text(row, "iscd"), symbol, venue)
             or any(_text(row, field) not in values for field, values in _ORDINARY.items())
             or any((_text(row, field) or "").strip() for field in _ORDINARY_BLANK)
-            or _meritz_whole(row, "loan_srno") not in (None, 0)
+            or _meritz_whole(row, "loan_srno") != 0  # Explicit: a missing number proves nothing.
             or _text(row, "deal_cls_code") != _text(row, "seln_byov_clcd")):
         return ()
-    # A new order has no original and an amended one does.
+    # A new order says zero for its original. An amended one names another order.
     original = _meritz_order_id(row, "orgl_oder_no")
-    if original == order_id or (original is None) != (_text(row, "oder_rctf_cncl_cls_code") == "0"):
+    if _text(row, "oder_rctf_cncl_cls_code") == "0":
+        if _meritz_whole(row, "orgl_oder_no") != 0:
+            return ()
+    elif original is None or original == order_id:
         return ()
     price, day = _meritz_number(row, "ovrs_stck_oder_prc"), _text(row, "oder_date")
     ordered, filled, cancelled, left, changeable = (_meritz_whole(row, field) for field in (
@@ -376,8 +379,14 @@ def _us_order_to_change(target: tuple[str, str, str], root: dict) -> tuple[int, 
     if (price is None or price <= 0 or day is None or not is_order_day(day)
             or ordered is None or filled is None or cancelled is None or left is None
             or filled < 0 or cancelled < 0 or not 0 < left <= MAX_AMOUNT
-            or filled + cancelled + left > ordered or changeable != left):
+            or filled + cancelled + left > ordered or changeable != left
+            or filled and _text(row, "ovrs_stck_oder_stat_cls_code") == "4"):  # not yet accepted
         return ()
+    # Fill price and amount are zero without a fill, and only then.
+    for name in ("cntg_crnc_prc", "cntg_camt"):
+        value = _meritz_number(row, name)
+        if value is None or value < 0 or (value > 0) != (filled > 0):
+            return ()
     return left, day
 
 

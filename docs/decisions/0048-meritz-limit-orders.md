@@ -49,28 +49,34 @@ publisher's `open-api-mcp`.
 
 ## What a US change needs from the listed order
 
-A missing value is a mismatch, except where the ordinary value is itself blank.
+A missing value is a mismatch, except where the ordinary value is itself blank. A zero has to be sent as a zero: a
+missing, null or empty number does not count as one.
 
 | Fields | Needed |
 | --- | --- |
+| `oder_no` | The caller's order number, once in the whole list. Every other row needs a number too |
 | `ovrs_stck_symb_iscd` | The caller's symbol |
 | `iscd` | That symbol with a suffix of one or two letters. For `BRK.B` both `BRK.B.` and `BRKb.` are taken, because the publisher shows no example |
 | `ovrs_exch_vndr_idno` | NASDAQ, NYSE or AMEX, and the caller's exchange unless the caller said `"US"`. The suffix must not contradict it: `OQ` and NASDAQ need each other, and `NY` and `AX` are bound to theirs. Published examples are all NASDAQ, so another suffix is taken for NYSE and AMEX |
 | `ovrs_stck_mrkt_tr_cls_code` | `01`, US |
 | `seln_byov_clcd`, `deal_cls_code` | Sell or buy, and both the same |
 | `aspr_type_code`, `ovrs_stck_oder_prc` | `2` limit, with a positive price. A cancel has to repeat the type of the original, and only limit orders are in scope |
-| `oder_rctf_cncl_cls_code`, `orgl_oder_no` | `0` new without an original, or `1` amended with one |
+| `oder_rctf_cncl_cls_code`, `orgl_oder_no` | `0` new with the original given as zero, or `1` amended with another order's number |
 | `rctf_cncl_cls_code` | `1` or `2`, not `3` cancelled |
-| `ovrs_stck_oder_stat_cls_code` | `0` normal or `4` not yet accepted |
+| `ovrs_stck_oder_stat_cls_code` | `0` normal, or `4` not yet accepted without any fill |
 | `ovrs_stck_rfus_idnt_code`, `ovrs_stck_rfus_reas` | Blank. The text is never shown |
-| `loan_dtl_type_code`, `loan_date`, `loan_srno` | `0000`, blank and zero |
+| `loan_dtl_type_code`, `loan_date`, `loan_srno` | `0000`, blank, and an explicit zero |
 | `odqt`, `cntg_qty`, `cncl_cnfr_qty`, `ncnt_qty` | Filled, cancelled and remaining shares together not above the ordered count, with some remaining |
+| `cntg_crnc_prc`, `cntg_camt` | Explicit zeros without a fill, and both positive with one. How several fills are priced is not judged |
 | `oder_able_qty` | **Equal** to the remaining count. The count is never reduced silently |
 | `oder_date` | A date in the calendar |
 
-Not compared, because they do not contradict an open order or have no published values for it: names, times, fill price
-and amount, fees, units, decimals, `onln_yn`, `oder_cond_cls_code`, and the requested or confirmed amendment counts and
-requested cancel count (`rctf_odqt`, `rctf_cnfr_qty`, `cncl_odqt`), whose meaning on an amended row is not explained.
+Not compared, because they do not contradict an open order or have no published values for it: names, times, fees,
+units, decimals, `onln_yn`, `oder_cond_cls_code`, and the requested or confirmed amendment counts and requested cancel
+count (`rctf_odqt`, `rctf_cnfr_qty`, `cncl_odqt`), whose meaning on an amended row is not explained.
+
+Assumptions of this library that the publisher does not state, to confirm with real rows: an order with status `4` can be
+changed, the suffixes of NYSE and AMEX, and how a class share is spelled in `iscd`.
 
 ## Limits
 
