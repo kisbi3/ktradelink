@@ -52,4 +52,9 @@ SDK `cc4181c7e52dbf9b769ac15d671d4aef7b626a10` with the path and query of one re
 - Kiwoom live gave the 244 bars of paper. For 005930, 36 of 38 days had another close than the regular session.
 - **0000D0 differs by the adjustment.** The unadjusted bars around 2026-11-26 are equal at both brokers. The adjusted prices differ by up to
   4 won, and Kiwoom adjusts the volume too while Meritz does not. The cause of the adjustment was not looked up. It may be a distribution of this ETF.
-- The volume of 005930 was larger at Kiwoom on the eight differing days that were printed. Why is unknown.
+- **The volume of 005930 is short in Meritz's KRX bars.** 78 days from 2026-09-01, read at 21:03 KST with each market. Both brokers had the
+  same NXT and the same combined volume on every day. At Kiwoom KRX and NXT add up to the combined volume every day. At Meritz they do
+  not on 15 days, and its KRX volume is short by exactly the difference between the brokers: every trading day from 2026-09-16 to 2026-10-08
+  and the current day.
+- A public chart had Kiwoom's volume on the 14 past days and Meritz's on the current day, so a part of the current day's volume
+  probably arrives later. The missing part was never larger than the trades after the regular session. What it consists of is unknown.

@@ -33,5 +33,6 @@ market choice and then for this change. Extends [ADR 0022](0022-bounded-regular-
 
 ## Unverified
 
-Why the volume of one share differed on some days, whether a broker changes a bar later, and every day before the compared ranges. Each
+Which trades Meritz's KRX volume lacked on 15 of 78 days of one share, whether a broker changes a bar later, and every day before the
+compared ranges. Each
 broker adjusts past prices in its own way, so bars before a distribution or a split can differ a little.
