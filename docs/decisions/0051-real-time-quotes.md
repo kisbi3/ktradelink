@@ -72,15 +72,17 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 7. **An unreadable message ends the stream** with an error. That includes a book with a missing rank, which is not an empty one. Unknown
    message kinds are counted and never shown as data.
 8. **An answer must fit its request.** Meritz's must have `tr_type` 1 and may name the share. Kiwoom's must have a `return_code`. Another
-   action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream.
+   action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream. Each connection starts
+   with nothing confirmed. Quotes of a request without its answer wait for it and are dropped if it is refused. Quotes of something not
+   requested yet on this connection end the stream.
 9. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
 10. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
     text, a side code longer than one character is refused, and a finished stream keeps no exception, whose frames would hold the token. Redirects, proxies from the environment and
     compression are off. TLS is verified as for other requests.
 11. **One Kiwoom stream per client.** A second one is refused before connecting. The place is free again only when the first one's thread
     has ended.
-12. **A cancelled opening sends nothing more.** A request already sent is finished. No other request, token request or connection
-    follows. `close()` waits up to five seconds. If a token request takes longer, `closed` stays `False` until the thread has ended.
+12. **A cancelled opening sends nothing more.** A request already written is finished. No other one is written, and nothing connects,
+    also when the cancellation comes while a request is connecting. `close()` waits up to five seconds. If a token request takes longer, `closed` stays `False` until the thread has ended.
     `AsyncBrokerEngine.aclose()` waits the same way without holding up the event loop.
 
 ## Dependency

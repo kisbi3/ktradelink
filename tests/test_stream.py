@@ -18,8 +18,9 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _pacing, _stream
+from ktradelink._https_transport import HttpsTransport
 from ktradelink._stream import QuoteStream, open_link
-from ktradelink._stream_wire import Topic, is_ping, plan_stream, requests, subscriptions
+from ktradelink._stream_wire import CHANNELS, Topic, is_ping, plan_stream, requests, subscriptions
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.models import OrderBookLevel, StreamBook, StreamGap, StreamTrade
@@ -110,14 +111,11 @@ class FakeLink:
         self.pending.append(OK[root["trnm"]] if "trnm" in root else m_answer(root["body"]["tr_cd"]))
 
     async def receive(self):
-        if self.pending:
-            step = self.pending.pop(0)
-        elif self.script:
-            step = self.script.pop(0)
-        else:
-            while not self.closed.is_set():
-                await asyncio.sleep(0.002)
-            raise _stream._Lost(None)
+        while not self.pending and not self.script:
+            if self.closed.is_set():
+                raise _stream._Lost(None)
+            await asyncio.sleep(0.002)
+        step = (self.pending or self.script).pop(0)
         if type(step) is tuple:
             raise _stream._Lost(step[1])
         return step if type(step) is str else json.dumps(step)
@@ -529,6 +527,56 @@ def test_only_one_character_of_a_side_code_is_passed_on(code, shown, monkeypatch
             return
         error = fails(events.read, 2)
     assert error.detail == "cntg_cls_code: InvalidValue" and TOKEN not in repr(error)
+
+
+def test_no_quote_is_shown_before_the_sign_in(monkeypatch):
+    good = [OK["LOGIN"], OK["REG"], ("close", 1011)]
+    server = Server(monkeypatch, good, [real("0B", K_TRADE), OK["LOGIN"]], [], answer=False)
+    with stream() as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        error = fails(events.read, 2)
+    assert (error.reason, error.detail) == ("stream_message_invalid", "topic: NotSubscribed")
+    assert len(server.links) == 2 and len(server.links[1].sent) == 1
+
+
+def test_no_quote_is_shown_before_its_share_was_requested(monkeypatch):
+    two = (("005930", "005930", "KRX"), ("000660", "000660", "KRX"))
+    ack = m_answer("ohhts_stck_cntg")
+    early = m_data("ohhts_stck_cntg", {**M_TRADE, "shrn_iscd": "000660"}, "000660")
+    server = Server(monkeypatch, [ack, ack, ("close", 1011)], [early], [], answer=False)
+    with stream("meritz", two, ("trades",)) as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        assert fails(events.read, 2).detail == "topic: NotSubscribed"
+    assert len(server.links) == 2
+
+
+@pytest.mark.parametrize("broker", ["kiwoom", "meritz"])
+@pytest.mark.parametrize("accepted", [True, False])
+def test_quotes_wait_for_the_answer_to_their_subscription(broker, accepted, monkeypatch):
+    if broker == "kiwoom":
+        before, trade = [OK["LOGIN"]], real("0B", K_TRADE)
+        answer = OK["REG"] if accepted else {"trnm": "REG", "return_code": 1, "return_msg": ""}
+    else:
+        before, trade = [], m_data("ohhts_stck_cntg", M_TRADE)
+        answer = m_answer("ohhts_stck_cntg", "00000" if accepted else "WSC00110")
+    good = [*before, OK["REG"] if broker == "kiwoom" else m_answer("ohhts_stck_cntg"), ("close", 1011)]
+    server = Server(monkeypatch, good, [*before, trade], answer=False)
+    with stream(broker, channels=("trades",)) as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        wait_for(lambda: events._held)
+        assert events.read(0.05) is None  # Not confirmed, so not shown.
+        server.links[1].script.append(answer)
+        if accepted:
+            assert isinstance(events.read(2), StreamTrade)
+        else:
+            assert fails(events.read, 2).reason.startswith("stream_")
+        assert not events._held
+
+
+def test_quotes_without_an_answer_are_not_collected_forever(monkeypatch):
+    monkeypatch.setattr(_stream, "HELD", 3)
+    Server(monkeypatch, [OK["LOGIN"], *[real("0B", K_TRADE)] * 4], answer=False)
+    assert fails(stream).reason == "stream_answer_unexpected"
 
 
 def test_the_share_named_in_an_answer_may_be_the_right_one(monkeypatch):
@@ -1045,6 +1093,70 @@ def test_cancelling_stops_every_request_not_yet_sent(held, symbol, venue, sent, 
             assert asked[-1] == "usa20100"
 
     asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def pause(monkeypatch, name, at):
+    """Hold the ``at``-th call of a step of the HTTPS sender."""
+    step, calls, reached, release = getattr(HttpsTransport, name), [], threading.Event(), threading.Event()
+
+    def held(self, *args, **options):
+        calls.append(1)
+        if len(calls) == at:
+            reached.set()
+            release.wait(5)
+        return step(self, *args, **options)
+
+    monkeypatch.setattr(HttpsTransport, name, held)
+    return reached, release
+
+
+@pytest.mark.parametrize("timed", [True, False])
+@pytest.mark.parametrize("step", ["_connect", "_open_https", "_admit_write", "_checked_binding_time"])
+@pytest.mark.parametrize("venue,at,sent", [
+    ("NYSE", 1, []), ("NYSE", 2, ["token"]), ("US", 1, []), ("US", 2, ["token"])])
+def test_cancelling_inside_the_sender_stops_the_write(venue, at, sent, step, timed, https, monkeypatch):
+    server, asked = Server(monkeypatch, []), answers(https)
+    # The binding is checked before connecting, after it, and last before the write.
+    reached, release = pause(monkeypatch, step, at * 3 if step == "_checked_binding_time" else at)
+    errors = []
+
+    def attempt(client, opening):
+        try:
+            client._open_stream(opening, ["KO"], CHANNELS, venue, 10)
+        except kt.KTradeLinkError as error:
+            errors.append(error)
+
+    with us.client(rate_limit=True, deadline_ms=10_000 if timed else None) as client:
+        opening = _stream.Opening()
+        worker = threading.Thread(target=attempt, args=(client, opening))
+        worker.start()
+        assert reached.wait(5)
+        opening.cancel()
+        release.set()
+        worker.join(5)
+        assert not worker.is_alive() and not client._streams
+    assert asked == sent and not server.links
+    assert https.call_count == at - (step == "_connect")
+    assert [(type(error), error.reason, error.delivery) for error in errors] == [
+        (kt.ClientClosed, "stream_closed", kt.DeliveryState.NOT_SENT)]
+
+
+@pytest.mark.parametrize("timed", [True, False])
+def test_closing_a_stream_inside_its_token_request_stops_the_write(timed, https, monkeypatch):
+    """The stream's own thread asks for the token here."""
+    server, asked = Server(monkeypatch, []), answers(https)
+    monkeypatch.setattr(kt.BrokerClient, "_stream_listing", lambda self, symbol, venue: (symbol, symbol, "NYSE"))
+    reached, release = pause(monkeypatch, "_admit_write", 1)
+    with us.client(rate_limit=True, deadline_ms=10_000 if timed else None) as client:
+        opening = _stream.Opening()
+        worker = threading.Thread(target=lambda: fails(client._open_stream, opening, ["KO"], CHANNELS, "US", 10))
+        worker.start()
+        assert reached.wait(5)
+        opening.cancel()
+        release.set()
+        worker.join(5)
+        assert not worker.is_alive() and not client._streams
+    assert not asked and not server.links
 
 
 def test_the_event_loop_goes_on_while_the_engine_closes(monkeypatch):

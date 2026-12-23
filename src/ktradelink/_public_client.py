@@ -92,7 +92,7 @@ from ktradelink._request_plan import (
     decode_offline_quote_response,
     plan_ticker_request,
 )
-from ktradelink._stream import Opening, QuoteStream, check_wanted, while_wanted
+from ktradelink._stream import Opening, QuoteStream
 from ktradelink._stream_wire import (
     CHANNELS,
     MAX_STREAMS,
@@ -117,6 +117,7 @@ from ktradelink._us_equity import (
     us_spelling_known,
 )
 from ktradelink._us_sources import unknown_symbol
+from ktradelink._wanted import check_wanted, until
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -263,6 +264,7 @@ _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.EVIDENCE_MISSING: UnsupportedCapability,
     # Only close() changes this client's credentials.
     TransportFailure.STALE_CREDENTIAL: ClientClosed,
+    TransportFailure.GIVEN_UP: ClientClosed,
 }
 
 
@@ -1169,7 +1171,7 @@ class BrokerClient:
         stream = None
         try:
             found = []
-            with while_wanted(opening.check):
+            with until(opening.cancelled):
                 for index, symbol in enumerate(symbols):
                     if index and self._broker == "kiwoom":
                         self._rest(1.2)  # The paper server refused six checks at the usual spacing.

@@ -118,6 +118,13 @@ def requests(plan: StreamPlan, token: str) -> list[tuple[str, str | None, dict[s
             ("REG", None, {"trnm": "REG", "grp_no": "1", "refresh": "1", "data": [data]})]
 
 
+def covered(plan: StreamPlan, name: str, key: str | None) -> tuple[Topic, ...]:
+    """The topics that one of these requests subscribes to. A sign-in has none."""
+    if plan.broker == "kiwoom":
+        return plan.topics if name == "REG" else ()
+    return tuple(topic for topic in plan.topics if (topic.kind, topic.key) == (name, key))
+
+
 def is_ping(root: object) -> bool:
     return type(root) is dict and root.get("trnm") == "PING"
 
@@ -196,6 +203,8 @@ def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int,
     if type(rows) is not list:
         raise ValueError("data: InvalidEnvelope")
     kinds = {topic.kind for topic in plan.topics}
+    if not kinds:
+        raise ValueError("topic: NotSubscribed")  # Before the sign-in or the request.
     found = []
     for row in rows:
         if type(row) is not dict:

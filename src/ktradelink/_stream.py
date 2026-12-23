@@ -17,18 +17,19 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from dataclasses import replace
 from typing import Any, Never, Self, SupportsIndex
 
 from ktradelink._stream_wire import (
     Answer,
     StreamPlan,
+    covered,
     is_ping,
     read_kiwoom,
     read_meritz,
     requests,
 )
+from ktradelink._wanted import until
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -43,13 +44,14 @@ from ktradelink.errors import (
     TransportError,
     UnsupportedCapability,
 )
-from ktradelink.models.stream import StreamEvent, StreamGap
+from ktradelink.models.stream import StreamBook, StreamEvent, StreamGap, StreamTrade
 
 BACKOFF_S = (2.0, 4.0, 8.0)
 STEADY_S = 60.0  # A connection that lasted this long earns new attempts.
 ANSWER_S = 10.0
 CONNECT_S = 10.0
 CLOSE_S = 5.0
+HELD = 10_000  # Quotes that wait for the answer to their subscription.
 _WAIT_SLICE_S = 0.5  # An endless wait cannot be interrupted with Ctrl+C on Windows.
 _DETAIL = re.compile(r"[A-Za-z0-9_]{1,40}: [A-Za-z]{1,40}")
 # Messages contain the token, so the library's own log stays off.
@@ -81,26 +83,6 @@ class _Lost(Exception):
         super().__init__("connection lost")
 
 
-# Raises when the stream that the running requests are for is not wanted any more.
-_WANTED: ContextVar[Callable[[], None] | None] = ContextVar("ktradelink_stream_wanted", default=None)
-
-
-@contextmanager
-def while_wanted(check: Callable[[], None]) -> Iterator[None]:
-    """Let ``check_wanted()`` stop the requests made inside, each before it is sent."""
-    before = _WANTED.set(check)
-    try:
-        yield
-    finally:
-        _WANTED.reset(before)
-
-
-def check_wanted() -> None:
-    check = _WANTED.get()
-    if check is not None:
-        check()
-
-
 class Opening:
     """Lets another thread give up a stream that is still being opened."""
 
@@ -111,9 +93,8 @@ class Opening:
         self._cancelled = False
         self._stream: QuoteStream | None = None
 
-    def check(self) -> None:
-        if self._cancelled:
-            raise ClientClosed("stream_closed", stage="stream")
+    def cancelled(self) -> bool:
+        return self._cancelled
 
     def attach(self, stream: "QuoteStream") -> None:
         """From here on a cancellation stops the stream itself, before it starts or after."""
@@ -271,7 +252,8 @@ class QuoteStream:
 
     __slots__ = ("_plan", "_token", "_on_end", "_buffer", "_size", "_dropped", "_lost_gap", "_ignored",
                  "_shown", "_last_ms", "_ready", "_stop", "_started", "_opened", "_up", "_ended",
-                 "_failure", "_thread", "_loop", "_task", "_link", "_notify", "_pid")
+                 "_failure", "_thread", "_loop", "_task", "_link", "_notify", "_pid",
+                 "_asked", "_waiting", "_held")
 
     def __init__(self, plan: StreamPlan, token: Callable[[], str], *, buffer: int,
                  on_end: Callable[["QuoteStream"], None]):
@@ -297,6 +279,11 @@ class QuoteStream:
         self._link: Link | None = None
         self._notify: Callable[[], None] | None = None
         self._pid = os.getpid()
+        # Of the current connection: what was requested, what is not confirmed yet as
+        # (symbol, channel), and the quotes that came for it.
+        self._asked = plan
+        self._waiting: frozenset[tuple[str, str]] = frozenset()
+        self._held: list[StreamTrade | StreamBook] = []
 
     def __repr__(self) -> str:
         return (f"QuoteStream(broker={self._plan.broker!r}, subscriptions={len(self._plan.topics)}, "
@@ -477,22 +464,23 @@ class QuoteStream:
         if self._stop.is_set():
             raise asyncio.CancelledError
 
-    def _check_open(self) -> None:
-        if self._stop.is_set():
-            raise ClientClosed("stream_closed", stage="stream")
-
     async def _open(self) -> Link:
         assert self._token is not None
-        with while_wanted(self._check_open):
+        with until(self._stop.is_set):
             token = self._token()  # May send one token request. No connection is open yet.
         self._check_stop()
+        self._asked, self._waiting, self._held = replace(self._plan, topics=()), frozenset(), []
         link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
         for name, key, message in requests(self._plan, token):
             self._check_stop()
+            topics = covered(self._plan, name, key)
+            self._asked = replace(self._plan, topics=self._asked.topics + topics)
+            self._waiting = frozenset((topic.symbol, topic.channel) for topic in topics)
             await link.send(json.dumps(message, separators=(",", ":")))
             try:
                 async with asyncio.timeout(ANSWER_S):
                     await self._answered(link, name, key)
+                    self._release()
                     continue
             except TimeoutError:
                 pass
@@ -501,11 +489,17 @@ class QuoteStream:
         return link
 
     async def _answered(self, link: Link, name: str, key: str | None) -> None:
-        """Wait for the answer to one request. Quotes that arrive meanwhile are kept."""
+        """Wait for the answer to one request. Quotes of confirmed ones go on meanwhile."""
         while (answer := await self._take(link, await link.receive())) is None:
             pass
         if answer.name != name or answer.key not in (None, key):
             raise self._unexpected()
+
+    def _release(self) -> None:
+        """The request is confirmed, so the quotes that came before its answer are good."""
+        held, self._held, self._waiting = self._held, [], frozenset()
+        for event in held:
+            self._push(event)
 
     @staticmethod
     def _unexpected() -> KTradeLinkError:
@@ -527,8 +521,8 @@ class QuoteStream:
             return None
         if type(root) is dict:
             try:
-                result = (read_kiwoom(self._plan, root, text, now) if self._plan.broker == "kiwoom"
-                          else read_meritz(self._plan, root, now))
+                result = (read_kiwoom(self._asked, root, text, now) if self._plan.broker == "kiwoom"
+                          else read_meritz(self._asked, root, now))
             except (ValueError, TypeError, ArithmeticError) as error:
                 message = str(error)
                 detail = message if _DETAIL.fullmatch(message) else "message: InvalidValue"
@@ -545,7 +539,13 @@ class QuoteStream:
                 else:
                     self._ignored += 1
                 for event in result:
-                    self._push(event)
+                    channel = "trades" if type(event) is StreamTrade else "order_book"
+                    if (event.symbol, channel) not in self._waiting:
+                        self._push(event)
+                    elif len(self._held) < HELD:
+                        self._held.append(event)
+                    else:
+                        raise self._unexpected()  # Only the answer to the request does not come.
                 return None
         raise ResponseSchemaError("stream_message_invalid", stage="stream", detail=detail,
                                   delivery=DeliveryState.RESPONSE_RECEIVED)
@@ -573,6 +573,7 @@ class QuoteStream:
             failure = (TransportError, "stream_failed", DeliveryState.UNKNOWN, "stream", None)
         with self._ready:
             self._loop = self._task = self._link = None
+            self._held = []
             if not self._stop.is_set():
                 self._failure = failure
         self._end()
