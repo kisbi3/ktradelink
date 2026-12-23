@@ -8,6 +8,7 @@ paper server and Meritz's live server. Account details, keys, prices and raw res
 | 15:24 | `72123037034839f70ede1d38a1b18cf6124ad6fb`, with a local script | 41 | Shape of the answers |
 | 15:33 | `5b29b657ec570d2aaaff2e35397d178b23759d38` | 28 and exchange lookups | The finished methods, compared |
 | 15:34 | the same, with a local script | 12 | Which seconds a one-minute bar holds |
+| 16:38 | `6004148b9b54034522e990f1e8f01be17ef52d01` | 35 | Stricter row checks on real pages |
 
 ## Shape of the answers
 
@@ -54,6 +55,13 @@ The volume of every closed one-minute bar was compared with the sum of the singl
 
 A trade in the first second of a minute is therefore in different bars at the two brokers. The SDK keeps both as
 reported. Longer bars and US bars were not checked this way.
+
+## Stricter checks after the first review
+
+Minute bars of 1 and 60 minutes and bars of 1 and, at Kiwoom, 10 trades were read for 005930, 035720, 069500, KO and NVDA.
+
+- **34 of 35 pages were accepted.** No row had an open or close outside high and low, a zero price or a missing volume.
+- One Kiwoom request got HTTP 429. It was the second one to the KRX tick route within a second. It was not sent again.
 
 ## Not checked
 
