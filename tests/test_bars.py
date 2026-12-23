@@ -96,6 +96,21 @@ def test_kiwoom_us_end_date_is_a_new_york_day(https):
     assert [bar.timestamp for bar in bars] == [ms(NEW_YORK, 22, 4), ms(NEW_YORK, 22, 23, 59)]
 
 
+@pytest.mark.parametrize("extra,ok", [
+    ({"stk_cd": "KO", "stex_tp": "NY"}, True), ({"stk_cd": ""}, True), ({"stk_cd": "PEP"}, False),
+    ({"stex_tp": "ND"}, False), ({"stk_cd": 5}, False)])
+@pytest.mark.parametrize("method,api_id", [("fetch_minute_ohlcv", "usa06011"), ("fetch_tick_ohlcv", "usa06010")])
+def test_kiwoom_us_bars_of_another_share_are_refused(https, method, api_id, extra, ok):
+    https.side_effect = [token(), kiwoom.reply({**OK, **extra, "result_list": [US_BAR]}, api_id)]
+    read = getattr(kiwoom.client(), method)
+    if ok:
+        assert len(read("KO", venue="NYSE")) == 1
+    else:
+        with pytest.raises(kt.ResponseSchemaError) as caught:
+            read("KO", venue="NYSE")
+        assert caught.value.detail == f"{next(iter(extra))}: SymbolMismatch"
+
+
 def test_kiwoom_us_ticks_share_whole_minutes(https):
     data = {**OK, "result_list": [{**US_BAR, "cur_prc": "93.5300"}, US_BAR]}
     https.side_effect = [token(), conn := kiwoom.reply(data, "usa06010", flag="Y", key="NEXT")]
