@@ -27,5 +27,6 @@ Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 
 ## Not established
 
-- **Whether Meritz's combined book ever includes NXT.** After both markets had closed, its sizes were those of KRX alone. The specification does not say so.
+- **Whether Meritz's combined book ever includes NXT.** After both markets had closed, the sizes of
+  its ranks were those of KRX alone, although other fields of the same answer were combined. The specification does not say so.
 - Any of these reads while a market is open, and before the first trade of a day.
