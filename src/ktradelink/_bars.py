@@ -21,7 +21,7 @@ from ktradelink._account import (
     _number,
     _rows,
     _whole,
-    kiwoom_rows,
+    kiwoom_chart_rows,
 )
 from ktradelink._candle_plan import _checked_iso_date
 from ktradelink._krx_markets import KRX_MARKETS, sent_code
@@ -52,6 +52,7 @@ _KRX_ROUTES: dict[tuple[str, Unit], tuple[str, str]] = {  # path, request ID
     ("meritz", "trade"): ("/market/v1/trades/ticks", ""),
 }
 _KIWOOM_LISTS: dict[Unit, str] = {"minute": "stk_min_pole_chart_qry", "tick": "stk_tic_chart_qry"}
+_KIWOOM_FIELDS = ("open_pric", "high_pric", "low_pric", "cur_prc", "trde_qty")
 _STAMP = re.compile("[0-9]{14}")
 _CLOCK = re.compile("[0-9]{6}")
 _DAY = re.compile("[0-9]{8}")
@@ -205,6 +206,12 @@ def _meritz_volume(row: dict, field: str) -> int:
     return volume
 
 
+def _kiwoom_bar_rows(root: dict, unit: Unit, venue: str) -> list[dict]:
+    if venue not in KRX_MARKETS:
+        return _rows(root, "result_list")
+    return kiwoom_chart_rows(root, _KIWOOM_LISTS[unit], venue, ("cntr_tm", *_KIWOOM_FIELDS))
+
+
 def decode_bars(
     broker: str, symbol: str, venue: str, unit: Unit, size: int, root: dict, *,
     until_date: str | None = None, limit: int | None = None,
@@ -219,11 +226,11 @@ def decode_bars(
     if broker == "meritz":
         return _meritz(symbol, venue, size, root, krx, limit)
     zone: tzinfo = _SEOUL if krx else _NEW_YORK
-    name = _KIWOOM_LISTS[unit] if krx else "result_list"
-    rows = [(_moment(row, None, "cntr_tm", zone), row) for row in reversed(kiwoom_rows(root, name))]
+    rows = [(_moment(row, None, "cntr_tm", zone), row)
+            for row in reversed(_kiwoom_bar_rows(root, unit, venue))]
     rows.sort(key=lambda pair: pair[0])  # Bars with one label keep the order of the page.
     build = _builder(broker, symbol, venue, unit, size, "adjusted", _kiwoom_price, _whole,
-                     ("open_pric", "high_pric", "low_pric", "cur_prc", "trde_qty"))
+                     _KIWOOM_FIELDS)
     # Every row is checked first. A bar from after the requested day is never returned.
     built = [(at, build(row, _ms(at), f"{at:%H:%M:%S}")) for at, row in rows]
     bars = [bar for at, bar in built if until_date is None or at.date().isoformat() <= until_date]
@@ -280,9 +287,10 @@ def decode_krx_bars(plan: BarPlan, text: str) -> tuple[MinuteCandle, ...] | tupl
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
     assert plan.size is not None
-    # Kiwoom repeats the code it was asked for, or leaves it blank when the page has no bars.
+    # Kiwoom repeats the code it was asked for, or leaves it blank for a share that is not on NXT.
     if plan.broker == "kiwoom" and root.get("stk_cd") != plan.sent_symbol and (
-            root.get("stk_cd") != "" or kiwoom_rows(root, _KIWOOM_LISTS[plan.unit])):
+            plan.venue != "NXT" or root.get("stk_cd") != ""
+            or _kiwoom_bar_rows(root, plan.unit, plan.venue)):
         raise ValueError("stk_cd: SymbolMismatch")
     return decode_bars(plan.broker, plan.symbol, plan.venue, plan.unit, plan.size, root,
                        until_date=plan.until_date, limit=plan.limit)

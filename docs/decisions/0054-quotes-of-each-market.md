@@ -18,11 +18,13 @@ Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 - **The answer has the same fields in every market**, so the native decoder reads it as before. It accepts KRX only and compares the code as it was
   sent. Python then puts the requested market and the plain code on the result. The native contract stays 7.
 - **Kiwoom's price must repeat the code with its suffix.** An answer for another market is refused. Meritz repeats only the plain code, and Kiwoom's
-  book no code. There only the request binds the market.
+  book no code. There only the request binds the market. If Meritz names a market anyway (`mrkt_div_code`), it must be the requested one.
 - **A share that is not on NXT is an error**, `ResponseSchemaError`, like an unknown code. Both brokers send a success code and blank values, and a
   ticker without a price has no meaning.
 - **A combined value is returned as received.** Its `scope_description` is `KRX and NXT combined by the broker`. The library does not add the
-  markets itself. See below for Meritz's combined book.
+  markets itself.
+- **Meritz's combined book says that its depth may be that of KRX only** and that the inclusion of NXT is unverified, in its own
+  `scope_description`. A program can read this without the guide. See below.
 - The other brokers, `stream` and `session="regular"` do not change.
 
 ## Not established

@@ -34,15 +34,18 @@ New is bold. `fetch_tick_ohlcv` no longer works at Meritz, not even with `ticks=
   that the specification does not list.
 - **One invalid row refuses the page:** no time, a price of zero or none, no volume, or a negative total. A volume of zero is
   returned as received. Meritz sends it for some US trades.
-- **Kiwoom's trade lists name no share.** Only the `api-id` and the single request on the connection bind the answer.
+- **Kiwoom's trade lists name no share.** Only the `api-id` and the single request on the connection bind the answer. If a code comes
+  anyway, it must be the one that was sent, with its suffix.
+- `통합` as the market of a trade is Kiwoom's value. Meritz's `exch_code` may be `1`, `2` or blank.
 
 ## The market of trades and bars
 
 `fetch_trades`, `fetch_minute_ohlcv` and `fetch_tick_ohlcv` take the `venue` values of [ADR 0052](0052-one-extended-daily-bar.md):
 `"KRX"`, `"NXT"` and `"BROKER_COMPOSITE"`, with the same `stk_cd` suffix and `mrkt_div_code`.
 
-- Kiwoom's bars must repeat the code with its suffix. A page without bars may leave it blank, as ka10079 does.
-- **A share that is not on NXT gives `()` for `venue="NXT"`.** Kiwoom sends an empty list or one row of blanks, Meritz a success code
+- Kiwoom's bars must repeat the code with its suffix. An NXT page without bars may leave it blank, as ka10079 does.
+- **A share that is not on NXT gives `()` for `venue="NXT"`.** Kiwoom sends an empty list of trades, or one row of blanks instead of bars.
+  Such a row counts only on NXT and with every field that a bar needs. Meritz sends a success code
   without rows. At Meritz a wrong code looks the same, so `()` does not prove that the code exists.
   For KRX and the combined market a page without rows from Meritz stays an error.
 - `session="regular"` and `stream` stay KRX only. [ADR 0054](0054-quotes-of-each-market.md) adds the same choice to

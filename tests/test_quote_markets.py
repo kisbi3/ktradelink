@@ -62,7 +62,24 @@ def test_meritz_names_the_market_in_a_parameter(call, venue, monkeypatch):
     found = read()
     assert conn.request.call_args.args == (
         "GET", f"{CALLS[call][2]}?mrkt_div_code={MARKETS[venue][1]}&iscd={CODE}")
-    assert found == replace(krx, venue=venue, scope_description=MARKETS[venue][2])
+    scope = MARKETS[venue][2]
+    if scope and call == "fetch_order_book":  # Its sizes were those of KRX alone.
+        scope = "requested as KRX and NXT combined; the depth may be that of KRX only, NXT inclusion is unverified"
+    assert found == replace(krx, venue=venue, scope_description=scope)
+
+
+@cases
+@calls
+def test_a_meritz_quote_that_names_another_market_is_refused(call, venue, monkeypatch):
+    pytest.importorskip("_ktradelink_native")
+    for _, market, _ in MARKETS.values():  # The field is documented for the request only.
+        _, read = meritz_read(monkeypatch, call, venue, mrkt_div_code=market)
+        if market == MARKETS[venue][1]:
+            assert read().venue == venue
+        else:
+            with pytest.raises(kt.ResponseSchemaError) as caught:
+                read()
+            assert caught.value.detail == "mrkt_div_code: VenueMismatch"
 
 
 @pytest.mark.parametrize("venue,echo", [

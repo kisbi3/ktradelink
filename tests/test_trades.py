@@ -78,7 +78,8 @@ def test_a_kiwoom_trade_of_another_market_is_refused(venue, mark, market, https)
         assert read()[0].executed_on == (None if market == "all" else market)
 
 
-@pytest.mark.parametrize("venue,code", [("BROKER_COMPOSITE", "3"), ("NXT", "1"), ("KRX", "2")])
+@pytest.mark.parametrize("venue,code", [
+    ("BROKER_COMPOSITE", "3"), ("BROKER_COMPOSITE", "통합"), ("NXT", "1"), ("KRX", "2")])
 def test_a_meritz_trade_of_another_market_is_refused(venue, code, monkeypatch):
     _, read = meritz_trades(monkeypatch, [{**KRX_TRADE, "exch_code": code}], venue)
     assert meritz.fails(read).detail == "exch_code: VenueMismatch"
@@ -110,6 +111,17 @@ def test_one_bad_us_trade_refuses_the_page(https):
 def test_a_us_trade_list_of_another_share_is_refused(https):
     https.side_effect = [token(), kiwoom.reply({**OK, "stk_cd": "PEP", "result_list": [US_TRADE]}, "usa20150")]
     assert kiwoom.failure(kiwoom.client().fetch_trades, "KO", venue="NYSE").detail == "stk_cd: SymbolMismatch"
+
+
+@pytest.mark.parametrize("venue", MARKETS)
+def test_a_korean_trade_list_of_another_code_is_refused(venue, https):
+    row = {**TRADE, "stex_tp": ""}
+    for echo in ("000660", *(CODE + suffix for suffix, _ in MARKETS.values()), "", None):
+        https.side_effect = [token(), kiwoom.reply({**OK, "stk_cd": echo, "tdy_pred_cntr": [row]}, "ka10084")]
+        if echo in ("", None, CODE + MARKETS[venue][0]):  # The answer normally names no code.
+            assert len(kiwoom.client().fetch_trades(CODE, venue=venue)) == 1
+        else:
+            assert kiwoom.failure(kiwoom.client().fetch_trades, CODE, venue=venue).detail == "stk_cd: SymbolMismatch"
 
 
 def test_the_answer_must_carry_the_request_id(https):
@@ -153,10 +165,28 @@ def test_a_share_that_is_not_on_nxt_has_no_kiwoom_bars(echo, method, field, api_
     assert getattr(kiwoom.client(), method)(CODE, venue="NXT") == ()
 
 
-def test_only_a_single_blank_row_means_no_bars(https):
-    for route in ("krx_minute", "krx_tick"):
-        for rows in ([BLANK_BAR, BAR], [BLANK_BAR, BLANK_BAR], [{}]):
-            assert kiwoom.failure(kiwoom_page(https, route, rows)).detail == "cntr_tm: MissingField"
+PARTIAL = [{}, {"cntr_tm": ""}, {"foo": ""}, {name: "" for name in BLANK_BAR if name != "trde_qty"}]
+
+
+@pytest.mark.parametrize("route", ["krx_minute", "krx_tick", "us_minute", "us_tick"])
+def test_a_blank_row_is_no_answer_outside_nxt(route, https):
+    for rows in ([BLANK_BAR], [BLANK_BAR, BAR], [BLANK_BAR, BLANK_BAR], *([row] for row in PARTIAL)):
+        assert kiwoom.failure(kiwoom_page(https, route, rows)).detail == "cntr_tm: MissingField"
+
+
+@pytest.mark.parametrize("method,field,api_id", [
+    ("fetch_minute_ohlcv", "stk_min_pole_chart_qry", "ka10080"),
+    ("fetch_tick_ohlcv", "stk_tic_chart_qry", "ka10079")])
+def test_only_one_whole_blank_row_means_no_nxt_bars(method, field, api_id, https):
+    for rows in ([BLANK_BAR, BLANK_BAR], [BLANK_BAR, BAR], *([row] for row in PARTIAL)):
+        https.side_effect = [token(), kiwoom.reply({**OK, "stk_cd": CODE + "_NX", field: rows}, api_id)]
+        assert kiwoom.failure(getattr(kiwoom.client(), method), CODE, venue="NXT").detail == "cntr_tm: MissingField"
+
+
+def test_a_blank_trade_is_refused(https):
+    for venue in ("KRX", "NXT", "BROKER_COMPOSITE"):
+        for row in ({"tm": ""}, dict.fromkeys(TRADE, "")):
+            assert kiwoom.failure(kiwoom_trades(https, [row], venue)[1]).reason == "quote_rejected_by_decoder"
 
 
 def test_a_share_that_is_not_on_nxt_has_no_trades(https, monkeypatch):
@@ -168,6 +198,16 @@ def test_a_share_that_is_not_on_nxt_has_no_trades(https, monkeypatch):
         assert meritz.fails(meritz_trades(monkeypatch, [], venue)[1]).detail == "data: NoTrades"
         meritz.replies(monkeypatch, meritz.answer([]))
         assert meritz.fails(reader("meritz").fetch_minute_ohlcv, CODE, venue=venue).detail == "data: NoBars"
+
+
+@pytest.mark.parametrize("call,row", [("fetch_trades", KRX_TRADE), ("fetch_minute_ohlcv", KRX_MINUTE)])
+def test_an_empty_meritz_list_needs_a_readable_code(call, row, monkeypatch):
+    for code in ("9999\0", "0000\0", "IGW50002"):
+        meritz.replies(monkeypatch, meritz.answer([], code))
+        with pytest.raises(kt.BrokerRejected):
+            getattr(reader("meritz"), call)(CODE, venue="NXT")
+    meritz.replies(monkeypatch, meritz.answer([row], "0000\0"))
+    assert len(getattr(reader("meritz"), call)(CODE, venue="NXT")) == 1
 
 
 @pytest.mark.parametrize("broker", ["kiwoom", "meritz"])

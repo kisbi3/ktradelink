@@ -169,6 +169,9 @@ def test_an_answer_for_another_market_is_refused(asked, answered, ask):
     ((BLANK, BLANK), {}, "quote_rejected_by_decoder"),
     ((MONDAY, BLANK), {}, "quote_rejected_by_decoder"),
     ((BLANK | {"trde_qty": "0"},), {}, "quote_rejected_by_decoder"),
+    (({"dt": ""},), {}, "quote_rejected_by_decoder"),
+    (({"foo": ""},), {}, "quote_rejected_by_decoder"),
+    (({name: "" for name in BLANK if name != "trde_qty"},), {}, "quote_rejected_by_decoder"),
     (({},), {}, "quote_rejected_by_decoder"),
     ((MONDAY, FRIDAY), {"limit": 1}, ["2026-12-18"]),
     ((MONDAY, FRIDAY), {"flag": "Y", "key": "A1"}, ["2026-12-18", "2026-12-21"]),
@@ -194,11 +197,58 @@ def test_missing_days_on_nxt_at_meritz(monkeypatch):
         meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)
 
 
+@pytest.mark.parametrize("flag,reason", [
+    (1, "daily_continuation_invalid"), (0, "daily_continuation_invalid"), (False, "daily_continuation_invalid"),
+    ("X", "daily_continuation_invalid"), (" ", "daily_continuation_invalid"), (["1"], "daily_continuation_invalid"),
+    ("1", "daily_more_pages_indicated"), ("", "daily_more_pages_indicated"), (None, "daily_more_pages_indicated")])
+def test_a_meritz_page_that_does_not_say_it_is_the_last_hides_no_day(flag, reason, monkeypatch):
+    replies(monkeypatch, answer([BAR], tr_cont=flag))
+    with pytest.raises(kt.KTradeLinkError, match=reason):
+        meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)
+
+
+def test_a_complete_meritz_page_needs_no_flag(monkeypatch):
+    whole = answer([BAR, {**BAR, "date": "20261218"}])
+    del whole["tr_cont"]
+    for venue in VENUES:
+        replies(monkeypatch, whole)
+        assert len(meritz().fetch_ohlcv("005930", venue=venue, **FRI_TO_MON)) == 2
+
+
+@pytest.mark.parametrize("start,found", [(18, False), (19, True), (20, True), (21, True)])
+def test_closed_days_at_the_start_of_an_nxt_interval_need_no_bar(start, found, ask, monkeypatch):
+    # 19 and 20 December are a weekend.
+    query = {**FRI_TO_MON, "since": ms(12, start)}
+    ours, _ = ask(page(MONDAY, stk_cd="005930_NX"), venue="NXT", since=ms(12, start), flag="Y", key="A1")
+    replies(monkeypatch, answer([BAR], tr_cont="1"))
+    if found:
+        theirs = meritz().fetch_ohlcv("005930", venue="NXT", **query)
+        assert [bar.session_date for bar in (*ours, *theirs)] == ["2026-12-21"] * 2
+    else:
+        assert ours.reason == "daily_more_pages_indicated"
+        with pytest.raises(kt.IncompleteMarketData, match="daily_more_pages_indicated"):
+            meritz().fetch_ohlcv("005930", venue="NXT", **query)
+
+
+@pytest.mark.parametrize("code,error,reason", [
+    ("9999\0", kt.BrokerRejected, "quote_status_not_success"), ("0000\0", kt.BrokerRejected, "quote_status_not_success"),
+    ("IGW50002", kt.BrokerRejected, "quote_status_not_success")])
+def test_an_empty_meritz_page_needs_a_readable_code(code, error, reason, monkeypatch):
+    replies(monkeypatch, answer([], code))
+    with pytest.raises(error, match=reason):
+        meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)
+    replies(monkeypatch, answer([]))
+    assert meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON) == ()
+    if "\0" in code:  # Valid bars next to the damage are still read (ADR 0037).
+        replies(monkeypatch, answer([BAR], code))
+        assert len(meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)) == 1
+
+
 def test_combined_bars_need_every_day(ask):
     for venue, suffix in (("BROKER_COMPOSITE", "_AL"), ("KRX", "")):
-        for only in (MONDAY, BLANK):
+        for only, reason in ((MONDAY, "daily_coverage_unproven"), (BLANK, "quote_rejected_by_decoder")):
             error, _ = ask(page(only, stk_cd="005930" + suffix), venue=venue)
-            assert error.reason == "daily_coverage_unproven"
+            assert error.reason == reason
 
 
 @pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE"])

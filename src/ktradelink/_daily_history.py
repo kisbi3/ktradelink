@@ -186,7 +186,9 @@ def select_daily(
             offset += 1
 
     if plan.venue == "NXT":
-        reached = offset > 0 or (bool(page) and page[0].session_date == plan.first_day.isoformat())
+        # Closed days at the start need no bar, so the first other day is far enough.
+        first = next(required_dates(plan.first_day, plan.last_day, 1), plan.first_day)
+        reached = offset > 0 or (bool(page) and page[0].session_date <= first.isoformat())
         if continuation is DailyContinuation.MORE and not reached:
             raise IncompleteMarketData("daily_more_pages_indicated", delivery=received, stage="quote")
         return page[offset:][:plan.limit]

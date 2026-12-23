@@ -17,7 +17,7 @@ from ktradelink._account import (
     _number,
     _rows,
     _whole,
-    kiwoom_rows,
+    kiwoom_chart_rows,
 )
 from ktradelink._daily_history import DailyContinuation, daily_bounds
 from ktradelink._krx_calendar import required_dates
@@ -139,13 +139,20 @@ def decode_extended_daily(plan: ExtendedDailyPlan, text: str) -> tuple[Candle, .
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
     # Kiwoom has no bar for a share that is not on NXT. Meritz refuses it.
-    rows = (kiwoom_rows if plan.broker == "kiwoom" else _rows)(root, _FIELDS[plan.broker][0])
+    name, *expected = _FIELDS[plan.broker]
+    rows = (kiwoom_chart_rows(root, name, plan.venue, tuple(expected)) if plan.broker == "kiwoom"
+            else _rows(root, name))
     return tuple(sorted((_bar(plan, row) for row in rows),
                         key=lambda bar: bar.timestamp))
 
 
 def extended_continuation(text: str) -> DailyContinuation:
-    """Of a Meritz page. Only explains missing days. The calendar check decides about coverage."""
+    """Of a Meritz page. The publisher documents the texts ``1`` and ``0``, and always one of them.
+
+    Without a flag an older page cannot be ruled out, so the page counts as unfinished.
+    """
     root = parse_wire_json(text)
-    more = type(root) is dict and root.get("tr_cont") == "1"
-    return DailyContinuation.MORE if more else DailyContinuation.NONE
+    flag = root.get("tr_cont") if type(root) is dict else False
+    if flag in (None, "", "1"):
+        return DailyContinuation.MORE
+    return DailyContinuation.NONE if flag == "0" else DailyContinuation.INVALID

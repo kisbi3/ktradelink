@@ -40,9 +40,14 @@ With `session="extended"`, `venue` chooses the market at both brokers:
   `scope_description`. The library does not add KRX and NXT itself.
 - Kiwoom repeats the suffix in its answer, so an answer for another market is refused. Meritz names neither the share nor the market.
 - **A missing NXT day is not an error.** A share can be absent from NXT or lack days there, and no calendar tells. An empty result is
-  therefore possible. Kiwoom then sends one row of empty strings. Meritz refuses such a share with `IGW50002`, which also means other
-  wrong input, so it stays `BrokerRejected`. Only a page that says it continues and does not reach back to the first requested day raises `IncompleteMarketData`.
+  therefore possible. Kiwoom then sends one row of empty strings. Only one such row, with every field that a bar needs, and only on NXT,
+  means that there is no bar. Meritz refuses such a share with `IGW50002`, which also means other wrong input, so it stays `BrokerRejected`.
   KRX and combined bars still need every required day.
+- **An unfinished NXT page is an error**, `IncompleteMarketData`: one that continues and does not reach back to the first requested day
+  that is not a known closure. Meritz documents `tr_cont` as the text `1` or `0`. Without it the page counts as unfinished, and any
+  other value is refused. The same rule applies to its US daily bars.
+- **An empty Meritz list needs a readable success code.** The rule for damaged codes ([ADR 0037](0037-meritz-order-book.md)) needs
+  valid data next to the damage. This holds for minute bars and trades too.
 - `session="regular"` stays KRX only. [ADR 0053](0053-trade-lists.md) gives the same choice to trades, minute and tick bars.
 - **Meritz's short KRX volume is returned as received.** The maintainer decided to document it and to do nothing else. The combined
   bars have the full volume of both markets.

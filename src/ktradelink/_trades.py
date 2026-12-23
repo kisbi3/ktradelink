@@ -1,6 +1,6 @@
 """Trade lists at Kiwoom and Meritz (ADR 0053). Planned with the bars, decoded here."""
 
-from ktradelink._account import _meritz_whole, _need_text, _rows, _text, _whole, kiwoom_rows
+from ktradelink._account import _meritz_whole, _need_text, _rows, _text, _whole
 from ktradelink._bars import BarPlan, _clock, _kiwoom_price, _local_clock, _meritz_price
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Trade
@@ -24,7 +24,7 @@ def _executed_on(broker: str, venue: str, row: dict) -> str | None:
     """The market of a Korean trade. A row that names another market than asked is refused."""
     field, names = _MARKS[broker]
     mark, asked = _text(row, field), None if venue == "BROKER_COMPOSITE" else venue
-    if mark is None or (mark == _COMBINED and asked is None):
+    if mark is None or (broker == "kiwoom" and mark == _COMBINED and asked is None):
         market = asked
     else:
         market = names.get(mark)
@@ -65,7 +65,7 @@ def decode_trades(broker: str, symbol: str, venue: str, root: dict, *, us: bool,
                   limit: int | None = None) -> tuple[Trade, ...]:
     """The trades of one page, oldest first. One invalid row refuses the page."""
     if broker == "kiwoom":
-        rows = kiwoom_rows(root, "result_list" if us else "tdy_pred_cntr")
+        rows = _rows(root, "result_list" if us else "tdy_pred_cntr")
     else:
         rows = _rows(root, "data")
         if not rows and venue != "NXT":
@@ -80,4 +80,7 @@ def decode_krx_trades(plan: BarPlan, text: str) -> tuple[Trade, ...]:
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
+    # The specification lists no code here. If one comes, it must be the one that was sent.
+    if plan.broker == "kiwoom" and root.get("stk_cd") not in (None, "", plan.sent_symbol):
+        raise ValueError("stk_cd: SymbolMismatch")
     return decode_trades(plan.broker, plan.symbol, plan.venue, root, us=False, limit=plan.limit)

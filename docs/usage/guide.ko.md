@@ -206,7 +206,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 
 **메리츠의 통합 호가는 주의하세요.** `venue="BROKER_COMPOSITE"`로 받은 잔량이 KRX만의 잔량과 같았습니다. 키움은 KRX와 NXT를 더한 잔량을 줍니다.
 비교한 세 종목의 모든 단계가 그랬습니다. 두 시장이 닫힌 밤에 확인한 결과이고, 장중에도 그런지는 아직 모릅니다. 메리츠에서는 `"KRX"`와 `"NXT"`를 따로 조회하는 편이 안전합니다.
-값은 받은 그대로 돌려줍니다. 자세한 비교는 [기록](../brokers/quote-markets-2026-12-23.md)에 있습니다.
+값은 받은 그대로 돌려주고, 이 호가의 `scope_description`에 KRX만의 잔량일 수 있다고 표시합니다. 자세한 비교는 [기록](../brokers/quote-markets-2026-12-23.md)에 있습니다.
 
 ## 7. 일봉
 
