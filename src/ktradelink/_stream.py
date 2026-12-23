@@ -30,7 +30,7 @@ from ktradelink._stream_wire import (
     read_meritz,
     requests,
 )
-from ktradelink._wanted import until
+from ktradelink._wanted import check_wanted, signal, until
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -173,13 +173,18 @@ class Link:
 
 
 async def open_link(host: str, port: int, path: str) -> Link:
-    """Connect once, without a proxy from the environment and without following a redirect."""
+    """Connect once, without a proxy from the environment and without following a redirect.
+
+    Inside ``until()``, nothing but the closing is written once the stream is given up.
+    """
     try:
         from websockets.asyncio.client import ClientConnection, connect
         from websockets.exceptions import ConnectionClosed, InvalidHandshake
+        from websockets.protocol import State
     except ImportError:
         raise UnsupportedCapability("websockets_not_installed", stage="stream") from None
 
+    given_up = signal()
     start = bytearray()  # Of the server's answer. The library drops the status of an incomplete one.
 
     class Watched(ClientConnection):
@@ -188,14 +193,26 @@ async def open_link(host: str, port: int, path: str) -> Link:
                 start.extend(data[:16 - len(start)])
             super().data_received(data)
 
+        def send_data(self) -> None:
+            """The library writes everything here: the handshake, messages and the closing."""
+            if given_up is not None and given_up() and self.protocol.state in (State.CONNECTING, State.OPEN):
+                self.protocol.data_to_send()  # Taken out and dropped, so the closing does not send it.
+                return
+            super().send_data()
+
     class Once(connect):
         def process_redirect(self, exc: Exception) -> Exception:
             return exc
 
     failure: KTradeLinkError
     try:
+        context = _tls()
+    except Exception:
+        raise TransportError("stream_connect_failed", stage="stream") from None
+    check_wanted()  # Reading the certificates takes a while.
+    try:
         connection = await Once(
-            f"wss://{host}:{port}{path}", ssl=_tls(), server_hostname=host, proxy=None,
+            f"wss://{host}:{port}{path}", ssl=context, server_hostname=host, proxy=None,
             compression=None, ping_interval=None, open_timeout=CONNECT_S, close_timeout=2,
             max_size=2**20, logger=_SILENT, create_connection=Watched)
         _keep_alive(connection.transport.get_extra_info("socket"))
@@ -368,12 +385,13 @@ class QuoteStream:
         if self._pid != os.getpid():
             return
         with self._ready:
+            first = not self._stop.is_set()
             self._stop.set()
             self._buffer.clear()
             self._dropped, self._lost_gap = 0, False
             self._failure = None
-            if self._loop is not None and self._task is not None:
-                try:
+            if first and self._loop is not None and self._task is not None:
+                try:  # Once only: another cancellation would interrupt the closing.
                     self._loop.call_soon_threadsafe(self._task.cancel)
                 except RuntimeError:
                     pass  # It has just ended.
@@ -460,23 +478,27 @@ class QuoteStream:
         if notify is not None:
             notify()
 
-    def _check_stop(self) -> None:
-        """After anything that blocked the loop: a cancellation could not arrive meanwhile."""
+    async def _check_stop(self) -> None:
+        """Before anything is sent, and after anything that blocked the loop."""
         if self._stop.is_set():
-            raise asyncio.CancelledError
+            await asyncio.get_running_loop().create_future()  # The cancellation is on its way.
+
+    async def _send(self, link: Link, text: str) -> None:
+        """The text is ready, so nothing slow is left between the check and the write."""
+        await self._check_stop()
+        await link.send(text)
 
     async def _open(self) -> Link:
         assert self._token is not None
         with until(self._stop.is_set):
             token = self._token()  # May send one token request. No connection is open yet.
-        self._check_stop()
-        self._asked, self._waiting, self._held = replace(self._plan, topics=()), (), []
-        link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
+            await self._check_stop()
+            self._asked, self._waiting, self._held = replace(self._plan, topics=()), (), []
+            link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
         for name, key, message in requests(self._plan, token):
-            self._check_stop()
             self._waiting = covered(self._plan, name, key)
             self._asked = replace(self._plan, topics=self._asked.topics + self._waiting)
-            await link.send(json.dumps(message, separators=(",", ":")))
+            await self._send(link, json.dumps(message, separators=(",", ":")))
             try:
                 async with asyncio.timeout(ANSWER_S):
                     await self._answered(link, name, key)
@@ -509,7 +531,7 @@ class QuoteStream:
     async def _take(self, link: Link, text: str) -> Answer | None:
         """Handle one message. An accepted answer is returned, a refusal is raised."""
         if text.strip().upper() == "PING":
-            await link.send(text)
+            await self._send(link, text)
             return None
         now, detail = time.time_ns() // 1_000_000, "root: InvalidEnvelope"
         try:
@@ -517,7 +539,7 @@ class QuoteStream:
         except (ValueError, TypeError, RecursionError):
             root = None
         if is_ping(root):
-            await link.send(text)  # Unchanged, as Kiwoom's own client does.
+            await self._send(link, text)  # Unchanged, as Kiwoom's own client does.
             return None
         if type(root) is dict:
             try:
@@ -581,7 +603,8 @@ class QuoteStream:
     async def _main(self) -> None:
         with self._ready:
             self._loop, self._task = asyncio.get_running_loop(), asyncio.current_task()
-        self._check_stop()
+            if self._stop.is_set():
+                return  # Stopped before there was anything to cancel.
         try:
             lost = None
             try:

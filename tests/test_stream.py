@@ -1558,6 +1558,88 @@ def test_a_message_that_breaks_the_rules_is_final(message, detail, local, certif
     assert len(opened) == 1
 
 
+def hold(monkeypatch, owner, name, at):
+    """Pauses the stream's own thread before its ``at``-th call of ``name``."""
+    pause, call = Pause(at), getattr(owner, name)
+
+    def held(*args, **options):
+        if threading.current_thread().name == "ktradelink-stream":
+            pause()
+        return call(*args, **options)
+
+    monkeypatch.setattr(owner, name, held)
+    return pause
+
+
+@pytest.mark.parametrize("broker,step,at,frames", [
+    ("kiwoom", "tls", 1, None), ("kiwoom", "handshake", 1, None),
+    *((broker, step, at, at - 1) for broker in ("kiwoom", "meritz") for at in (1, 2)
+      for step in ("covered", "encode", "write")),
+    ("kiwoom", "ping", 1, 1), ("kiwoom", "ping write", 2, 1), ("kiwoom", "PING write", 2, 1),
+    ("meritz", "PING write", 2, 1)])
+def test_nothing_is_written_after_a_cancellation(broker, step, at, frames, local, certificate, monkeypatch):
+    """The stream's loop is held between two steps, so only the flag can tell it about the cancellation."""
+    trust(monkeypatch, certificate)
+    from websockets.client import ClientProtocol
+    asked, seen, codes, ended = [], [], [], threading.Event()
+
+    def handler(ws):
+        try:
+            for text in ws:
+                seen.append(text)
+                root = json.loads(text)
+                if "ping" in step.lower():
+                    ws.send("PING" if "PING" in step else '{"trnm":"PING"}')
+                else:
+                    ws.send(json.dumps(OK[root["trnm"]] if "trnm" in root else m_answer(root["body"]["tr_cd"])))
+        finally:
+            codes.append(ws.close_code)
+            ended.set()
+
+    port = local(handler, process_request=lambda ws, request: asked.append(1))
+    plan = plan_stream(broker, "paper" if broker == "kiwoom" else "live", KRX, BOTH)
+    plan = type(plan)(broker, "localhost", port, plan.path, plan.topics)
+    owner, name = {"tls": (_stream, "_tls"), "handshake": (ClientProtocol, "send_request"),
+                   "covered": (_stream, "covered"), "encode": (_stream.json, "dumps"),
+                   "ping": (_stream, "is_ping")}.get(step, (ClientProtocol, "send_text"))
+    pause, errors = hold(monkeypatch, owner, name, at), []
+    events = QuoteStream(plan, lambda: TOKEN, buffer=9, on_end=lambda _: None)
+    opening = _stream.Opening()
+    opening.attach(events)
+    worker = threading.Thread(target=lambda: errors.append(fails(events._start)))
+    worker.start()
+    assert pause.reached.wait(5)
+    opening.cancel()
+    pause.release.set()
+    worker.join(5)
+    assert not worker.is_alive() and events.closed and errors[0].reason == "stream_closed"
+    if frames is None:
+        assert not asked and not seen
+    else:
+        assert ended.wait(5) and len(seen) == frames and codes == [1000]
+
+
+def test_a_second_stop_does_not_interrupt_the_closing(monkeypatch):
+    server = Server(monkeypatch, [])
+    closing, release, finished = threading.Event(), threading.Event(), []
+
+    async def slow(link):
+        closing.set()
+        while not release.is_set():
+            await asyncio.sleep(0.002)
+        finished.append(link)
+
+    monkeypatch.setattr(FakeLink, "close", slow)
+    events = stream()
+    events.request_stop()
+    assert closing.wait(5)
+    events.request_stop()
+    time.sleep(0.02)
+    release.set()
+    events.close()
+    assert events.closed and finished == server.links
+
+
 def test_nothing_listening(unused_port=1):
     assert fails(connect_once, unused_port, "/websocket").reason == "stream_connect_failed"
 
