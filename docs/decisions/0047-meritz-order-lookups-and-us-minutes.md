@@ -54,6 +54,14 @@ local script at `84a030be2ca6d8ba74ec3eaa2a0664af90c9f98c`, before this code exi
 - The 30-minute page had one gap of an hour. Bars from outside the regular session were included.
 - NVDA asked as NYSE, and the invented symbol, both got `0000` and no rows.
 
+The finished method was then run once at `de39c15928eb1d4e1cf42376c37e1692293e6268`, on 2026-12-23 at 12:18 KST with
+New York closed. KO in 1, 5 and 60 minutes and BRK.B in 5 minutes each gave 40 bars in order, on the grid of their
+length. The invented symbol was `us_symbol_not_found`.
+
+- The newest one-minute bar of KO started at 12:02 KST, which is 22:02 in New York. Bars therefore also come from
+  trading during the Korean day, and `venue` does not tell them apart.
+- No five-minute bar had all five of its one-minute bars on the page, so the volumes could not be compared again.
+
 ## Not established
 
 - The order lookups have been tested with synthetic answers only.
