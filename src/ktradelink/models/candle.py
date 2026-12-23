@@ -119,7 +119,8 @@ class MinuteCandle:
 
     ``timestamp`` is the start of the bar as UTC milliseconds. Kiwoom labels
     the start, as observed paper reads showed. Meritz labels the end, so
-    ``minutes`` are taken off. ``adjustment`` is ``"unspecified"`` where the
+    ``minutes`` are taken off. A Meritz KRX bar also holds the trades of its last second,
+    ``timestamp`` plus ``minutes``, and not those of its first. ``adjustment`` is ``"unspecified"`` where the
     publisher does not say whether prices are adjusted. Bars outside the regular session can be
     included, minutes can be missing and the newest bar can be unfinished.
     """

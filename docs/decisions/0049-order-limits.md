@@ -8,6 +8,7 @@ first live order. Extends [ADR 0035](0035-kiwoom-paper-orders.md), [0041](0041-k
 
 - `connect`, `open_broker` and `add_broker` of both engines take `max_order_quantity` (shares), `max_order_value` (won) and
   `max_order_value_usd` (dollars, at most four decimals). They need `allow_orders=True`. All are off by default, on paper and live.
+- The dollar cap is written with at most 12 characters, like an order price. `Decimal("10000000.0001")` is `invalid_order_limit`.
 - They are the caller's numbers. The SDK has no opinion of its own on what is too much and no default cap.
 - The value is limit price times share count, compared exactly. Equal to the cap is allowed.
 - The check sits where every order is written, for every broker. A new US order is also checked before its exchange is looked up.

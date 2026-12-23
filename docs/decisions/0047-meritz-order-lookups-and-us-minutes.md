@@ -40,7 +40,8 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 - **No 45-minute bars.** The live page had two bars with one label.
 - **An answer without bars is an error**, because a wrong exchange or symbol gets a success code and no rows.
 - **`adjustment` is `"unspecified"`.** The publisher does not say whether these prices are adjusted.
-- KRX minute bars stay closed at Meritz: their rows have a time and no date.
+- KRX minute bars stay closed at Meritz: their published rows have a time and no date. Superseded by
+  [ADR 0050](0050-tick-bars-and-more-minutes.md): the live rows carry a date.
 
 ## Live observation
 
