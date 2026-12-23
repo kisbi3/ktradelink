@@ -18,8 +18,9 @@ server and Meritz's live server. No account or order feed was used. Keys, tokens
 | 19:39 | `8f6a7380bed04cc39192d8d9700c3976fdb9cf15` | The same after the third review |
 | 20:04 | `08bea3d3dbc705b5231a8516a67514f23e99e6ef` | US only after the fourth review, both cut once on purpose |
 | 20:20 | `91e53a6e727b4c2ef3ee3f47b276127970fc34df` | The same after the fifth review |
+| 23:39 | `337343d29f91b0618441a288b34e3b90f4e13da7` | US only while New York was open, both cut once on purpose |
 
-KRX was in its after-market until 20:00. New York was before its regular session.
+KRX was in its after-market until 20:00. New York was before its regular session, except in the last run.
 
 ## Kiwoom
 
@@ -58,6 +59,10 @@ KRX was in its after-market until 20:00. New York was before its regular session
   can be said there.
 - **Kiwoom's `BRKb` (BRK.B) subscription works.** It sent nothing in the first two runs of 20 and 15 seconds, and 8 books at 18:16. At 20:04
   one trade of it came from each broker.
+- **New York open, 23:39.** In 40 seconds with NVDA and BRK.B, Meritz sent 190 trades and 52 books, Kiwoom 511 trades and 60 books. Every book had
+  ten levels on both sides, nothing was unreadable, and each stream reported its cut once. Meritz's data arrived 0.3 to
+  1.9 seconds after its own time, marked as not delayed. Meritz sent far fewer NVDA trades, 164 against 479. They were not
+  compared one by one, so the reason is unknown.
 
 ## Side of a Meritz trade
 

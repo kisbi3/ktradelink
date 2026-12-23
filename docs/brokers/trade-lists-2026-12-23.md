@@ -1,7 +1,7 @@
 # Trade lists, and trades and bars by market · 2026-12-23
 
 Authorized market-data reads for [ADR 0053](../decisions/0053-trade-lists.md) from one Windows machine: Kiwoom's paper server and Meritz's live
-server. Korean markets were closed (after 20:00), New York was before its regular session. Account details, keys, prices and raw
+server. Korean markets were closed (after 20:00). New York was before its regular session, except at 23:38. Account details, keys, prices and raw
 responses are not recorded.
 
 | Time (KST) | SDK commit | Requests | Purpose |
@@ -9,6 +9,7 @@ responses are not recorded.
 | 22:27 | `cc4181c7e52dbf9b769ac15d671d4aef7b626a10`, with a local script | 42 | Shape of the answers |
 | 22:35 | `7cb07cf14bced5343b63b09a0a8dd48b4f4972dd` | about 60 | The finished methods, compared |
 | 22:37 | `29a9debb0a40770476e115b0a0d990c338a278fd` | 20 | Meritz's market fields after a correction |
+| 23:38 | `337343d29f91b0618441a288b34e3b90f4e13da7` | 6 and exchange lookups | US trades eight minutes after New York opened |
 
 ## Shape of the answers
 
@@ -60,6 +61,16 @@ With the finished methods, on the same evening:
 - **Five-minute bars** of 005930, 40 per market: every high and low was equal in KRX, NXT and combined. Opens were equal in 29 to 31, closes in 26 to 31
   and volumes in 1 to 5 bars.
 
+## New York open
+
+| Share | Trades at Meritz | Also at Kiwoom, by price and volume |
+| --- | ---: | ---: |
+| KO | 40 | 40 |
+| BRK.B | 40 | 40 |
+| NVDA | 40 | 19 |
+
+NVDA traded so fast that the two pages, read about a second apart, overlap only in part. No Meritz trade had a volume of zero this time.
+
 ## Not checked
 
-The regular sessions in Seoul and New York, the minutes before a market opens, and the time after midnight.
+The regular session in Seoul, the minutes before a market opens, and the time after midnight.
