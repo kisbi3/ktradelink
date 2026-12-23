@@ -1,6 +1,6 @@
 # Kiwoom paper reads · 2026-12-22 KST
 
-First authorized reads against a broker gateway, recorded for
+First authorized reads against a broker gateway, and the first KRX orders a day later, recorded for
 [#17](https://github.com/kisbi3/ktradelink/issues/17#issuecomment-7938898813).
 One paper account, instrument 005930 in the first table, `venue="KRX"`, regular session, origin
 `https://mockapi.kiwoom.com`, SDK `6088cf82621b983ee1eee877ecf407010922db32`
@@ -125,6 +125,31 @@ A live account of the maintainer, origin `https://api.kiwoom.com`, after the clo
   requests are accepted.
 - Both runs used `open_broker` on Windows with key files. No order was enabled.
 
+## KRX orders, 2026-12-23
+
+Paper origin `https://mockapi.kiwoom.com`, SDK `85800dd73880539d7baf6c359a225265176e513c` on Windows,
+005930, one share per order, regular session. Every order was sent once. Prices, amounts and order numbers
+are not recorded here.
+
+| Time (KST) | Orders | Result |
+| --- | --- | --- |
+| 09:43, 09:45 | Limit buy | Refused with `RC5006`: a paper account only for the short-selling course |
+| 09:46 | Limit buy | Refused with `RC4091`: an account opened for US paper trading |
+| 10:04 | Limit buy, amend, cancel, market buy, market sell | All accepted. Both market orders filled |
+| 10:12 | Market buy, limit sell, amend, cancel, market sell | All accepted. Both market orders filled |
+
+- **Refusals:** HTTP 200, `return_code` 20, `[2000]` and no order number. No order was left behind. Reads worked on
+  both accounts, so only an order shows the problem.
+- **Order numbers:** seven digits. An amendment gets a new number and names the first as its original. The first
+  one leaves the open-order list.
+- **Labels:** `+매수` and `-매도` with status `접수`, and `+매수정정` and `-매도정정` with status `확인` for an amended
+  order. The SDK left `side` empty for the amended ones. It now reads them as buy and sell.
+- **Fills:** one row per one-share order with status `체결`, nothing remaining, and commission and tax present.
+- **Holdings:** the share appeared after the buy. While it was on sale, its sellable quantity was 0. It was gone
+  after the sale.
+- The operator script waited 1.5 s between requests. Faster use was not tried.
+- Later SDK changes to the order code do not alter the bodies of these KRX requests.
+
 ## What this does not establish
 
 - Capability states stay `documented_candidate`. One account and
@@ -138,4 +163,5 @@ A live account of the maintainer, origin `https://api.kiwoom.com`, after the clo
   A KRX midpoint execution would explain that, but it is not established.
 - Rate limits, empty book levels on a listed instrument, continuation pages,
   halted instruments and out-of-session responses were not exercised.
-- Redistribution rights are not covered. No order was sent.
+- Partial fills, orders of several shares, changing part of an order and live orders were not tried.
+- Redistribution rights are not covered.

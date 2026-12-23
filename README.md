@@ -23,7 +23,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 | 증권사 | 구현한 기능 | 실제 서버 확인 |
 | --- | --- | --- |
-| 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전). 주문은 아직 |
+| 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전)와 [모의 주문](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23) (1주). 실전 주문은 아직 |
 | 메리츠 | 현재가, 호가, 일봉, 잔고 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
 | 한국투자 | 현재가, 호가 | 아직 |
 | DB | 현재가, 호가 | 아직 |
@@ -38,7 +38,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 위 6개 증권사에서 **시세, 잔고, 주문을 같은 코드로** 쓰는 것이 목표입니다. 날짜를 약속하는 일정은 아닙니다.
 
-1. 키움의 모의 주문과 실전 주문을 실제 서버에서 확인합니다.
+1. 키움의 실전 주문을 실제 서버에서 확인합니다. 모의 주문은 1주로 확인했습니다.
 2. 한국투자, LS, DB, 토스의 시세를 실제 서버에서 확인하고, 공식 문서가 있는 범위에서 일봉, 잔고, 주문을 넓힙니다.
 3. 키움 모의투자에서 확인한 미국 주식 주문과 잔고의 범위를 넓힙니다.
 4. 실시간 시세(WebSocket)를 추가합니다.
@@ -77,7 +77,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 KTradeLink is an unofficial, pre-alpha Python library that gives Korean securities brokers' Open APIs one
 interface. It covers Korean equities, plus US tickers, order books and daily bars through Kiwoom and Meritz. Kiwoom and Meritz reads have been checked on real servers in a small
-number of cases. Everything else, including all orders, is tested with synthetic data only. The main guide is in Korean. See the
+number of cases. One-share orders have been checked on Kiwoom's paper server. Everything else, including live orders, is tested with synthetic data only. The main guide is in Korean. See the
 [usage hub](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/README.md) and the [design and status page](https://github.com/kisbi3/ktradelink/blob/main/docs/architecture/README.md).
 Not investment advice. Use it at your own risk.
 

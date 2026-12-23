@@ -41,7 +41,9 @@ _MERITZ_US_REQUESTS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
 }
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
-_SIDES: dict[str | None, Literal["buy", "sell"]] = {"매수": "buy", "매도": "sell"}
+_SIDES: dict[str | None, Literal["buy", "sell"]] = {
+    "매수": "buy", "매도": "sell", "매수정정": "buy", "매도정정": "sell",
+}
 AccountResult = Balance | tuple[Position, ...] | tuple[OpenOrder, ...] | tuple[Fill, ...]
 # Kiwoom leaves out the zero before the point in some US amounts, as in "-.0346".
 _NUMBER = re.compile(r"[+-]?(?:[0-9]{1,18}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
@@ -298,7 +300,7 @@ def _order_id(row: dict, field: str) -> str | None:
 
 
 def _side(label: str | None) -> Literal["buy", "sell"] | None:
-    """Exact labels with at most one sign. Anything else, such as 매수정정, stays None."""
+    """Exact labels with at most one sign. Anything else, such as 매수취소, stays None."""
     return _SIDES.get(label[1:] if label is not None and label[0] in "+-" else label)
 
 

@@ -106,7 +106,8 @@ documented marker names its cause (wrong key, unregistered address, wrong enviro
 - Values are kept as received. The sign in front of a price is dropped as in ADR 0031.
   Rows keep their order and are never merged. A row for another symbol on a filtered page
   rejects the page with `stk_cd: SymbolMismatch`.
-- `side` is set only for the labels `매수` and `매도` with an optional sign. The original label is
+- `side` is set only for the labels `매수`, `매도`, `매수정정` and `매도정정` with an optional sign.
+  The paper server uses the last two for an amended order. The original label is
   always kept.
 - An original order number of all zeros means that there is none. The publisher
   documents this for ka10075. For ka10076 it is an assumption.
@@ -122,10 +123,8 @@ undocumented for this combination.
 
 ## Not established
 
-- No KRX order has been accepted on any gateway. On 2026-12-23 three one-share limit buys on the paper
-  server were refused because of the type of paper account. Each answered HTTP 200 with
-  `return_code` 20 and no number, as the rules above expect, and the next reads showed no open order and no
-  holding. Accepting, amending, cancelling and filling a KRX order are still tested with mocked HTTPS only.
+- One-share orders for one instrument [worked on the paper server](../brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23)
+  on 2026-12-23. Partial fills, amending or cancelling part of an order and any live order were not tried.
 - Whether a refused order can still answer HTTP 200 with a number, what an order
   timeout looks like, and the other refusal codes are unknown.
 - Whether one ka10076 row is one execution or an order total, and which period it

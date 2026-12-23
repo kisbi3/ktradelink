@@ -28,7 +28,7 @@ class OrderReceipt:
 class OpenOrder:
     """One reported row of an order that is not completely filled.
 
-    ``side`` is set only for the plain buy and sell labels. ``side_label``,
+    ``side`` is set only for the buy and sell labels, amended or not. ``side_label``,
     ``type_label`` and ``status`` keep the broker's text. ``time`` is HHmmss
     in Korean time as received. A US row has ``currency="USD"``, its own code
     as ``symbol`` and ``time`` as HH:mm:ss, whose time zone is not published. The default ``repr`` hides every field.
