@@ -166,14 +166,13 @@ fn level_quantity(row: &Row, key: &'static str, wire: Wire) -> Result<u64, Decod
 
 /// Reads all documented levels of one side, best first.
 ///
-/// Only ka10004 (ADR 0032) and Meritz (ADR 0039) allow a contiguous 0/0
-/// suffix. Keep parsing after the first empty rank so a gap or malformed tail
-/// cannot be hidden.
+/// A contiguous 0/0 suffix adds no levels. Kiwoom (ADR 0032) and Meritz (ADR
+/// 0039) sent one. ADR 0044 reads KIS, LS and DB the same way. Keep parsing
+/// after the first empty rank so a gap or malformed tail cannot be hidden.
 fn side(
     row: &Row,
     layout: &Side,
     wire: Wire,
-    empty_tail: bool,
 ) -> Result<Vec<BookLevel>, DecodeError> {
     let mut levels = Vec::with_capacity(layout.len());
     let mut first_empty = None;
@@ -183,9 +182,6 @@ fn side(
         if price.is_zero() {
             if quantity != 0 {
                 return Err(error(price_key, DecodeKind::InvalidPrice));
-            }
-            if !empty_tail {
-                return Err(error(price_key, DecodeKind::UnverifiedEmptyLevel));
             }
             first_empty.get_or_insert(price_key);
             continue;
@@ -214,7 +210,7 @@ fn required_integer_zero(record: &Row, key: &'static str) -> Result<(), DecodeEr
 /// depth has been validated. `None` returns every non-empty documented level.
 /// `Some(0)` is `InvalidLimit`; more than the documented depth is
 /// `DepthExceeded` (never silently clamped). Fixed-depth routes require all
-/// fields. Only ka10004 and Meritz omit a contiguous 0/0 suffix per side. Toss sides
+/// fields and omit a contiguous 0/0 suffix per side. Toss sides
 /// are variable-length and a limit is only a cap.
 pub fn decode_order_book_candidate(
     broker: Broker,
@@ -279,9 +275,8 @@ pub fn decode_order_book_candidate(
             row
         }
     };
-    let empty_tail = matches!(broker, Broker::Kiwoom | Broker::Meritz);
-    let asks = side(row, asks, wire, empty_tail)?;
-    let bids = side(row, bids, wire, empty_tail)?;
+    let asks = side(row, asks, wire)?;
+    let bids = side(row, bids, wire)?;
 
     let full = OrderBookInput {
         symbol: symbol.to_owned(),

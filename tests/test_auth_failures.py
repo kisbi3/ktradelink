@@ -4,6 +4,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _public_client
+from ktradelink._error_codes import shown_detail
 from ktradelink.diagnostics import diagnose
 from tests.test_public_fetch_ticker import (
     HOSTS,
@@ -39,7 +40,7 @@ def _assert_failure(monkeypatch, broker, data, cls, reason, category):
     assert error.stage == "token"
     assert error.delivery is kt.DeliveryState.RESPONSE_RECEIVED
     assert error.reason == reason
-    assert error.detail is None
+    assert error.detail == shown_detail(error.detail)  # A field name at most.
     assert_clean(error)
     diagnostic = diagnose(error)
     assert diagnostic.code == reason and diagnostic.category == category

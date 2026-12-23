@@ -9,11 +9,14 @@ quota, entitlement or gateway acceptance.
 | Broker | Data spacing | Token spacing | Basis and limitations |
 | --- | ---: | ---: | --- |
 | KIS | 56 ms live, 1,000 ms paper | 60 s | K27 notice for reads, README reissue note for tokens. |
-| Kiwoom REST | 334 ms across reads | 1 s | Shared conservative read interval across the three TRs below. No inferred aggregate quota. |
+| Kiwoom REST | 334 ms across reads | 1 s | Shared conservative read interval across the three TRs below. No inferred aggregate quota. US routes added on 2026-12-22: 1,200 ms for ticker with book and 1,200 ms for charts ([ADR 0042](../decisions/0042-us-quotes.md)). US account reads and US orders have 1,200 ms each ([ADR 0045](../decisions/0045-kiwoom-us-paper-orders.md)). |
 | LS | 100 ms | 1 s | t1102 lists 10 TPS. No inferred app quota. |
 | DB | 200 ms for PRICE, 334 ms for HOGA | 60 s | Publisher SDK lists 5 TPS PRICE, 3 TPS HOGA and 1 TPM token issuance. Temporary reductions remain possible. |
 | Toss | 67 ms for MARKET_DATA | 200 ms | Client × group ceilings 15/s and 5/s. Limits can change. |
 | Meritz | blocked | blocked | No enabled public connection. |
+
+US routes of KIS, LS, DB and Toss, added on 2026-12-22, are in
+[their own record](us-quotes-four-brokers-2026-12-22.md#published-limits-and-local-pace).
 
 **KIS correction, 2026-12-19 KST.** The publisher helper sleeps 50/500 ms.
 The [portal record K27](paper-environment-evidence-2026-11-05.md#L229-L243)

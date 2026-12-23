@@ -23,22 +23,25 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 | 증권사 | 구현한 기능 | 실제 서버 확인 |
 | --- | --- | --- |
-| 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전). 주문은 아직 |
+| 키움 | 현재가, 호가, 일봉, 분봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전)와 [모의 주문](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23) (1주). 실전 주문은 아직 |
 | 메리츠 | 현재가, 호가, 일봉, 잔고 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
 | 한국투자 | 현재가, 호가 | 아직 |
 | DB | 현재가, 호가 | 아직 |
 | 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |
 | LS | 현재가 | 아직 |
 
-국내 주식만 다룹니다. 실시간 시세(WebSocket)는 없습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
+표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)를 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)만 읽습니다.
+
+실시간 시세(WebSocket)는 없습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 
 ### 목표
 
 위 6개 증권사에서 **시세, 잔고, 주문을 같은 코드로** 쓰는 것이 목표입니다. 날짜를 약속하는 일정은 아닙니다.
 
-1. 키움의 모의 주문과 실전 주문을 실제 서버에서 확인합니다.
+1. 키움의 실전 주문을 실제 서버에서 확인합니다. 모의 주문은 1주로 확인했습니다.
 2. 한국투자, LS, DB, 토스의 시세를 실제 서버에서 확인하고, 공식 문서가 있는 범위에서 일봉, 잔고, 주문을 넓힙니다.
-3. 실시간 시세(WebSocket)를 추가합니다.
+3. 키움 모의투자에서 확인한 미국 주식 주문과 잔고의 범위를 넓힙니다.
+4. 실시간 시세(WebSocket)를 추가합니다.
 
 증권사가 제공하지 않는 기능은 비슷하게 흉내 내지 않고 "지원 안 함"으로 알립니다.
 
@@ -73,8 +76,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 ## English
 
 KTradeLink is an unofficial, pre-alpha Python library that gives Korean securities brokers' Open APIs one
-interface. It covers Korean equities only. Kiwoom and Meritz reads have been checked on real servers in a small
-number of cases. Everything else, including all orders, is tested with synthetic data only. The main guide is in Korean. See the
+interface. It covers Korean equities, plus US tickers, order books and daily bars through Kiwoom and Meritz. Kiwoom and Meritz reads have been checked on real servers in a small
+number of cases. One-share orders have been checked on Kiwoom's paper server. Everything else, including live orders, is tested with synthetic data only. The main guide is in Korean. See the
 [usage hub](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/README.md) and the [design and status page](https://github.com/kisbi3/ktradelink/blob/main/docs/architecture/README.md).
 Not investment advice. Use it at your own risk.
 

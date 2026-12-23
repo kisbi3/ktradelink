@@ -51,17 +51,21 @@ class TransportFailure(Enum):
     LOCAL_LIMIT = "local_rate_limit"
     RATE_LIMITED = "http_rate_limited"
     SERVER = "http_server_error"
-    MERITZ_INVALID = "broker_token_rejected"
-    MERITZ_EXPIRED = "broker_token_expired"
-    MERITZ_THROTTLED = "broker_rate_limit_exceeded"
-    MERITZ_REJECTED = "broker_request_rejected"
-    MERITZ_PAGE = "broker_answered_with_web_page"
+    TOKEN_REJECTED = "broker_token_rejected"
+    TOKEN_EXPIRED = "broker_token_expired"
+    BROKER_LIMIT = "broker_rate_limit_exceeded"
+    REFUSED = "broker_request_rejected"
+    WEB_PAGE = "broker_answered_with_web_page"
+    CREDENTIALS = "broker_credentials_rejected"
+    ENVIRONMENT = "broker_environment_mismatch"
+    ADDRESS = "broker_ip_mismatch"
+    PERMISSION = "broker_permission_denied"
     HTTP = "http_status_rejected"
 
     @property
     def rejects_token(self) -> bool:
-        return self in (TransportFailure.UNAUTHORIZED, TransportFailure.MERITZ_INVALID,
-                        TransportFailure.MERITZ_EXPIRED)
+        return self in (TransportFailure.UNAUTHORIZED, TransportFailure.TOKEN_REJECTED,
+                        TransportFailure.TOKEN_EXPIRED)
 
 
 def http_failure(status: object) -> TransportFailure | None:

@@ -49,9 +49,9 @@ Only a response that `HttpsTransport.send` itself received can be saved
 replaces one from a later send (`TokenFailure.SUPERSEDED`). Offline tests reach
 this path through a mocked HTTPS connection (`receive_token_response` in
 `tests/conftest.py`).
-DB and Toss (ADR 0015) also return a relative `expires_in` (a JSON integer),
-anchored the same way; their token responses must have exactly the documented
-keys and `token_type` exactly `Bearer`. Two DB facts are invisible in its
+DB and Toss (ADR 0015) also return a relative `expires_in`,
+anchored the same way. [ADR 0044](../decisions/0044-first-connection-gaps.md) says which
+differences from the documented token answers are accepted. Two DB facts are invisible in its
 response: whether the app key is a production or demo key (they share one
 origin), and whether the token was re-issued with its original, earlier
 expiry. A DB lease is therefore saved only with

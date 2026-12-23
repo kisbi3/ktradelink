@@ -117,7 +117,7 @@ Not documented / unverified:
   on the Kiwoom prices above.
 - **Empty rank**. [ADR 0032](../decisions/0032-kiwoom-book-tails.md) uses
   the ka10004 example and plugin to infer trailing 0/0 pairs on either
-  side. KIS and LS keep rejecting 0/0. All three reject price zero with
+  side. [ADR 0044](../decisions/0044-first-connection-gaps.md) reads KIS and LS the same way. All three reject price zero with
   nonzero size, interior gaps and malformed tails even beyond `limit`.
   Nothing is synthesized, sorted, merged or deduplicated.
 - **Zero quantity at a quoted price is kept** (the LS t8450 example shows

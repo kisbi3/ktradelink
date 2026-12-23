@@ -33,17 +33,18 @@ class DailyContinuation(Enum):
     INVALID = "invalid"
 
 
-def continuation_hint(flag: object, key: object) -> DailyContinuation:
+def continuation_hint(flag: object, key: object, *, spaces: bool = False) -> DailyContinuation:
     """Reduce optional ka11081 headers to a state without retaining a key.
 
     The publisher bounds next-key at 50 characters. The SDK additionally
     rejects non-visible ASCII and commas (including joined duplicate headers).
+    US chart keys contain spaces, which ``spaces`` allows.
     """
     if flag is None or (type(flag) is str and flag in ("", "N")):
         if key is None or (type(key) is str and not key):
             return DailyContinuation.NONE
     elif (type(flag) is str and flag == "Y" and type(key) is str and 1 <= len(key) <= 50
-          and all("!" <= char <= "~" and char != "," for char in key)):
+          and all("!" <= char <= "~" and char != "," or spaces and char == " " for char in key)):
         return DailyContinuation.MORE
     return DailyContinuation.INVALID
 
@@ -71,16 +72,16 @@ class RegularDailyPlan:
 
 
 def daily_bounds(
-    since_ms: int | None, until_ms: int | None, limit: int | None,
+    since_ms: int | None, until_ms: int | None, limit: int | None, *, zone: str = "Asia/Seoul",
 ) -> tuple[date, date] | None:
-    """Inclusive Seoul midnight labels in a half-open UTC millisecond interval."""
+    """Inclusive local midnight labels in a half-open UTC millisecond interval."""
     if (type(since_ms) is not int or type(until_ms) is not int or not 0 <= since_ms < until_ms
             or (limit is not None and (type(limit) is not int or limit < 1))):
         raise QuotePlanUnavailable("Invalid daily interval or limit")
     try:
-        seoul = ZoneInfo("Asia/Seoul")
-        start = (_EPOCH + timedelta(milliseconds=since_ms)).astimezone(seoul)
-        last = (_EPOCH + timedelta(milliseconds=until_ms - 1)).astimezone(seoul).date()
+        local = ZoneInfo(zone)
+        start = (_EPOCH + timedelta(milliseconds=since_ms)).astimezone(local)
+        last = (_EPOCH + timedelta(milliseconds=until_ms - 1)).astimezone(local).date()
         first = start.date()
         if start.time() != time.min:
             if first == last:

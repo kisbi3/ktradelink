@@ -11,18 +11,23 @@ Details moved from the front page on 2026-12-22.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) its minute bars. All five are
+> [`fetch_minute_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) Kiwoom's minute bars. Both also read
+> [US tickers, books and daily bars](../decisions/0042-us-quotes.md), as do KIS, LS, DB and Toss
+> [without a server check](../decisions/0043-us-quotes-four-brokers.md). All are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
 > evidence is a [small set of Kiwoom reads](../brokers/kiwoom-paper-reads-2026-12-22.md)
-> and a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes).
+> and a few [Meritz live reads](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes),
+> including [US quotes](../brokers/meritz-us-reads-2026-12-22.md).
 > Everything else remains unverified. Network access is
 > off by default. [`open_broker`](../decisions/0040-declared-broker.md) declares a broker and
 > an environment once and turns it on for that client. Separate opt-ins enable reading a
 > [Kiwoom account](../decisions/0034-kiwoom-paper-account-reads.md), sending it
 > [paper orders](../decisions/0035-kiwoom-paper-orders.md) or, with one more,
 > [live orders](../decisions/0041-kiwoom-live-account-and-orders.md), and reading a
-> [Meritz live account](../decisions/0038-meritz-daily-and-account-reads.md). Orders are
-> tested with mocked HTTPS only. No live order has been sent. No streaming operations exist.
+> [Meritz live account](../decisions/0038-meritz-daily-and-account-reads.md). The paper account also has
+> [US limit orders and account reads](../decisions/0045-kiwoom-us-paper-orders.md), and Meritz has
+> [US account reads](../decisions/0046-meritz-us-account-reads.md). KRX and US
+> orders have been checked with one share on the paper server. No live order has been sent. No streaming operations exist.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the
 > [six-broker simulator](../usage/simulator.md) without keys.

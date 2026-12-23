@@ -2,10 +2,14 @@
 
 These files record publisher documentation and examples. The
 [usage guide](../usage/README.md) lists experimental client methods.
-No live gateway has been verified. The only paper evidence is the
-Kiwoom record listed first.
+Gateway evidence is limited to the dated Kiwoom and Meritz read records
+listed first. The only verified orders are one-share KRX and US ones on Kiwoom's paper server.
 
-- [Kiwoom paper reads, 2026-12-22](kiwoom-paper-reads-2026-12-22.md)
+- [Kiwoom paper reads, 2026-12-22, and KRX orders, 2026-12-23](kiwoom-paper-reads-2026-12-22.md)
+- [Kiwoom US quotes, account reads and orders on the paper server, 2026-12-22](kiwoom-us-reads-2026-12-22.md)
+- [Meritz US quotes on the live server, 2026-12-22](meritz-us-reads-2026-12-22.md)
+- [US symbols and exchanges at six brokers, 2026-12-22](us-symbol-names-2026-12-22.md)
+- [US quotes at KIS, LS, DB and Toss, documents only, 2026-12-22](us-quotes-four-brokers-2026-12-22.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)
 - [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)
@@ -35,4 +39,6 @@ the current official specification and sanitized authorized responses. See
 These contracts use synthetic inputs. They do not grant account access
 or introduce an order transport. The opt-in Kiwoom paper balance reads are
 described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md), the paper orders in
-[ADR 0035](../decisions/0035-kiwoom-paper-orders.md).
+[ADR 0035](../decisions/0035-kiwoom-paper-orders.md) and US paper orders in
+[ADR 0045](../decisions/0045-kiwoom-us-paper-orders.md). Meritz account reads are in
+[ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md) and [ADR 0046](../decisions/0046-meritz-us-account-reads.md).

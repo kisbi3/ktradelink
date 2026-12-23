@@ -55,6 +55,10 @@ class _Expected(NamedTuple):
     body: bytes | None
 
 
+# Every broker but Kiwoom gets these (ADR 0044).
+_NAMED = {"accept": "*/*", "user-agent": "python-http-client/3"}
+
+
 def _token_request(broker: str, key: str, secret: str) -> _Expected:
     # Independent fixture values. Do not derive the expected wire from the planner.
     fields = {"grant_type": "client_credentials"}
@@ -62,7 +66,8 @@ def _token_request(broker: str, key: str, secret: str) -> _Expected:
         fields["appkey"] = key
         fields["appsecret" if broker == "kis" else "secretkey"] = secret
         path = "/oauth2/tokenP" if broker == "kis" else "/oauth2/token"
-        return _Expected("POST", path, {"content-type": "application/json;charset=UTF-8"},
+        return _Expected("POST", path, {"content-type": "application/json;charset=UTF-8"} | (
+                             _NAMED if broker == "kis" else {}),
                          json.dumps(fields, separators=(",", ":")).encode())
     if broker in ("ls", "db"):
         fields.update(appkey=key, appsecretkey=secret, scope="oob")
@@ -72,14 +77,12 @@ def _token_request(broker: str, key: str, secret: str) -> _Expected:
             fields["scope"] = "login"
     else:
         raise ValueError
-    headers = {"content-type": "application/x-www-form-urlencoded"}
-    if broker == "meritz":
-        headers.update({"accept": "*/*", "user-agent": "python-http-client/3"})
+    headers = {"content-type": "application/x-www-form-urlencoded"} | _NAMED
     return _Expected("POST", "/oauth2/token", headers, urlencode(fields).encode("ascii"))
 
 
 def _quote_request(broker: str, key: str, secret: str, token: str) -> _Expected:
-    headers = {"authorization": f"Bearer {token}"}
+    headers = {"authorization": f"Bearer {token}"} | ({} if broker == "kiwoom" else _NAMED)
     if broker == "kis":
         headers.update(tr_id="FHKST01010100", custtype="P", tr_cont="", appkey=key, appsecret=secret)
         return _Expected("GET", "/uapi/domestic-stock/v1/quotations/inquire-price"
@@ -100,8 +103,7 @@ def _quote_request(broker: str, key: str, secret: str, token: str) -> _Expected:
     if broker == "toss":
         return _Expected("GET", "/api/v1/prices?symbols=005930", headers, None)
     if broker == "meritz":
-        headers.update({"mac_address": "0" * 12, "accept": "*/*",
-                        "user-agent": "python-http-client/3"})
+        headers["mac_address"] = "0" * 12
         return _Expected("GET", "/market/v1/prices?mrkt_div_code=J&iscd=005930", headers, None)
     raise ValueError
 

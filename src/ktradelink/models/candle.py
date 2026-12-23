@@ -7,11 +7,13 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from ktradelink.models._validation import (
+    US_LABELS,
     InfoScalar,
     freeze_info,
     validate_integer,
     validate_price,
     validate_provenance,
+    venue_currency,
 )
 
 
@@ -31,10 +33,11 @@ def _session_day(session_date: str) -> dt.date:
     return day
 
 
-def _session_anchor(session_date: str) -> int:
-    """Return the Asia/Seoul midnight label as integer UTC milliseconds."""
+def _session_anchor(session_date: str, venue: str = "KRX") -> int:
+    """Return the exchange's local midnight label as integer UTC milliseconds."""
     day = _session_day(session_date)
-    midnight = dt.datetime.combine(day, dt.time.min, tzinfo=ZoneInfo("Asia/Seoul"))
+    zone = "America/New_York" if venue in US_LABELS else "Asia/Seoul"
+    midnight = dt.datetime.combine(day, dt.time.min, tzinfo=ZoneInfo(zone))
     delta = midnight.astimezone(dt.UTC) - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
     return delta // dt.timedelta(milliseconds=1)
 
@@ -47,6 +50,8 @@ class Candle:
     infer holidays, completion, signs, adjustment factors or source coverage.
     ``session`` is ``regular``, or ``extended`` when the source includes trades
     after the regular session, so its close can differ from the official one.
+    On a US exchange the label is New York midnight, and the prices are kept
+    as sent: before the open, the close can lie outside high and low.
     Only 1d is implemented at this stage; unknown scopes must not be
     relabeled to make construction pass. No public serialization helpers.
     """
@@ -78,13 +83,14 @@ class Candle:
             raise ValueError("session must be regular or extended")
         if self.adjustment not in ("raw", "adjusted"):
             raise ValueError("adjustment must be raw or adjusted")
-        anchor = _session_anchor(self.session_date)
+        anchor = _session_anchor(self.session_date, self.venue)
         validate_integer("timestamp", self.timestamp, nullable=False)
         if self.timestamp != anchor:
-            raise ValueError("timestamp must match session_date's Asia/Seoul midnight anchor")
+            raise ValueError("timestamp must match session_date's local midnight anchor")
         for name in ("open", "high", "low", "close"):
             validate_price(name, getattr(self, name), nullable=False)
-        if not (self.low <= self.open <= self.high and self.low <= self.close <= self.high):
+        if self.venue not in US_LABELS and not (
+                self.low <= self.open <= self.high and self.low <= self.close <= self.high):
             raise ValueError("OHLC must satisfy low <= open/close <= high")
         validate_integer("volume", self.volume)
         validate_integer("source_timestamp", self.source_timestamp)
@@ -92,6 +98,11 @@ class Candle:
         if self.complete is not None and type(self.complete) is not bool:
             raise ValueError("complete must be bool or None")
         object.__setattr__(self, "info", freeze_info(self.info))
+
+    @property
+    def currency(self) -> str:
+        """``"USD"`` on a US exchange, otherwise ``"KRW"``. Prices are never converted."""
+        return venue_currency(self.venue)
 
     def __hash__(self) -> int:
         return hash((

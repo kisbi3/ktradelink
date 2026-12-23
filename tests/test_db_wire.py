@@ -46,6 +46,9 @@ from ktradelink._token_codec import (
     save_example_token_response,
 )
 
+# Every broker but Kiwoom gets these (ADR 0044).
+CLIENT_HEADERS = (("accept", "*/*"), ("user-agent", "python-http-client/3"))
+
 KEY = "SYNTHETIC_DB_KEY"
 SECRET = "SYNTH+DB&SECRET=/%"  # characters that must be form-encoded
 ACKS = {"db_production_key_acknowledged": True, "db_no_prior_token_acknowledged": True}
@@ -93,7 +96,7 @@ def test_token_request_is_the_documented_form_body_never_the_query_sample():
     assert (req.method, req.origin, req.path, req.query) == (
         "POST", "https://openapi.dbsec.co.kr:8443", "/oauth2/token", ()
     )
-    assert req.headers == (("content-type", "application/x-www-form-urlencoded"),)
+    assert req.headers == (("content-type", "application/x-www-form-urlencoded"), *CLIENT_HEADERS)
     assert parse_qsl(req.body.decode("ascii"), strict_parsing=True) == [
         ("grant_type", "client_credentials"),
         ("appkey", KEY),
@@ -147,7 +150,7 @@ def test_token_send_uses_verified_tls_and_puts_nothing_in_the_url(monkeypatch):
     assert (method, target) == ("POST", "/oauth2/token")
     assert KEY not in target and "?" not in target
     assert conn.request.call_args.kwargs["headers"] == {
-        "content-type": "application/x-www-form-urlencoded"}
+        "content-type": "application/x-www-form-urlencoded", **dict(CLIENT_HEADERS)}
 
 
 @pytest.mark.parametrize("environment", ["paper", "demo"])
@@ -177,34 +180,25 @@ WITHOUT = {key: {k: v for k, v in GOOD.items() if k != key} for key in GOOD}
 
 
 @pytest.mark.parametrize("payload", [
-    WITHOUT["access_token"], WITHOUT["scope"], WITHOUT["token_type"], WITHOUT["expires_in"],
-    # field-table names, alone or next to the example's
+    WITHOUT["access_token"], WITHOUT["expires_in"],
+    # the field table's token name alone
     WITHOUT["access_token"] | {"token": "SYNTHETIC_DB_TOKEN"},
-    GOOD | {"token": "SYNTHETIC_DB_TOKEN"},
-    WITHOUT["expires_in"] | {"expire_in": "86400"},
-    GOOD | {"expire_in": "86400"},
-    # envelopes and other extra keys
-    GOOD | {"rsp_cd": "00000"},
-    GOOD | {"rsp_msg": "SYNTHETIC"},
+    # two lifetimes that differ
+    GOOD | {"expire_in": "3600"},
+    # refusals next to a token
+    GOOD | {"rsp_cd": "IGW00103"},
+    GOOD | {"rsp_cd": 0},
+    GOOD | {"code": 401},
     GOOD | {"error": "invalid_client"},
     GOOD | {"error_description": "SYNTHETIC"},
-    GOOD | {"refresh_token": "SYNTHETIC"},
-    GOOD | {"expires_at": "20991231235959"},
     # token_type
-    GOOD | {"token_type": "bearer"},
-    GOOD | {"token_type": "BEARER"},
     GOOD | {"token_type": "MAC"},
     GOOD | {"token_type": None},
-    # scope
-    GOOD | {"scope": "OOB"},
-    GOOD | {"scope": "oob login"},
-    GOOD | {"scope": ""},
-    GOOD | {"scope": None},
-    GOOD | {"scope": ["oob"]},
-    # lifetime: JSON integer 1..86400 only
+    # lifetime: 1..86400, as a JSON integer or a digit string
     GOOD | {"expires_in": True},
     GOOD | {"expires_in": 86400.0},
-    GOOD | {"expires_in": "86400"},
+    GOOD | {"expires_in": "086400"},
+    GOOD | {"expires_in": " 86400"},
     GOOD | {"expires_in": 0},
     GOOD | {"expires_in": -1},
     GOOD | {"expires_in": DB_MAX_LIFETIME_S + 1},
@@ -521,6 +515,7 @@ def test_quote_request_is_bearer_only_with_the_price_headers_and_body():
         ("cont_yn", "N"),
         ("cont_key", ""),
         ("authorization", "Bearer SYNTHETIC_TOKEN"),
+        *CLIENT_HEADERS,
     )
     assert all(KEY not in value and SECRET not in value for _, value in req.headers)
     assert json.loads(req.body) == {"In": {"InputCondMrktDivCode": "J", "InputIscd1": "005930"}}

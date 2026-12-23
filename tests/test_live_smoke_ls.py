@@ -172,7 +172,7 @@ def test_token_http_error_stops_before_the_quote(tool, monkeypatch):
 
 def test_unexpected_token_shape_reports_types_not_values(tool, monkeypatch):
     body = json.dumps({"access_token": TOKEN, "scope": "oob", "token_type": "Bearer",
-                       "expires_in": "86400"}).encode()
+                       "expires_in": "086400"}).encode()
     factory, _ = _serve(monkeypatch, (200, body))
     code, output = _run(tool, ["--live", "--yes"], env=ENV)
     assert code == tool.EXIT_FAILED and factory.call_count == 1

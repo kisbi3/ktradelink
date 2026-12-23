@@ -14,6 +14,7 @@ from ktradelink._credential_runtime import EngineLifetime
 from ktradelink._pacing import SharedRequestBudget
 from ktradelink._paper import paper_profile
 from ktradelink._public_client import (
+    ANY_US,
     DOCUMENTED_CANDIDATE,
     ENVIRONMENTS,
     KNOWN_BROKERS,
@@ -35,6 +36,7 @@ from ktradelink.models import (
     Position,
     Ticker,
 )
+from ktradelink.models._validation import US_VENUES
 
 __all__ = ["BrokerEngine", "SessionStatus", "SharedRequestBudget", "TickerResult"]
 
@@ -210,6 +212,11 @@ class BrokerEngine:
                 self.close()
                 raise kt.ClientClosed("engine_closed")
 
+    def _quote_client(self, broker: str, method: str, venue: str) -> kt.BrokerClient:
+        """Route rows describe Korean venues. The client itself checks a US quote."""
+        us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
+        return self._client(broker, "fetch_ticker" if us else method)
+
     def _client(self, broker: str, method: str) -> kt.BrokerClient:
         self._check_process()
         with self._lock:
@@ -245,7 +252,7 @@ class BrokerEngine:
     def fetch_order_book(self, broker: str, symbol: str, *, venue: str = "KRX",
                          limit: int | None = None,
                          params: Mapping[str, object] | None = None) -> OrderBook:
-        return self._client(broker, "fetch_order_book").fetch_order_book(
+        return self._quote_client(broker, "fetch_order_book", venue).fetch_order_book(
             symbol, venue=venue, limit=limit, params=params,
         )
 
@@ -254,7 +261,7 @@ class BrokerEngine:
         limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
         adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
     ) -> tuple[Candle, ...]:
-        return self._client(broker, "fetch_ohlcv").fetch_ohlcv(
+        return self._quote_client(broker, "fetch_ohlcv", venue).fetch_ohlcv(
             symbol, timeframe, since, limit, until=until, venue=venue,
             adjustment=adjustment, session=session, params=params,
         )
@@ -262,11 +269,11 @@ class BrokerEngine:
     def load_markets(self, broker: str, *, market: str, reload: bool = False) -> tuple[Market, ...]:
         return self._client(broker, "load_markets").load_markets(market=market, reload=reload)
 
-    def fetch_balance(self, broker: str) -> Balance:
-        return self._client(broker, "fetch_balance").fetch_balance()
+    def fetch_balance(self, broker: str, *, venue: str = "KRX") -> Balance:
+        return self._client(broker, "fetch_balance").fetch_balance(venue=venue)
 
-    def fetch_positions(self, broker: str) -> tuple[Position, ...]:
-        return self._client(broker, "fetch_positions").fetch_positions()
+    def fetch_positions(self, broker: str, *, venue: str = "KRX") -> tuple[Position, ...]:
+        return self._client(broker, "fetch_positions").fetch_positions(venue=venue)
 
     def fetch_minute_ohlcv(
         self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
@@ -276,30 +283,35 @@ class BrokerEngine:
             symbol, minutes, until_date=until_date, limit=limit, venue=venue,
         )
 
-    def fetch_open_orders(self, broker: str, symbol: str | None = None) -> tuple[OpenOrder, ...]:
-        return self._client(broker, "fetch_open_orders").fetch_open_orders(symbol)
+    def fetch_open_orders(self, broker: str, symbol: str | None = None, *,
+                          venue: str = "KRX") -> tuple[OpenOrder, ...]:
+        return self._client(broker, "fetch_open_orders").fetch_open_orders(symbol, venue=venue)
 
-    def fetch_fills(self, broker: str, symbol: str | None = None) -> tuple[Fill, ...]:
-        return self._client(broker, "fetch_fills").fetch_fills(symbol)
+    def fetch_fills(self, broker: str, symbol: str | None = None, *,
+                    venue: str = "KRX") -> tuple[Fill, ...]:
+        return self._client(broker, "fetch_fills").fetch_fills(symbol, venue=venue)
 
     def create_order(
         self, broker: str, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
+        venue: str = "KRX",
     ) -> OrderReceipt:
         """Send one order at most once. See ``BrokerClient.create_order``."""
         return self._client(broker, "create_order").create_order(
-            symbol, side, quantity, order_type=order_type, price=price,
+            symbol, side, quantity, order_type=order_type, price=price, venue=venue,
         )
 
-    def amend_order(self, broker: str, order_id: str, symbol: str, quantity: int, *,
-                    price: int | Decimal) -> OrderReceipt:
+    def amend_order(self, broker: str, order_id: str, symbol: str,
+                    quantity: int | None = None, *, price: int | Decimal,
+                    venue: str = "KRX") -> OrderReceipt:
         return self._client(broker, "amend_order").amend_order(
-            order_id, symbol, quantity, price=price,
+            order_id, symbol, quantity, price=price, venue=venue,
         )
 
     def cancel_order(self, broker: str, order_id: str, symbol: str,
-                     quantity: int) -> OrderReceipt:
-        return self._client(broker, "cancel_order").cancel_order(order_id, symbol, quantity)
+                     quantity: int | None = None, *, venue: str = "KRX") -> OrderReceipt:
+        return self._client(broker, "cancel_order").cancel_order(
+            order_id, symbol, quantity, venue=venue)
 
     def fetch_tickers(self, symbol: str, *, brokers: tuple[str, ...],
                       venue: str = "KRX") -> tuple[TickerResult, ...]:

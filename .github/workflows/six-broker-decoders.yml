@@ -1,7 +1,9 @@
 name: Six-broker Rust offline decoder verification
 
 on:
+  # Topic branches are checked by their pull request, so a push alone runs only on main.
   push:
+    branches: [main]
     paths:
       - "crates/ktradelink-core/**"
       - "crates/ktradelink-decoders/**"

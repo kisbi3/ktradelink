@@ -13,6 +13,7 @@ from ktradelink.models._validation import (
     validate_integer,
     validate_price,
     validate_provenance,
+    venue_currency,
 )
 
 _PRICES = ("last", "open", "high", "low", "previous_close", "bid", "ask")
@@ -51,6 +52,11 @@ class Ticker:
         for name in (*_TIMESTAMPS, "volume"):
             validate_integer(name, getattr(self, name))
         object.__setattr__(self, "info", freeze_info(self.info))
+
+    @property
+    def currency(self) -> str:
+        """``"USD"`` on a US exchange, otherwise ``"KRW"``. Prices are never converted."""
+        return venue_currency(self.venue)
 
     def __hash__(self) -> int:
         """Hash all equality fields, including sanitized scalar metadata.

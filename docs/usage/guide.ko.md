@@ -20,6 +20,7 @@
 - [15. 메리츠 실전 시세](#15-메리츠-실전-시세)
 - [16. 메리츠 일봉과 실전 잔고](#16-메리츠-일봉과-실전-잔고)
 - [17. 키움 실전 잔고와 주문](#17-키움-실전-잔고와-주문)
+- [18. 미국 주식 시세](#18-미국-주식-시세)
 
 ## 1. 지금 할 수 있는 것
 
@@ -27,6 +28,10 @@
 [잔고 조회](#12-모의-계좌-잔고), [주문](#14-모의-주문)이 됩니다. 실전 계좌는
 [메리츠 잔고](#16-메리츠-일봉과-실전-잔고)를 읽을 수 있고, 키움은 [잔고와 주문](#17-키움-실전-잔고와-주문)까지
 구현했습니다. 실전 주문은 실제 계좌에서 아직 확인하지 않았습니다. 실시간 시세 연결은 없습니다.
+
+표는 국내 주식 기준입니다. 미국 주식은 [현재가, 호가, 일봉](#18-미국-주식-시세)이 되고, 키움과 메리츠만 실제 서버에서 확인했습니다.
+미국 주식 [주문](#미국-모의-주문과-잔고)은 키움 모의투자에서만 되고, 한 종목 1주로 확인했습니다. 미국 주식 잔고는 키움 모의투자와
+[메리츠](#메리츠-미국-잔고)에서 읽습니다.
 
 | 증권사 | 모의투자 | 실전 |
 | --- | --- | --- |
@@ -38,7 +43,7 @@
 | 메리츠 `meritz` | 없음 | 현재가, 호가, 일봉(정규장 뒤 거래 포함), 잔고 |
 
 표는 코드가 구현된 범위입니다. 실제 서버에서 확인한 것은
-[키움 조회 일부](../brokers/kiwoom-paper-reads-2026-12-22.md)와
+[키움 조회 일부와 모의 주문](../brokers/kiwoom-paper-reads-2026-12-22.md),
 [메리츠 조회 일부](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes)뿐입니다.
 나머지는 공식 자료와 가짜 응답으로만 검사했습니다.
 
@@ -408,7 +413,9 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 
 ## 14. 모의 주문
 
-키움 **모의 계좌**에 주문을 냅니다. 아직 실제 모의 서버에서 확인하지 않은 기능입니다.
+키움 **모의 계좌**에 주문을 냅니다. 실제 모의 서버에서 삼성전자 1주로
+[매수, 매도, 정정, 취소와 체결을 확인](../brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23)했습니다.
+일부만 체결되는 경우와 여러 주 주문은 아직 확인하지 않았습니다.
 `allow_account=True`와 `allow_orders=True`를 둘 다 넣어야 합니다. 이 설정만으로는 실전 주문이 나가지 않습니다.
 
 아래 예제는 가장 높은 매수 호가에 1주를 주문하고, 남아 있으면 취소합니다.
@@ -467,6 +474,10 @@ with kt.open_broker(
   `invalid_order_id`를 냅니다.
 - 같은 주문이 여러 줄로 오거나 내용이 다르면 예제처럼 취소하지 말고 직접 확인하세요.
 - 장이 끝난 뒤에는 `broker_paper_market_closed`로 거절됩니다.
+- `broker_paper_account_not_for_orders`(`RC5006`)는 **개인공매도 이수 전용 모의 계좌**라는 뜻입니다. 이런 계좌는
+  시세와 잔고 조회는 되지만 일반 주문은 거절됩니다. 상시모의투자 → 주식/선물옵션에서 신청한 계좌를 쓰세요.
+- `broker_paper_account_ended`(`RC4091`)는 모의투자 기간이 끝나 다시 신청해야 한다는 뜻입니다. 미국 모의투자용 계좌로
+  국내 주문을 냈을 때도 이 오류가 나왔습니다.
 - 체결 한 줄이 체결 한 번인지 주문 전체의 합계인지는 키움 문서에 없습니다. 더하기 전에
   직접 확인하세요.
 
@@ -572,7 +583,23 @@ with kt.open_broker("meritz", "live", allow_account=True) as broker:
 - 주문가능금액은 현금만으로 살 수 있는 금액입니다.
 - 메리츠는 팔 수 있는 수량을 알려 주지 않습니다. `sellable_quantity`는 항상 `None`입니다.
 - **해외 주식은 결과에 없습니다.** 가격이 원화가 아니라서 뺍니다. 해외 주식만 있으면 빈 목록이 나옵니다.
+  미국 주식은 [아래처럼](#메리츠-미국-잔고) 따로 읽습니다.
 - 나머지 규칙은 [키움 모의 잔고](#12-모의-계좌-잔고)와 같습니다.
+
+### 메리츠 미국 잔고
+
+위 예제의 두 조회에 `venue="US"`를 넣으면 달러와 미국 주식을 읽습니다. `broker.fetch_balance(venue="US")`와
+`broker.fetch_positions(venue="US")`입니다. 조회만 하고, 메리츠로 주문을 보내는 기능은 없습니다. 2026년 12월 23일에 실전 서버에서
+두 조회가 되는 것을 확인했고, 금액을 증권사 화면과 비교하지는 않았습니다.
+
+- **금액은 모두 달러**이고 `currency`가 `"USD"`입니다. 다른 통화의 잔고와 주식은 결과에 없습니다.
+- 주문가능금액은 통합증거금을 쓰지 않는 일반 기준입니다. 달러 출금가능금액을 알려 주는 메리츠 조회는 찾지 못해 `None`입니다.
+- `data: NoDollarRow`는 메리츠가 달러 항목을 보내지 않았다는 뜻입니다. 0달러로 바꿔 돌려주지 않습니다.
+- **소수점 주식**은 `quantity`가 `Decimal("0.5")`처럼 나옵니다. 1주 단위면 정수입니다.
+- `symbol`은 `AAPL`이라 시세 조회에 그대로 쓸 수 있고, `broker_symbol`은 메리츠의 코드인 `AAPL.OQ`입니다.
+- 보유 종목이 30건을 넘으면 `IncompleteAccountData`를 냅니다. 일부만 돌려주지 않습니다.
+
+설계와 아직 모르는 점은 [ADR 0046](../decisions/0046-meritz-us-account-reads.md)에 있습니다.
 
 ## 17. 키움 실전 잔고와 주문
 
@@ -610,6 +637,189 @@ kt.open_broker("kiwoom", "live", account="1234",
 - **주문 금액, 수량, 횟수, 손실 한도는 KTradeLink가 막아 주지 않습니다.** 내 코드에서 직접 제한하세요.
 - 현금이 없어도 보유 주식을 파는 주문은 체결될 수 있습니다.
 - `OrderOutcomeUnknown`이 나오면 다시 보내지 말고 미체결, 체결과 증권사 화면을 먼저 확인하세요.
+
+## 18. 미국 주식 시세
+
+미국 주식의 **현재가, 호가, 일봉**을 읽습니다. 키움과 메리츠는 실제 서버에서 확인했고,
+[한국투자, LS, DB, 토스](#한국투자-ls-db-토스)는 **아직 확인하지 않았습니다.** 국내 주식과 다른 점은 `venue="US"`를 넣는 것입니다.
+주문은 [키움 모의투자](#미국-모의-주문과-잔고)에서만 되고, 잔고는 거기와 [메리츠](#메리츠-미국-잔고)에서 됩니다. 분봉과 종목 목록은 아직 없습니다.
+
+```python
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import ktradelink as kt
+
+TODAY = datetime.now(ZoneInfo("America/New_York")).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def midnight(days_ago):
+    return int((TODAY - timedelta(days=days_ago)).timestamp() * 1000)
+
+
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    ticker = broker.fetch_ticker("NVDA", venue="US")
+    print(ticker.last, ticker.currency)          # 달러(USD)
+
+    time.sleep(1.3)
+    book = broker.fetch_order_book("NVDA", venue="US", limit=5)
+    if book.asks and book.bids:
+        print(book.asks[0].price, book.bids[0].price)
+
+    candles = broker.fetch_ohlcv(
+        "NVDA", "1d", since=midnight(14), until=midnight(0), venue="US",
+        adjustment="adjusted", session="extended",
+    )
+    for candle in candles:
+        print(candle.session_date, candle.close, candle.volume)
+```
+
+메리츠는 `kt.open_broker("meritz", "live")`로 바꾸면 **나머지 코드는 그대로** 됩니다.
+
+`venue="US"`는 증권사마다 다른 점을 맞춰 줍니다. 종목 코드는 아래 표의 첫 칸처럼 넣으세요.
+
+| 넣는 코드 | 예 | 키움이 쓰는 값 | 메리츠가 쓰는 값 |
+|---|---|---|---|
+| 일반 종목 | `SPY` | `SPY`, `"NYSE"` | `SPY`, `"AMEX"` |
+| 클래스 주식은 점 | `BRK.B` | `BRKb`, `"NYSE"` | `BRK.B`, `"NYSE"` |
+| 우선주와 일부 상장 채권은 줄표 | `ALL-B` | `ALL_pb`, `"NYSE"` | `ALL-B`, `"NYSE"` |
+
+- **처음 한 번은 더 걸립니다.** 종목마다 거래소를 먼저 물어봅니다. 키움은 1~2번, 메리츠는 1~3번 더 조회하고,
+  찾은 거래소는 연결해 둔 동안 24시간 기억합니다. 키움은 조회 간격 때문에 처음에 1~3초쯤 걸립니다.
+- **결과의 `venue`:** 그 증권사가 말한 거래소입니다. SPY처럼 증권사마다 다를 수 있습니다.
+- **없는 종목:** `InvalidSymbol`(`us_symbol_not_found`)이 납니다. 최근에 상장되었거나 코드가 바뀐 종목은 한 증권사에만
+  있을 수 있습니다. 반대로 상장폐지된 종목이 키움 목록에 남아 있기도 합니다.
+- **없는 종류:** 뉴욕거래소의 워런트와 신주인수권은 두 증권사의 종목 목록에 없었습니다.
+- **거래소를 직접 정할 때:** `venue="NASDAQ"`, `"NYSE"`, `"AMEX"`를 넣으면 추가 조회 없이 바로 보냅니다. 이때는
+  표의 증권사별 코드와 거래소를 그대로 넣어야 합니다. 틀리면 키움은 `BrokerRejected`, 메리츠는
+  `ResponseSchemaError`이고 메리츠 일봉은 `IncompleteMarketData`입니다.
+- **통화:** 가격은 달러이고 원화로 바꾸지 않습니다. `currency`가 `"USD"`인지로 구분할 수 있습니다.
+- **조회 간격:** 현재가와 호가를 합쳐 1.2초에 한 번, 일봉은 따로 1.2초에 한 번입니다. 모의 서버가 이보다
+  빠른 조회를 거절했습니다. 이 간격은 키움에만 해당합니다.
+- **개장 전:** 키움은 시가, 고가, 저가가 `None`이고, 메리츠는 정규장 전 값으로 보이는 가격을 줍니다. 현재가와 거래량에는 정규장 전 거래가 들어 있습니다.
+- **일봉 날짜:** 뉴욕 날짜입니다. `midnight`처럼 뉴욕 시간 자정으로 기간을 정하세요. 서머타임은 자동으로 맞춰집니다.
+- **일봉 기간:** 키움은 한 번에 약 100일(5개월)까지입니다. 메리츠는 800일도 한 번에 조회됐습니다. 더 길어서 나눠 오면 `IncompleteMarketData`가 나오니 기간을 나눠
+  조회하세요.
+- **빠진 날:** 국내 일봉과 달리 빠진 날짜를 찾아내지 못합니다. 미국 휴장일 자료가 없기 때문입니다.
+- **오늘 봉:** 아직 끝나지 않은 봉이니 과거와 비교하는 계산에서는 빼세요. 개장 전에는 두 증권사의 값이 다르고,
+  키움은 시가, 고가, 저가가 모두 전일 종가로 나옵니다. 개장 3분 뒤에는 이 세 값이 두 증권사에서 같았습니다.
+- **지난 봉:** 엔비디아 41일과 코카콜라 84일은 두 증권사의 가격과 거래량이 모두 같았습니다.
+
+확인한 범위는 [키움 기록](../brokers/kiwoom-us-reads-2026-12-22.md)과 [메리츠 기록](../brokers/meritz-us-reads-2026-12-22.md)에 있습니다.
+
+### 미국 모의 주문과 잔고
+
+> 2026년 12월 23일에 [모의 서버에서](../brokers/kiwoom-us-reads-2026-12-22.md#orders) 한 종목 1주로 매수, 정정, 취소, 매도와
+> 조회를 확인했습니다. 일부만 체결되는 경우와 거절되는 경우는 아직 확인하지 않았습니다. 키움 **모의투자에서만** 되고, 실전 계좌로는 보내지 않습니다.
+
+**미국 모의투자는 국내와 따로 신청합니다.** 키움 홈페이지의 모의투자 > 상시모의투자 > 해외주식 > 참가신청입니다. 계좌번호가
+새로 생기므로, 그 계좌의 키를 따로 받아 [키 폴더](#3-키-준비)에 넣고 `account`에 새 계좌의 끝자리를 적으세요.
+
+[국내 모의 주문](#14-모의-주문)과 같은 방법에 `venue="US"`를 넣습니다. 먼저 14장의 주의점을 읽어 주세요.
+아래 예제는 달러를 확인하고, 가장 높은 매수 호가보다 5% 낮은 가격에 1주를 주문한 뒤, 남아 있으면 취소합니다.
+
+```python
+import time
+from decimal import Decimal
+
+import ktradelink as kt
+
+SYMBOL = "NVDA"
+
+with kt.open_broker(
+    "kiwoom", "paper", account="1234", allow_account=True, allow_orders=True,
+) as broker:
+    cash = broker.fetch_balance(venue="US")
+    print("주문가능", cash.orderable_amount, cash.currency)
+
+    bids = broker.fetch_order_book(SYMBOL, venue="US").bids
+    price = (bids[0].price * Decimal("0.95")).quantize(Decimal("0.01"))
+    try:
+        order = broker.create_order(
+            SYMBOL, "buy", 1, order_type="limit", price=price, venue="US",
+        )
+        print("접수", order.order_id)
+
+        time.sleep(1.3)
+        rows = [row for row in broker.fetch_open_orders(venue="US")
+                if row.order_id == order.order_id]
+        # 내 주문이 정확히 한 줄이고 내용도 맞을 때만, 한 번 취소합니다.
+        if (len(rows) == 1 and rows[0].symbol == SYMBOL and rows[0].side == "buy"
+                and rows[0].quantity in (None, 1) and rows[0].price in (None, price)
+                and rows[0].remaining == 1):
+            broker.cancel_order(order.order_id, SYMBOL, venue="US")
+            print("취소 접수")
+        else:
+            print("미체결 내용을 증권사 화면에서 확인하세요.")
+    except kt.OrderOutcomeUnknown:
+        print("접수됐을 수도 있습니다. 다시 보내지 말고 미체결과 체결을 확인하세요.")
+    except kt.BrokerRejected as error:
+        print("거절", error.reason, error.detail)
+```
+
+국내 주문과 다른 점입니다.
+
+- **지정가만 됩니다.** 가격은 달러이고 소수점 넷째 자리까지 넣을 수 있습니다. `213.04` 같은 실수(float) 대신
+  `Decimal("213.04")`로 넣으세요.
+- **정정과 취소에는 수량을 넣지 않습니다.** 키움에 수량을 보내는 칸이 없어서, 남은 수량 전부가 바뀌거나 취소됩니다.
+  정정은 `amend_order(주문번호, 종목, price=새가격, venue="US")`입니다.
+- **주문번호는 아홉 자리**입니다. 받은 그대로 쓰세요.
+- **주문 간격은 1.2초**입니다. 더 빠르면 보내지 않고 `local_rate_limit`를 냅니다. 잔고, 미체결 같은 계좌 조회끼리도 같습니다.
+- **응답이 없을 때가 있습니다.** 시험 중 취소 한 번이 5초 안에 답을 받지 못해 `OrderOutcomeUnknown`이 났고, 실제로는
+  취소되지 않은 상태였습니다. 이때는 미체결부터 조회하세요. `open_broker`에 `timeout_ms=20_000, deadline_ms=40_000`을 넣으면
+  더 오래 기다립니다.
+- **잔고, 보유 종목, 미체결, 체결**은 `fetch_balance`, `fetch_positions`, `fetch_open_orders`, `fetch_fills`에
+  `venue="US"`를 넣습니다. 종목을 골라 조회할 수는 없습니다.
+- **조회 결과의 종목 코드는 키움 표기**입니다. `BRK.B`로 주문해도 미체결에는 `BRKb`로 나옵니다.
+- **정정과 취소에도 `venue="US"`를 넣으세요.** 그러면 `BRK.B`와 `BRKb`를 둘 다 쓸 수 있습니다. `venue="NYSE"`처럼 거래소를
+  직접 넣으면 종목 코드를 바꾸지 않고 보내므로, 이때는 미체결에 나온 `BRKb`를 써야 합니다.
+- **처음 주문하는 종목은 거래소를 먼저 물어봅니다.** 이 조회가 실패하면 주문은 나가지 않은 것입니다.
+- **달러가 없으면** 주문이 거절될 수 있습니다. 원화 예수금과는 따로 보세요. `fetch_balance(venue="US")`의 `error.detail`이
+  `result_list: NoDollarRow`이면 키움이 그 계좌의 달러 항목을 보내지 않은 것입니다. 국내 모의투자용 계좌로 연결했을 때
+  이렇게 나왔습니다.
+
+설계와 아직 모르는 점은 [ADR 0045](../decisions/0045-kiwoom-us-paper-orders.md)에 있습니다.
+
+### 한국투자, LS, DB, 토스
+
+> **실제 서버 미확인입니다.** 공식 문서를 보고 만들어 가짜 응답으로만 시험했습니다. 실제 응답이 문서와 다르면
+> 오류가 날 수 있습니다. 처음에는 증권사 앱의 값과 비교해 보세요.
+
+쓰는 방법은 위 예제와 같습니다. `open_broker`에 넣는 증권사 이름만 `"kis"`, `"ls"`, `"db"`, `"toss"`로 바꾸면 됩니다.
+두 곳은 옵션이 더 필요하고, 뜻은 [연결 설명](public-fetch-ticker.md)에 있습니다.
+
+- 한국투자: `kis_expiry_timezone=timezone(timedelta(hours=9))`
+- DB: `db_production_key_acknowledged=True, db_no_prior_token_acknowledged=True`
+
+| 증권사 | 현재가 | 호가 | 일봉 | `BRK.B` 같은 코드 |
+|---|---|---|---|---|
+| 한국투자 실전 | 전부 | 최대 10호가 (문서로 확인되는 것은 1호가) | 됨 | `BRK.B` 됨, `ALL-B`는 안 됨 |
+| 한국투자 모의 | 시가, 고가, 저가 없음 | 안 됨 | 됨 | 위와 같음 |
+| LS | 전일 종가 없음 | 10호가 | 한 번에 최대 500일 | 안 됨 |
+| DB | 전일 종가 없음 | 5호가 | 됨 | 안 됨 |
+| 토스 | 현재가만 | 증권사가 주는 만큼 | 한 번에 최대 200일 | 안 됨 |
+
+- **없는 값**은 `None`입니다.
+- **안 되는 코드**는 보내기 전에 `InvalidSymbol`(`us_symbol_spelling_unverified`)로 멈춥니다. 증권사의 표기를
+  확인하지 못했고, 추측해서 보내면 다른 종목이 나올 수 있기 때문입니다.
+- **결과의 `venue`가 `"US"`일 때:** 증권사가 거래소를 구분해 주지 않은 종목입니다. LS는 뉴욕거래소와 아멕스를 한
+  코드로 씁니다.
+- **일봉의 `IncompleteMarketData`:** 받은 자료가 요청한 첫날까지 닿는지 확인되지 않았다는 뜻입니다. 기간을 줄이세요.
+  최근 상장한 종목은 `since`를 상장일보다 뒤로 정해야 합니다.
+
+- **처음 연결할 때:** 키움과 메리츠의 첫 연결에서 겪은 문제를 이 네 곳에도 미리 대비했지만, 실제 서버에서
+  확인한 것은 아닙니다. 실패하면 `error.reason`과 `error.detail`을 먼저 보세요.
+
+| `error.reason` | 확인할 것 |
+|---|---|
+| `broker_answered_with_web_page` | 차단이나 점검 안내일 수 있습니다. 반복 호출하지 말고 증권사 공지를 보세요. |
+| `broker_credentials_rejected` | 키를 바꿔 넣었거나 폐기한 키인지 보세요. |
+| `broker_ip_mismatch` | 접속하는 컴퓨터의 IP를 증권사에 등록했는지 보세요. 토스는 토스증권 WTS의 설정 > Open API에서 등록합니다. |
+| `broker_permission_denied` | 그 기능을 쓸 권한을 신청했는지 증권사에 확인하세요. |
+| `broker_rate_limit_exceeded` | 호출 간격을 늘리세요. |
+
+근거와 문서에 없는 점은 [네 증권사 기록](../brokers/us-quotes-four-brokers-2026-12-22.md)에 있습니다.
 
 ## 더 보기
 

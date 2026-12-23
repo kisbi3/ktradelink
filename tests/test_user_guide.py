@@ -24,12 +24,23 @@ from tests.test_meritz_wire import DEVICE
 from tests.test_meritz_wire import TOKEN as TOKEN_BODY
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES, body, connection, serve
+from tests.test_us_equity import QUOTE as US_QUOTE
+from tests.test_us_equity import bars as us_bars
+from tests.test_us_equity import book as us_book
+from tests.test_us_equity_meritz import BAR as MERITZ_US_BAR
+from tests.test_us_equity_meritz import DATA as MERITZ_US
+from tests.test_us_equity_meritz import book as meritz_us_book
+from tests.test_us_orders import ACCEPTED as US_ACCEPTED
+from tests.test_us_orders import CASH as US_CASH
+from tests.test_us_orders import ROW as US_ROW
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/usage/guide.ko.md"
 BLOCKS = re.findall(r"^```python\n(.*?)^```$", GUIDE.read_text(encoding="utf-8"),
                     re.MULTILINE | re.DOTALL)
 MINE = {**OPEN, "stk_cd": "A005930", "ord_qty": "1", "oso_qty": "1",
         "ord_pric": "+000070000"}
+US_MINE = {**US_ROW, "stk_cd": "NVDA", "ord_qty": "000000000001", "cntr_qty": "0",
+           "ord_remnq": "000000000001", "ord_uv": "94.2900"}
 KST = clock.timezone(clock.timedelta(hours=9))
 NOW = clock.datetime(2026, 12, 22, 10, tzinfo=KST)
 SECRETS = ("GUIDEKEY", "GUIDESECRET", "GUIDETOKEN", "555501234", "555509999", "kiwoom-paper")
@@ -58,7 +69,7 @@ def _daily(base):
 def run(monkeypatch, tmp_path, capsys):
     pytest.importorskip("_ktradelink_native")
     calls = []
-    open_rows = [MINE]
+    open_rows, us_rows = [MINE], [US_MINE]
     server = {"host": "mockapi.kiwoom.com"}
 
     def connect(host, **_options):
@@ -82,6 +93,14 @@ def run(monkeypatch, tmp_path, capsys):
                 "kt00018": lambda: holdings(ROW),
                 "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
                 "ka10099": lambda: {**OK, "list": [LISTED]},
+                "usa10098": lambda: {**OK, "list": [{"stk_cd": sent["stk_cd"], "stex_tp": "ND"}]},
+                "usa20100": lambda: US_QUOTE,
+                "usa20101": us_book,
+                "usa06012": lambda: us_bars("20261218", "20261217"),
+                "ust21110": lambda: {**OK, "result_list": [US_CASH]},
+                "ust20000": lambda: US_ACCEPTED,
+                "ust20003": lambda: US_ACCEPTED,
+                "ust21050": lambda: {**OK, "result_list": us_rows},
                 "kt10000": lambda: {**OK, "ord_no": OPEN["ord_no"]},
                 "kt10003": lambda: CHANGED,
                 "ka10075": lambda: {**OK, "oso": open_rows},
@@ -124,7 +143,7 @@ def run(monkeypatch, tmp_path, capsys):
 
     execute.keys = keys
     execute.server = server
-    execute.open_rows = open_rows
+    execute.open_rows, execute.us_rows = open_rows, us_rows
     return execute
 
 
@@ -139,7 +158,7 @@ CHECK = "증권사 화면에서 확인하세요."
     ([{**MINE, "ord_qty": "5"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "ord_pric": "-000000900"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "ord_pric": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
-    ([{**MINE, "io_tp_nm": "매수정정"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
+    ([{**MINE, "io_tp_nm": "+매수취소"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "oso_qty": "3"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([{**MINE, "oso_qty": "0"}], f"미체결 내용이 주문과 다릅니다. {CHECK}"),
     ([], f"미체결에도 체결에도 없습니다. {CHECK}"),
@@ -166,7 +185,7 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 13
+    assert len(BLOCKS) == 15
 
 
 def test_live_balance_example_uses_only_the_live_folder_and_server(run):
@@ -180,6 +199,34 @@ def test_live_balance_example_uses_only_the_live_folder_and_server(run):
 
 def test_declaring_a_broker_sends_nothing(run):
     assert run(0) == (["kiwoom paper"], [], False)
+
+
+def test_us_example(run):
+    output, calls, stopped = run(13)
+    assert not stopped
+    assert output == ["201.4700 USD", "101.5000 99.2500", "2026-12-17 201.3612 431663", "2026-12-18 201.3612 431663"]
+    assert calls == [TOKEN, ("usa10098", "NVDA"), ("usa20100", "NVDA"), ("usa20101", "NVDA"), ("usa06012", "NVDA")]
+
+
+US_ORDER = [TOKEN, ("ust21110", None), ("usa10098", "NVDA"), ("usa20101", "NVDA"), ("ust20000", "NVDA"),
+            ("ust21050", "")]
+
+
+def test_us_order_example_cancels_its_own_order_once(run):
+    output, calls, stopped = run(14)
+    assert not stopped and calls == [*US_ORDER, ("ust20003", "NVDA")]
+    assert output == ["주문가능 1200.11 USD", "접수 000000282", "취소 접수"]
+
+
+@pytest.mark.parametrize("rows", [
+    [], [US_MINE, US_MINE], *([{**US_MINE, **change}] for change in (
+        {"stk_cd": "KO"}, {"slby_tp": "1"}, {"ord_qty": "2"}, {"ord_uv": "94.3"}, {"ord_remnq": "0"},
+        {"ord_no": "000000283"}))])
+def test_us_order_example_never_cancels_on_doubt(run, rows):
+    run.us_rows[:] = rows
+    output, calls, stopped = run(14)
+    assert not stopped and calls == US_ORDER
+    assert output[-1] == "미체결 내용을 증권사 화면에서 확인하세요."
 
 
 MERITZ = {"555501234_appkey.txt": "TEST_KEY\n", "555501234_secretkey.txt": "TEST_SECRET\n"}
@@ -223,6 +270,21 @@ def test_meritz_daily_and_account_example(monkeypatch, tmp_path, capsys):
     assert lines[5:] == ["예수금 17534 D+2 12550", "주문가능 85341 출금가능 0",
                          "005930 가상전자 3 주", "  매입가 1000.50 평가손익 -310"]
     assert factory.call_count == 4
+
+
+def test_us_example_also_runs_on_meritz(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(clock, "datetime", FixedDatetime)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("guide", 0))
+    call = 'kt.open_broker("kiwoom", "paper", account="1234")'
+    assert BLOCKS[13].count(call) == 1 and 'kt.open_broker("meritz", "live")' in GUIDE.read_text(encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.BLOCKS",
+                        [block.replace(call, 'kt.open_broker("meritz", "live")') for block in BLOCKS])
+    bars = [{**MERITZ_US_BAR, "date": day} for day in ("20261218", "20261217", "20261127")]
+    _meritz(monkeypatch, tmp_path, MERITZ, connection(data=body(TOKEN_BODY)),
+            *(connection(data=body(answer(data))) for data in ({**MERITZ_US}, {**MERITZ_US}, meritz_us_book(), bars)), block=13)
+    assert capsys.readouterr().out.splitlines() == [
+        "201.4700 USD", "101.5000 99.2500", "2026-12-17 201.0000 5", "2026-12-18 201.0000 5"]
 
 
 def test_meritz_example_shows_the_code_and_stops(monkeypatch, tmp_path, capsys):

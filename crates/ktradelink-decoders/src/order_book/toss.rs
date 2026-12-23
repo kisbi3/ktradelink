@@ -5,6 +5,8 @@ use crate::{
     child_object, error, object, required_identifier, required_status, DecodeError, DecodeKind,
     StrictJson, MAX_JSON_BYTES,
 };
+use std::cmp::Ordering;
+
 use ktradelink_core::{is_valid_iso_date, BookLevel, CoreOrderBook, OrderBookInput, Venue};
 use serde_json::Value;
 
@@ -66,7 +68,7 @@ fn levels(row: &Row, key: &'static str) -> Result<Vec<BookLevel>, DecodeError> {
         .get(key)
         .and_then(Value::as_array)
         .ok_or_else(|| error(key, DecodeKind::InvalidField))?;
-    values
+    let mut levels = values
         .iter()
         .map(|v| {
             let rank = object(v, key)?;
@@ -77,7 +79,15 @@ fn levels(row: &Row, key: &'static str) -> Result<Vec<BookLevel>, DecodeError> {
             }
             Ok(BookLevel::new(price, size, "price")?)
         })
-        .collect()
+        .collect::<Result<Vec<_>, DecodeError>>()?;
+    // The schema puts the lowest ask first, the publisher's examples the highest.
+    // Only a whole reversed side is turned around. The core refuses any other order.
+    let falling = matches!((levels.first(), levels.last()), (Some(first), Some(last))
+        if first.price().numeric_cmp(last.price()) == Ordering::Greater);
+    if key == "asks" && falling {
+        levels.reverse();
+    }
+    Ok(levels)
 }
 
 pub(super) fn decode(

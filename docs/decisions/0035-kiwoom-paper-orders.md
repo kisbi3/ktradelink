@@ -86,8 +86,15 @@ without its code cannot be acted on. Known meanings:
 | Code | Reason |
 | --- | --- |
 | `RC4058` | `broker_paper_market_closed` |
+| `RC5006` | `broker_paper_account_not_for_orders` |
+| `RC4091` | `broker_paper_account_ended` |
 | `RC7006`, `RC9000` | `broker_paper_route_unsupported` |
 | other | `order_refused_by_broker` |
+
+`RC5006` and `RC4091` are in no Kiwoom document found. The paper server's own sentences explained them on
+2026-12-23: a paper account only for the short-selling course (`모의투자 개인공매도이수전용 계좌입니다`), and paper
+trading that has ended and needs a new application (`모의투자 종료된 계좌입니다`). An account opened for US paper
+trading got the second answer to a KRX order.
 
 Two more rules of ADR 0017 are widened from the publisher's
 [wrapper handling](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L4-L38).
@@ -99,7 +106,8 @@ documented marker names its cause (wrong key, unregistered address, wrong enviro
 - Values are kept as received. The sign in front of a price is dropped as in ADR 0031.
   Rows keep their order and are never merged. A row for another symbol on a filtered page
   rejects the page with `stk_cd: SymbolMismatch`.
-- `side` is set only for the labels `매수` and `매도` with an optional sign. The original label is
+- `side` is set only for the labels `매수`, `매도`, `매수정정` and `매도정정` with an optional sign.
+  The paper server uses the last two for an amended order. The original label is
   always kept.
 - An original order number of all zeros means that there is none. The publisher
   documents this for ka10075. For ka10076 it is an assumption.
@@ -115,17 +123,18 @@ undocumented for this combination.
 
 ## Not established
 
-- No order API has been called on any gateway. A paper test needs its own
-  authorization after the merge.
+- One-share orders for one instrument [worked on the paper server](../brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23)
+  on 2026-12-23. Partial fills, amending or cancelling part of an order and any live order were not tried.
 - Whether a refused order can still answer HTTP 200 with a number, what an order
-  timeout looks like, and which codes a refusal uses are unknown.
+  timeout looks like, and the other refusal codes are unknown.
 - Whether one ka10076 row is one execution or an order total, and which period it
   covers, is undocumented.
 - Live orders, NXT and SOR routing, conditional order types, credit orders and
   idempotency keys are out of scope. Kiwoom documents no client order number, so the
   SDK cannot detect a duplicate that the caller sends.
 
-[ADR 0041](0041-kiwoom-live-account-and-orders.md) later enabled the same orders for live accounts.
+[ADR 0041](0041-kiwoom-live-account-and-orders.md) later enabled the same orders for live accounts,
+and [ADR 0045](0045-kiwoom-us-paper-orders.md) added US limit orders for the paper account.
 
 The offline descriptions from [ADR 0029](0029-offline-account-and-order-interfaces.md) in `ktradelink.orders` are unchanged
 and are not connected to this sender.

@@ -10,7 +10,7 @@ import pytest
 
 import ktradelink
 from ktradelink import _public_client
-from ktradelink._error_codes import classify_quote_body_error
+from ktradelink._error_codes import classify_quote_body_error, shown_detail
 from ktradelink.errors import (
     AuthenticationError,
     BrokerRejected,
@@ -50,7 +50,7 @@ def _assert_clean_error(error: ktradelink.KTradeLinkError, expected_reason: str)
     assert error.reason == expected_reason
     assert error.stage == "quote"
     assert error.delivery is DeliveryState.RESPONSE_RECEIVED
-    assert error.detail is None
+    assert error.detail in (None, shown_detail(error.detail))  # A short code at most.
     assert error.__cause__ is None
     assert error.__context__ is None
     text = str(error)
@@ -144,6 +144,8 @@ def test_kiwoom_wrapped_token_codes_revoke(code):
 
 @pytest.mark.parametrize("message,cls,reason", [
     ("[2000](RC4058:x)", BrokerRejected, "broker_paper_market_closed"),
+    ("[2000](RC5006:x)", BrokerRejected, "broker_paper_account_not_for_orders"),
+    ("[2000](RC4091:x)", BrokerRejected, "broker_paper_account_ended"),
     ("[2000](RC7006:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
     ("(RC9000:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
     ("(RC1234:x)", BrokerRejected, "quote_status_not_success"),

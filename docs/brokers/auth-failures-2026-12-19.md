@@ -21,9 +21,11 @@ The wrapped Kiwoom row below was added after an authorized
 
 ## Conditional failure handling
 
-Only an attested HTTP 200 with an unambiguous failure body is eligible.
+This section covers an attested HTTP 200 with an unambiguous failure body.
+[ADR 0044](../decisions/0044-first-connection-gaps.md) later added DB and Toss
+codes, HTTP errors, and a short code or field name in `detail`.
 The public error has `stage="token"` and `delivery=RESPONSE_RECEIVED`.
-No response values are copied to the error or diagnostic. The SDK neither
+No response message is copied to the error or diagnostic. The SDK neither
 retries nor switches environments. The caller must check their environment,
 application registration and credentials before deciding how to proceed.
 
@@ -46,13 +48,11 @@ empty string or null. This is a conservative SDK rule tested offline. The
 paper read did not establish the JSON type or field set. [ADR 0035](../decisions/0035-kiwoom-paper-orders.md) extended the rule to `return_code` 2 or 3
 and the codes in this table. Any other wrapped code stays a schema error. A malformed failure, mixed success and error, or unknown failure
 remains a schema error. KIS gateway status fields on a token success are
-rejected. Non-200 status handling and ADR 0017 quote mappings are unchanged,
-including Kiwoom 8031 invalidating the matching rejected quote lease.
+rejected. ADR 0017 quote mappings are unchanged, including Kiwoom 8031 invalidating the matching rejected quote lease.
 
 For all candidate token parsers the library requires 1–8192 printable ASCII
 characters without spaces before storing a bearer token. This is a local
-header-safety restriction. LS, DB and Toss receive no inferred token error
-codes. Meritz has no enabled public token route.
+header-safety restriction. LS codes are shown but never interpreted.
 
 Run `python -m pytest -q tests/test_auth_failures.py tests/test_body_error_mapping.py`
 with the local package on the import path.

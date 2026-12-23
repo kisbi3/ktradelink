@@ -44,7 +44,7 @@ order method is added for Meritz.
 ## Not included
 
 Minute bars (no date in the response), the combined `TJ` market, raw prices, continuation, orders,
-order lookups and overseas holdings.
+order lookups and overseas holdings. [ADR 0046](0046-meritz-us-account-reads.md) later added US cash and shares.
 
 ## Unverified
 

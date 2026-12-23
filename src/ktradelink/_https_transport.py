@@ -42,7 +42,12 @@ from ktradelink._daily_history import (
     plan_regular_daily,
 )
 from ktradelink._diagnostics import GatewayStatus, PaperStatus, gateway_status, paper_code
-from ktradelink._error_codes import meritz_error_code, meritz_refusal_code
+from ktradelink._error_codes import (
+    http_refusal,
+    meritz_error_code,
+    meritz_refusal_code,
+    refusal_detail,
+)
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._meritz_daily import ExtendedDailyPlan, plan_extended_daily
@@ -62,14 +67,15 @@ from ktradelink._transport_status import (
     TransportFailure,
     http_failure,
 )
+from ktradelink._us_equity import UsPlan, plan_us
 from ktradelink._wire_json import parse_wire_json
-from ktradelink.errors import DeliveryState
+from ktradelink.errors import DeliveryState, RateLimitExceeded
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
-                MinutePlan, OrderPlan, ExtendedDailyPlan)
+                MinutePlan, OrderPlan, ExtendedDailyPlan, UsPlan)
 _QuotePlan = (
     QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
-    | MinutePlan | OrderPlan | ExtendedDailyPlan
+    | MinutePlan | OrderPlan | ExtendedDailyPlan | UsPlan
 )
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
@@ -78,7 +84,7 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
     raise TransportError(kind, delivery)
 
 
-_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan)
+_MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan, UsPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 
@@ -89,11 +95,15 @@ def _check_device(broker: str, pair: CredentialPair) -> None:
         _reject(TransportFailure.EVIDENCE_MISSING)
 
 
-def _meritz_client_headers(pair: CredentialPair) -> tuple[tuple[str, str], ...]:
+def _client_headers(broker: str, pair: CredentialPair) -> tuple[tuple[str, str], ...]:
     """Without these Meritz answers HTTP 200 with a block page (seen live 2026-12-22).
 
-    Its own client names itself too. The default names no user, host or project.
+    The publishers' clients of KIS and DB name themselves too, and LS and Toss
+    are treated alike (ADR 0044). The name shows no user, host or project.
+    Kiwoom answered without them, so its verified requests stay unchanged.
     """
+    if broker == "kiwoom":
+        return ()
     return (("accept", "*/*"), ("user-agent", pair.meritz_client_name or "python-http-client/3"))
 
 
@@ -118,7 +128,8 @@ def _token_wire(
             key_name: pair.client_key,
             secret_name: pair.client_secret,
         }, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-        return body, (("content-type", "application/json;charset=UTF-8"),)
+        return body, (("content-type", "application/json;charset=UTF-8"),
+                      *_client_headers(auth.broker, pair))
     if auth.token_request_format == "form" and (
         (auth.broker in ("ls", "db") and auth.scope == "oob")
         or (auth.broker == "meritz" and auth.scope == "login"
@@ -150,7 +161,7 @@ def _token_wire(
     if body is None:
         _reject(TransportFailure.INVALID_REQUEST)
     headers = (("content-type", "application/x-www-form-urlencoded"),)
-    return body, headers + _meritz_client_headers(pair) if auth.broker == "meritz" else headers
+    return body, headers + _client_headers(auth.broker, pair)
 
 
 # Toss keeps ONE valid token per client: issuing a new one invalidates the
@@ -236,7 +247,7 @@ class WireRequest:
                 elif type(self.source) is AccountPlan:
                     canonical = plan_account(
                         self.source.broker, self.source.environment, self.source.account_method,
-                        self.source.symbol,
+                        self.source.symbol, venue=self.source.venue,
                     )
                 elif type(self.source) is MinutePlan:
                     canonical = plan_minutes(
@@ -244,12 +255,18 @@ class WireRequest:
                         self.source.minutes, until_date=self.source.until_date,
                         limit=self.source.limit,
                     )
+                elif type(self.source) is UsPlan:
+                    canonical = plan_us(
+                        self.source.broker, self.source.environment, self.source.quote_method,
+                        self.source.symbol, self.source.venue, limit=self.source.limit,
+                        since_ms=self.source.since_ms, until_ms=self.source.until_ms,
+                    )
                 elif type(self.source) is OrderPlan:
                     canonical = plan_order(
                         self.source.broker, self.source.environment, self.source.action,
                         self.source.symbol, quantity=self.source.quantity,
                         price=self.source.price, order_type=self.source.order_type,
-                        order_id=self.source.order_id,
+                        order_id=self.source.order_id, venue=self.source.venue,
                     )
                 elif type(self.source) is RegularDailyPlan:
                     canonical = plan_regular_daily(
@@ -374,7 +391,7 @@ class WireRequest:
                 if type(self.source) not in _MERITZ_PLANS or pair.meritz_mac_address is None:
                     _reject(TransportFailure.EVIDENCE_MISSING)
                 expected_headers += (("mac_address", pair.meritz_mac_address),)
-                expected_headers += _meritz_client_headers(pair)
+            expected_headers += _client_headers(self.source.broker, pair)
             expected_body = (self.source.json_body.encode("utf-8")
                              if self.source.json_body is not None else None)
         if self.body != expected_body or self.headers != expected_headers:
@@ -468,12 +485,13 @@ def build_quote_request(
         device = credential.pair.meritz_mac_address
         if device is None or type(plan) not in _MERITZ_PLANS:
             _reject(TransportFailure.EVIDENCE_MISSING)
-        headers.extend((("mac_address", device), *_meritz_client_headers(credential.pair)))
+        headers.append(("mac_address", device))
     if plan.broker == "kis":
         headers.extend((
             ("appkey", credential.pair.client_key),
             ("appsecret", credential.pair.client_secret),
         ))
+    headers.extend(_client_headers(plan.broker, credential.pair))
     return WireRequest(
         plan, plan.method, plan.origin, plan.path, plan.query,
         tuple(headers), plan.json_body.encode("utf-8") if plan.json_body is not None else None,
@@ -557,13 +575,39 @@ def _meritz_failure(response: http.client.HTTPResponse) -> tuple[TransportFailur
         if code is None:
             return TransportFailure.SERVER, None
         return {
-            "EGW00121": TransportFailure.MERITZ_INVALID,
-            "EGW00123": TransportFailure.MERITZ_EXPIRED,
-            "EGW00200": TransportFailure.MERITZ_THROTTLED,
-            "EGW00201": TransportFailure.MERITZ_THROTTLED,
-        }.get(code, TransportFailure.MERITZ_REJECTED), meritz_refusal_code(root)
+            "EGW00121": TransportFailure.TOKEN_REJECTED,
+            "EGW00123": TransportFailure.TOKEN_EXPIRED,
+            "EGW00200": TransportFailure.BROKER_LIMIT,
+            "EGW00201": TransportFailure.BROKER_LIMIT,
+        }.get(code, TransportFailure.REFUSED), meritz_refusal_code(root)
     except Exception:
         return TransportFailure.SERVER, None
+
+
+def _gateway_failure(response: http.client.HTTPResponse, request: WireRequest,
+                     failure: TransportFailure) -> tuple[TransportFailure, str | None, bool]:
+    """Refine an HTTP error by the broker's own code. Unknown codes keep the status class.
+
+    The last value says that the code rejects the token, whatever class the error keeps.
+    """
+    broker = request.source.broker
+    try:
+        root = parse_wire_json(read_bounded_body(response, MAX_RESPONSE_BYTES).decode("utf-8"))
+        detail, decision = refusal_detail(broker, root), http_refusal(broker, root)
+    except Exception:
+        return failure, None, False
+    rejected = decision is not None and decision.drop_token and request.purpose != "token"
+    # A throttle or a denied access stays one, whatever general code comes with it.
+    if decision is not None and (
+            failure is TransportFailure.RATE_LIMITED and decision.error_cls is not RateLimitExceeded
+            or failure is TransportFailure.FORBIDDEN
+            and decision.reason == TransportFailure.REFUSED.value):
+        return failure, detail, rejected
+    # An issuing route has no token to reject, and HTTP 401 on a quote always rejects it.
+    if decision is None or (decision.drop_token if request.purpose == "token"
+                            else failure.rejects_token and not decision.drop_token):
+        return failure, detail, rejected
+    return TransportFailure(decision.reason), detail, rejected
 
 
 def _redactions(request: WireRequest) -> tuple[str, ...]:
@@ -1070,6 +1114,12 @@ class HttpsTransport:
                         elif (self._diagnostics and self._paper_status is None and failure is not None
                               and failure is not TransportFailure.RESPONSE):
                             diagnostic = _error_diagnostic(response, request)
+                        elif (failure is not None and response_status >= 400
+                              and self._paper_status is None
+                              and request.source.broker in ("kis", "ls", "db", "toss")):
+                            failure, detail, rejected = _gateway_failure(response, request, failure)
+                            observer.received(request, TransportFailure.TOKEN_REJECTED if rejected
+                                              else failure)
 
                 if failure is None:
                     try:
@@ -1091,14 +1141,21 @@ class HttpsTransport:
                             regular_daily_api_matched = (
                                 type(api_id) is str and api_id == REGULAR_DAILY_API_ID
                             )
-                        if type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan):
+                        if type(request.source) is UsPlan and request.source.broker == "db":
+                            # DB spells the header with an underscore. Its key format is unpublished.
+                            if (response.getheader("cont_yn") or "").upper() == "Y":
+                                daily_continuation = DailyContinuation.MORE
+                        elif type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan, UsPlan):
                             daily_continuation = continuation_hint(
-                                response.getheader("cont-yn"), response.getheader("next-key")
+                                response.getheader("cont-yn"), response.getheader("next-key"),
+                                spaces=type(request.source) is UsPlan
+                                or type(request.source) is AccountPlan and request.source.venue != "KRX",
                             )
                         response_body = read_bounded_body(response, MAX_RESPONSE_BYTES)
-                        if (request.source.broker == "meritz"
+                        # Never for an order: a page does not prove that it was refused.
+                        if (type(request.source) is not OrderPlan
                                 and response_body.lstrip().startswith(b"<")):
-                            failure = TransportFailure.MERITZ_PAGE
+                            failure = TransportFailure.WEB_PAGE
                     except BodyTooLarge:
                         failure = TransportFailure.OVERSIZED
                     except Exception:

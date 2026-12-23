@@ -215,6 +215,10 @@ def test_an_unexpected_exception_after_the_write_is_unknown(https, monkeypatch):
 @pytest.mark.parametrize("body,cls,reason,detail", [
     ({"return_code": 20, "return_msg": f"[2000](RC4058:{MESSAGE})"}, kt.BrokerRejected,
      "broker_paper_market_closed", "return_code: 20 [2000] RC4058"),
+    ({"return_code": 20, "return_msg": f"[2000](RC5006:{MESSAGE})"}, kt.BrokerRejected,
+     "broker_paper_account_not_for_orders", "return_code: 20 [2000] RC5006"),
+    ({"return_code": 20, "return_msg": f"[2000](RC4091:{MESSAGE})"}, kt.BrokerRejected,
+     "broker_paper_account_ended", "return_code: 20 [2000] RC4091"),
     ({"return_code": 20, "return_msg": f"[2000](RC4123:{MESSAGE})"}, kt.BrokerRejected,
      "order_refused_by_broker", "return_code: 20 [2000] RC4123"),
     ({"return_code": 7, "return_msg": MESSAGE, "ord_no": ""}, kt.BrokerRejected,
@@ -452,9 +456,10 @@ def test_fills_keep_rows_and_the_symbol_filter(https):
 
 
 @pytest.mark.parametrize("label,side", [
-    ("매수", "buy"), ("-매도", "sell"), ("매수정정", None), ("+매수취소", None), ("", None),
+    ("매수", "buy"), ("-매도", "sell"), ("+매수정정", "buy"), ("-매도정정", "sell"),
+    ("매수정정", "buy"), ("+매수취소", None), ("-매도취소", None), ("매수정정취소", None), ("", None),
     ("+-매수", None), ("--매도", None), ("+", None)])
-def test_only_plain_side_labels_are_classified(label, side, https):
+def test_only_known_side_labels_are_classified(label, side, https):
     https.side_effect = [token(), reply({**OK, "oso": [{**OPEN, "io_tp_nm": label}]}, "ka10075")]
     row, = client().fetch_open_orders()
     assert (row.side, row.side_label) == (side, label or None)

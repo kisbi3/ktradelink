@@ -282,11 +282,11 @@ class AsyncBrokerEngine:
             self._engine.load_markets, broker, market=market, reload=reload,
         ))
 
-    async def fetch_balance(self, broker: str) -> Balance:
-        return await self._read(partial(self._engine.fetch_balance, broker))
+    async def fetch_balance(self, broker: str, *, venue: str = "KRX") -> Balance:
+        return await self._read(partial(self._engine.fetch_balance, broker, venue=venue))
 
-    async def fetch_positions(self, broker: str) -> tuple[Position, ...]:
-        return await self._read(partial(self._engine.fetch_positions, broker))
+    async def fetch_positions(self, broker: str, *, venue: str = "KRX") -> tuple[Position, ...]:
+        return await self._read(partial(self._engine.fetch_positions, broker, venue=venue))
 
     async def fetch_minute_ohlcv(
         self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
@@ -297,12 +297,15 @@ class AsyncBrokerEngine:
             until_date=until_date, limit=limit, venue=venue,
         ))
 
-    async def fetch_open_orders(self, broker: str,
-                                symbol: str | None = None) -> tuple[OpenOrder, ...]:
-        return await self._read(partial(self._engine.fetch_open_orders, broker, symbol))
+    async def fetch_open_orders(
+        self, broker: str, symbol: str | None = None, *, venue: str = "KRX",
+    ) -> tuple[OpenOrder, ...]:
+        return await self._read(partial(self._engine.fetch_open_orders, broker, symbol, venue=venue))
 
-    async def fetch_fills(self, broker: str, symbol: str | None = None) -> tuple[Fill, ...]:
-        return await self._read(partial(self._engine.fetch_fills, broker, symbol))
+    async def fetch_fills(
+        self, broker: str, symbol: str | None = None, *, venue: str = "KRX",
+    ) -> tuple[Fill, ...]:
+        return await self._read(partial(self._engine.fetch_fills, broker, symbol, venue=venue))
 
     async def _order(self, send: Callable[[], OrderReceipt]) -> OrderReceipt:
         """Any doubt about the worker becomes doubt about the order, never a safe retry."""
@@ -319,21 +322,23 @@ class AsyncBrokerEngine:
     async def create_order(
         self, broker: str, symbol: str, side: Literal["buy", "sell"], quantity: int, *,
         order_type: Literal["limit", "market"], price: int | Decimal | None = None,
+        venue: str = "KRX",
     ) -> OrderReceipt:
         """Same single send as ``BrokerEngine``. Cancelling the await does not cancel the order."""
         return await self._order(partial(
             self._engine.create_order, broker, symbol, side, quantity,
-            order_type=order_type, price=price,
+            order_type=order_type, price=price, venue=venue,
         ))
 
-    async def amend_order(self, broker: str, order_id: str, symbol: str, quantity: int, *,
-                          price: int | Decimal) -> OrderReceipt:
+    async def amend_order(self, broker: str, order_id: str, symbol: str,
+                          quantity: int | None = None, *, price: int | Decimal,
+                          venue: str = "KRX") -> OrderReceipt:
         return await self._order(partial(
-            self._engine.amend_order, broker, order_id, symbol, quantity, price=price,
+            self._engine.amend_order, broker, order_id, symbol, quantity, price=price, venue=venue,
         ))
 
     async def cancel_order(self, broker: str, order_id: str, symbol: str,
-                           quantity: int) -> OrderReceipt:
+                           quantity: int | None = None, *, venue: str = "KRX") -> OrderReceipt:
         return await self._order(partial(
-            self._engine.cancel_order, broker, order_id, symbol, quantity,
+            self._engine.cancel_order, broker, order_id, symbol, quantity, venue=venue,
         ))
