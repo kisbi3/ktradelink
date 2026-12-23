@@ -33,8 +33,8 @@ Details moved from the front page on 2026-12-22.
 > [caps on one order](../decisions/0049-order-limits.md),
 > [US account reads](../decisions/0046-meritz-us-account-reads.md) and
 > [order lookups and US minute bars](../decisions/0047-meritz-order-lookups-and-us-minutes.md). KRX and US
-> orders at Kiwoom have been checked with one share on the paper server. Meritz orders are tested with mocked HTTPS
-> only. No live order has been sent.
+> orders at Kiwoom have been checked with one share on the paper server. At Meritz, [two US orders](../brokers/meritz-orders-2026-12-24.md)
+> of one share were accepted and cancelled. Its KRX orders are tested with mocked HTTPS only. No live order has been sent to Kiwoom.
 > [`stream`](../decisions/0051-real-time-quotes.md) receives real-time trades and books at Kiwoom and Meritz.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the

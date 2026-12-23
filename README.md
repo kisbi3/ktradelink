@@ -6,7 +6,7 @@
 [CCXT](https://github.com/ccxt/ccxt)의 통합 API 방식을 참고했습니다.
 
 > **시험 단계(pre-alpha)입니다.** 사용법이 바뀔 수 있고, 실제 서버에서 확인한 범위가 아직 좁습니다.
-> 실전 주문 기능은 실제 계좌에서 확인하지 않았습니다. 투자 결과의 책임은 사용자에게 있습니다.
+> 실전 주문은 메리츠의 [미국 주식 1주 주문과 취소](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-orders-2026-12-24.md)만 실제 계좌에서 확인했습니다. 투자 결과의 책임은 사용자에게 있습니다.
 
 ```python
 import ktradelink as kt
@@ -30,7 +30,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 | 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |
 | LS | 현재가 | 아직 |
 
-표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)과 키움, 메리츠의 [분봉, 체결 목록](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-분봉)을 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)을 읽고, [주문](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-실전-주문)은 구현만 했으며 보내 본 적이 없습니다.
+표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)과 키움, 메리츠의 [분봉, 체결 목록](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-분봉)을 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)을 읽고, [주문](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-실전-주문)은 실제 계좌에서 [1주 지정가 주문 두 건과 취소](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-orders-2026-12-24.md)만 확인했습니다.
 
 키움과 메리츠의 [실시간 체결과 호가](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#19-실시간-체결과-호가)도 받습니다(국내, 미국). 자동 재연결은 가짜 서버로만 시험했습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 
@@ -77,7 +77,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 KTradeLink is an unofficial, pre-alpha Python library that gives Korean securities brokers' Open APIs one
 interface. It covers Korean equities, plus US tickers, order books and daily bars through Kiwoom and Meritz. Kiwoom and Meritz reads have been checked on real servers in a small
-number of cases. One-share orders have been checked on Kiwoom's paper server. Everything else, including live orders, is tested with synthetic data only. The main guide is in Korean. See the
+number of cases. One-share orders have been checked on Kiwoom's paper server, and [two US orders](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-orders-2026-12-24.md) for one share on a live Meritz account. Everything else, including live orders at Kiwoom, is tested with synthetic data only. The main guide is in Korean. See the
 [usage hub](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/README.md) and the [design and status page](https://github.com/kisbi3/ktradelink/blob/main/docs/architecture/README.md).
 Not investment advice. Use it at your own risk.
 

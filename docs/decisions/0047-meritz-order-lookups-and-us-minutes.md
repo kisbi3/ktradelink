@@ -65,7 +65,7 @@ length. The invented symbol was `us_symbol_not_found`.
 
 ## Not established
 
-- The order lookups have been tested with synthetic answers only.
+- The KRX order lookups have been tested with synthetic answers only. The US ones have read [two real orders](../brokers/meritz-orders-2026-12-24.md), without a fill.
 - Whether a refused or cancelled order can have shares left, and when the US "today" ends.
 - How minutes without a trade are reported, and labels around daylight saving changes.
 - Further pages of minute bars and orders of earlier days are out of scope.
