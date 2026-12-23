@@ -143,7 +143,10 @@ def decode_extended_daily(plan: ExtendedDailyPlan, text: str) -> tuple[Candle, .
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
-    return tuple(sorted((_bar(plan, row) for row in _rows(root, _FIELDS[plan.broker][0])),
+    rows = _rows(root, _FIELDS[plan.broker][0])
+    if plan.broker == "kiwoom" and len(rows) == 1 and rows[0] and all(value == "" for value in rows[0].values()):
+        rows = []  # Kiwoom's answer when it has no bar, as for a share that is not on NXT.
+    return tuple(sorted((_bar(plan, row) for row in rows),
                         key=lambda bar: bar.timestamp))
 
 

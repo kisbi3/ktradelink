@@ -27,6 +27,9 @@ def row(day, **change):
 MONDAY, FRIDAY = row("20261221"), row("20261218", trde_qty="0")
 
 
+BLANK = dict.fromkeys((*MONDAY, "trde_prica", "pred_pre", "upd_rt"), "")  # One such row means no bar.
+
+
 def page(*rows, **root):
     return {"return_code": 0, "stk_cd": "005930", "stk_dt_pole_chart_qry": list(rows), **root}
 
@@ -161,6 +164,12 @@ def test_an_answer_for_another_market_is_refused(asked, answered, ask):
     ((MONDAY,), {}, ["2026-12-21"]),  # The share did not trade there on Friday.
     ((FRIDAY,), {}, ["2026-12-18"]),
     ((), {}, []),
+    ((BLANK,), {}, []),
+    ((BLANK,), {"flag": "Y", "key": "A1"}, "daily_more_pages_indicated"),
+    ((BLANK, BLANK), {}, "quote_rejected_by_decoder"),
+    ((MONDAY, BLANK), {}, "quote_rejected_by_decoder"),
+    ((BLANK | {"trde_qty": "0"},), {}, "quote_rejected_by_decoder"),
+    (({},), {}, "quote_rejected_by_decoder"),
     ((MONDAY, FRIDAY), {"limit": 1}, ["2026-12-18"]),
     ((MONDAY, FRIDAY), {"flag": "Y", "key": "A1"}, ["2026-12-18", "2026-12-21"]),
     ((MONDAY, row("20261217")), {"flag": "Y", "key": "A1"}, ["2026-12-21"]),
@@ -186,8 +195,10 @@ def test_missing_days_on_nxt_at_meritz(monkeypatch):
 
 
 def test_combined_bars_need_every_day(ask):
-    error, _ = ask(page(MONDAY, stk_cd="005930_AL"), venue="BROKER_COMPOSITE")
-    assert error.reason == "daily_coverage_unproven"
+    for venue, suffix in (("BROKER_COMPOSITE", "_AL"), ("KRX", "")):
+        for only in (MONDAY, BLANK):
+            error, _ = ask(page(only, stk_cd="005930" + suffix), venue=venue)
+            assert error.reason == "daily_coverage_unproven"
 
 
 @pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE"])
