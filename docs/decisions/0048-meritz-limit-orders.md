@@ -81,12 +81,13 @@ units, decimals, `onln_yn`, `oder_cond_cls_code`, and the requested or confirmed
 count (`rctf_odqt`, `rctf_cnfr_qty`, `cncl_odqt`), whose meaning on an amended row is not explained.
 
 Assumptions of this library that the publisher does not state, to confirm with real rows: an order with status `4` can be
-changed, the suffixes of NYSE and AMEX, and how a class share is spelled in `iscd`.
+changed, the suffix of NYSE, and how a class share is spelled in `iscd`. The suffix `AX` of AMEX was confirmed on a real row.
 
 ## Limits
 
-- **No order has been sent to Meritz.** All tests use synthetic answers. The first one needs its own approval that names the
-  instrument, side, share count and price.
+- **Only two real orders have been sent**, US limit orders for one share each, both cancelled at once. See the
+  [run of 2026-12-24](../brokers/meritz-orders-2026-12-24.md). KRX orders, amendments, fills and refusals have been tested with
+  synthetic answers only. Every further real order needs its own approval that names the instrument, side, share count and price.
 - Only the optional caps of [ADR 0049](0049-order-limits.md) limit one order. Loss and the number of orders are not
   limited, and the price is not compared with the market.
 - A price far from the market can still fill, or be refused outside the daily price limit.

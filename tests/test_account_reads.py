@@ -82,7 +82,7 @@ def test_balance_keeps_each_reported_amount(https):
     cash = client().fetch_balance()
     assert cash == Balance("kiwoom", "paper", Decimal(17534), Decimal(-1200), Decimal(12550),
                            Decimal(85341), Decimal(0))
-    assert "17534" not in repr(cash) and "85341" not in str(cash)
+    assert repr(cash) == str(cash) == object.__repr__(cash)  # Type and address only.
 
 
 def test_positions_keep_rows_codes_and_signs(https):
@@ -98,7 +98,8 @@ def test_positions_keep_rows_codes_and_signs(https):
         ("A005930", "005930", 3), ("A005930", "005930", 2), ("J52FW78", "52FW78", 3),
         ("0101N0", "0101N0", 3), ("A0101N0", "0101N0", 3), ("XX1", None, 3),
     ]
-    assert not any(text in repr(result) for text in ("005930", "가상전자", "2700"))
+    # Type and address only. An address can contain any digits, so no value is searched for.
+    assert all(repr(row) == object.__repr__(row) for row in result)
 
 
 def test_unusual_values_are_not_judged(https):

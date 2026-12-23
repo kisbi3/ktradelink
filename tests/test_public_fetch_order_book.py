@@ -79,7 +79,8 @@ def test_capabilities_by_method_and_environment():
             ("fetch_order_book", "live"), ("fetch_order_book", "paper"),
             ("fetch_ohlcv", "live"), ("fetch_ohlcv", "paper"),
             *((method, environment) for method in (
-                "fetch_minute_ohlcv", "fetch_tick_ohlcv", "load_markets", "fetch_balance", "fetch_positions",
+                "fetch_minute_ohlcv", "fetch_tick_ohlcv", "fetch_trades", "load_markets",
+                "fetch_balance", "fetch_positions",
                 "fetch_open_orders", "fetch_fills", "create_order", "amend_order", "cancel_order",
             ) for environment in ("live", "paper")),
         ]
@@ -114,8 +115,7 @@ def test_invalid_limits_never_reach_preflight(limit, https, monkeypatch):
 
 @pytest.mark.parametrize(("symbol", "kwargs", "error"), [
     ("005930_NX", {}, kt.InvalidSymbol), ("0101n0", {}, kt.InvalidSymbol),
-    ("005930", {"venue": "NXT"}, kt.UnsupportedCapability),
-    ("005930", {"venue": "BROKER_COMPOSITE"}, kt.UnsupportedCapability),
+    ("005930", {"venue": "SOR"}, kt.InvalidVenue), ("005930", {"venue": "nxt"}, kt.InvalidVenue),
     ("005930", {"venue": None}, kt.InvalidVenue),
     ("005930", {"params": {"limit": 1}}, kt.InvalidParameter),
     ("005930", {"params": []}, kt.InvalidParameter),

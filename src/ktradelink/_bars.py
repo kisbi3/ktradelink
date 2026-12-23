@@ -1,7 +1,8 @@
-"""Minute and tick bars at Kiwoom and Meritz (ADR 0036, 0047, 0050).
+"""Minute bars, tick bars and trade lists at Kiwoom and Meritz (ADR 0036, 0047, 0050, 0053).
 
-Every method reads one page of the newest bars. KRX requests are planned here,
-US requests in ``_us_equity``. Both use the same checks and the same decoder.
+Every method reads one page of the newest rows. Korean requests are planned here,
+US requests in ``_us_equity``. Both use the same checks and decoders. Trades are
+decoded in ``_trades``.
 """
 
 import json
@@ -19,32 +20,39 @@ from ktradelink._account import (
     _need_text,
     _number,
     _rows,
-    _text,
     _whole,
+    kiwoom_chart_rows,
 )
 from ktradelink._candle_plan import _checked_iso_date
+from ktradelink._krx_markets import KRX_MARKETS, sent_code
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import MinuteCandle, TickCandle
 
-Unit = Literal["minute", "tick"]
-UNITS: dict[str, Unit] = {"fetch_minute_ohlcv": "minute", "fetch_tick_ohlcv": "tick"}
-SIZES: dict[tuple[str, Unit], tuple[int, ...]] = {
+Unit = Literal["minute", "tick", "trade"]
+UNITS: dict[str, Unit] = {
+    "fetch_minute_ohlcv": "minute", "fetch_tick_ohlcv": "tick", "fetch_trades": "trade"}
+# What each broker has, and the sizes of its bars. A trade has none.
+SIZES: dict[tuple[str, Unit], tuple[int | None, ...]] = {
     ("kiwoom", "minute"): (1, 3, 5, 10, 15, 30, 45, 60),
     ("kiwoom", "tick"): (1, 3, 5, 10, 30),
+    ("kiwoom", "trade"): (None,),
     ("meritz", "minute"): (1, 3, 5, 10, 15, 30, 60),  # 45 gave two bars with one label.
-    ("meritz", "tick"): (1,),  # A list of single trades, not bars.
+    ("meritz", "trade"): (None,),
 }
 # Rows per page. Meritz publishes 40. The Kiwoom sizes were observed, not documented.
 MERITZ_PAGE = 40
-_PAGES = {("kiwoom", False): 900, ("kiwoom", True): 100,
-          ("meritz", False): MERITZ_PAGE, ("meritz", True): MERITZ_PAGE}
+_KIWOOM_BARS = {False: 900, True: 100}  # By whether the share is a US share.
+_KIWOOM_TRADES = {False: 100, True: 50}
 _KRX_ROUTES: dict[tuple[str, Unit], tuple[str, str]] = {  # path, request ID
     ("kiwoom", "minute"): ("/api/dostk/chart", "ka10080"),
     ("kiwoom", "tick"): ("/api/dostk/chart", "ka10079"),
+    ("kiwoom", "trade"): ("/api/dostk/stkinfo", "ka10084"),
     ("meritz", "minute"): ("/market/v1/candles/minutes", ""),
-    ("meritz", "tick"): ("/market/v1/trades/ticks", ""),
+    ("meritz", "trade"): ("/market/v1/trades/ticks", ""),
 }
+_KIWOOM_LISTS: dict[Unit, str] = {"minute": "stk_min_pole_chart_qry", "tick": "stk_tic_chart_qry"}
+_KIWOOM_FIELDS = ("open_pric", "high_pric", "low_pric", "cur_prc", "trde_qty")
 _STAMP = re.compile("[0-9]{14}")
 _CLOCK = re.compile("[0-9]{6}")
 _DAY = re.compile("[0-9]{8}")
@@ -54,13 +62,13 @@ _NEW_YORK = ZoneInfo("America/New_York")
 
 @dataclass(frozen=True, slots=True)
 class BarPlan:
-    """One checked KRX request."""
+    """One checked request for a Korean share."""
 
     broker: str
     environment: str
     unit: Unit
     symbol: str
-    size: int
+    size: int | None
     until_date: str | None
     limit: int | None
     origin: str
@@ -71,13 +79,23 @@ class BarPlan:
     query: tuple[tuple[str, str], ...] = ()
     venue: str = "KRX"
 
+    @property
+    def sent_symbol(self) -> str:
+        return sent_code(self.broker, self.symbol, self.venue)
+
+
+def _page(broker: str, unit: Unit, us: bool) -> int:
+    if broker == "meritz":
+        return MERITZ_PAGE
+    return (_KIWOOM_TRADES if unit == "trade" else _KIWOOM_BARS)[us]
+
 
 def check_bars(broker: str, unit: Unit, size: object, until_date: str | None,
                limit: object, *, us: bool) -> str | None:
     """Return ``until_date`` as eight digits, or raise for an option that is not offered."""
-    if type(size) is not int or size not in SIZES.get((broker, unit), ()):
+    if type(size) not in (int, type(None)) or size not in SIZES.get((broker, unit), ()):
         raise QuotePlanUnavailable("bar size not enabled")
-    if limit is not None and (type(limit) is not int or not 1 <= limit <= _PAGES[broker, us]):
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= _page(broker, unit, us)):
         raise QuotePlanUnavailable("invalid bar limit")
     if until_date is None:
         return None
@@ -87,27 +105,33 @@ def check_bars(broker: str, unit: Unit, size: object, until_date: str | None,
 
 
 def plan_bars(
-    broker: str, environment: str, unit: Unit, symbol: str, size: int, *,
-    until_date: str | None = None, limit: int | None = None,
+    broker: str, environment: str, unit: Unit, symbol: str, size: int | None, *,
+    until_date: str | None = None, limit: int | None = None, venue: str = "KRX",
 ) -> BarPlan:
+    if type(venue) is not str or venue not in KRX_MARKETS:
+        raise QuotePlanUnavailable("Korean market unavailable")
     last = check_bars(broker, unit, size, until_date, limit, us=False)
     code = _checked_symbol(broker, symbol)
     path, api_id = _KRX_ROUTES[broker, unit]
     common = (broker, environment, unit, code, size, until_date, limit,
               _origin(broker, environment), path)
     if broker == "meritz":
-        query = [("mrkt_div_code", "J"), ("iscd", code)]
-        if unit == "minute":
+        query = [("mrkt_div_code", KRX_MARKETS[venue]["meritz"]), ("iscd", code)]
+        if size is not None:
             query.append(("hour_cls_code", str(size * 60)))
-        return BarPlan(*common, (), None, "GET", tuple(query))
-    body = {"stk_cd": code, "tic_scope": str(size), "upd_stkpc_tp": "1"}
+        return BarPlan(*common, (), None, "GET", tuple(query), venue)
+    body = {"stk_cd": sent_code(broker, code, venue)}
+    if size is None:
+        body |= {"tdy_pred": "1", "tic_min": "0", "tm": ""}  # Today, single trades, the newest.
+    else:
+        body |= {"tic_scope": str(size), "upd_stkpc_tp": "1"}
     if last is not None:
         body["base_dt"] = last
     return BarPlan(
         *common,
         (("content-type", "application/json;charset=UTF-8"), ("api-id", api_id),
          ("cont-yn", "N"), ("next-key", "")),
-        json.dumps(body, separators=(",", ":")),
+        json.dumps(body, separators=(",", ":")), venue=venue,
     )
 
 
@@ -153,14 +177,6 @@ def _local_clock(row: dict) -> str:
     return local
 
 
-def _krx_clock(row: dict) -> str:
-    """The time of a Meritz KRX trade. The venue fields are blank when only KRX was asked for."""
-    for field, krx in (("exch_code", "1"), ("altn_exch_ssn_id", "40"), ("altn_exch_board_id", "G4")):
-        if _text(row, field) not in (None, krx):
-            raise ValueError(f"{field}: VenueMismatch")
-    return _clock(row, "prpr_hour")
-
-
 def _ms(moment: datetime) -> int:
     return int(moment.timestamp()) * 1000
 
@@ -190,6 +206,12 @@ def _meritz_volume(row: dict, field: str) -> int:
     return volume
 
 
+def _kiwoom_bar_rows(root: dict, unit: Unit, venue: str) -> list[dict]:
+    if venue not in KRX_MARKETS:
+        return _rows(root, "result_list")
+    return kiwoom_chart_rows(root, _KIWOOM_LISTS[unit], venue, ("cntr_tm", *_KIWOOM_FIELDS))
+
+
 def decode_bars(
     broker: str, symbol: str, venue: str, unit: Unit, size: int, root: dict, *,
     until_date: str | None = None, limit: int | None = None,
@@ -198,58 +220,52 @@ def decode_bars(
 
     Kiwoom labels a bar with its first trade or minute, in the exchange's time.
     Meritz labels a minute bar with its end in Korean time, so its length is
-    taken off. A Meritz trade has a time and no date.
+    taken off.
     """
-    krx = venue == "KRX"
+    krx = venue in KRX_MARKETS
     if broker == "meritz":
-        return _meritz(symbol, venue, unit, size, root, krx, limit)
+        return _meritz(symbol, venue, size, root, krx, limit)
     zone: tzinfo = _SEOUL if krx else _NEW_YORK
-    name = ("result_list" if not krx else
-            "stk_min_pole_chart_qry" if unit == "minute" else "stk_tic_chart_qry")
-    rows = [(_moment(row, None, "cntr_tm", zone), row) for row in reversed(_rows(root, name))]
+    rows = [(_moment(row, None, "cntr_tm", zone), row)
+            for row in reversed(_kiwoom_bar_rows(root, unit, venue))]
     rows.sort(key=lambda pair: pair[0])  # Bars with one label keep the order of the page.
     build = _builder(broker, symbol, venue, unit, size, "adjusted", _kiwoom_price, _whole,
-                     ("open_pric", "high_pric", "low_pric", "cur_prc", "trde_qty"))
+                     _KIWOOM_FIELDS)
     # Every row is checked first. A bar from after the requested day is never returned.
     built = [(at, build(row, _ms(at), f"{at:%H:%M:%S}")) for at, row in rows]
     bars = [bar for at, bar in built if until_date is None or at.date().isoformat() <= until_date]
     return tuple(bars if limit is None else bars[-limit:])  # type: ignore[return-value]
 
 
-def _meritz(symbol: str, venue: str, unit: Unit, size: int, root: dict, krx: bool,
-            limit: int | None) -> tuple[MinuteCandle, ...] | tuple[TickCandle, ...]:
-    last = "stck_prpr" if krx else "prpr"
-    fields = (("oprc", "hprc", "lprc", last, "cntg_vol") if unit == "minute"
-              else (last, last, last, last, "cntg_vol"))
-    build = _builder("meritz", symbol, venue, unit, size, "unspecified", _meritz_price,
+def _meritz(symbol: str, venue: str, size: int, root: dict, krx: bool,
+            limit: int | None) -> tuple[MinuteCandle, ...]:
+    fields = ("oprc", "hprc", "lprc", "stck_prpr" if krx else "prpr", "cntg_vol")
+    build = _builder("meritz", symbol, venue, "minute", size, "unspecified", _meritz_price,
                      _meritz_volume, fields)
     rows = _rows(root, "data")
-    if not rows:
-        # A wrong exchange or symbol gets a success code and no rows.
+    if not rows and venue != "NXT":
+        # A wrong exchange or symbol gets a success code and no rows. So does a share that is
+        # not on NXT, which is no error.
         raise ValueError("data: NoBars")
-    if unit == "tick":
-        clock_of = _krx_clock if krx else _local_clock
-        ticks = [build(row, None, clock_of(row)) for row in reversed(rows)]
-        return tuple(ticks[-(limit or MERITZ_PAGE):])  # type: ignore[return-value]
     # The KRX date is not in the specification. Without it a bar has no day and is refused.
     day, clock = ("date", "cntg_hour") if krx else ("korea_date", "korea_hour")
     length = timedelta(minutes=size)
     bars = [build(row, _ms(_moment(row, day, clock, _SEOUL)) - length // timedelta(milliseconds=1), "")
             for row in rows]
-    bars.sort(key=lambda bar: bar.timestamp or 0)
+    bars.sort(key=lambda bar: bar.timestamp)
     if any(a.timestamp == b.timestamp for a, b in zip(bars, bars[1:], strict=False)):
         raise ValueError(f"{clock}: DuplicateDate")
-    return tuple(bars[-(limit or MERITZ_PAGE):])  # type: ignore[return-value]
+    return tuple(bars[-(limit or MERITZ_PAGE):])  # type: ignore[arg-type]
 
 
 def _builder(
     broker: str, symbol: str, venue: str, unit: Unit, size: int, adjustment: str,
     price: Callable[[dict, str], Decimal], count: Callable[[dict, str], int | None],
     fields: tuple[str, str, str, str, str],
-) -> Callable[[dict, int | None, str], MinuteCandle | TickCandle]:
+) -> Callable[[dict, int, str], MinuteCandle | TickCandle]:
     start, high, low, close, volume = fields
 
-    def build(row: dict, timestamp: int | None, clock: str) -> MinuteCandle | TickCandle:
+    def build(row: dict, timestamp: int, clock: str) -> MinuteCandle | TickCandle:
         prices = (price(row, start), price(row, high), price(row, low), price(row, close))
         # Open and close stay as sent. Kiwoom has sent a US close outside high and low.
         if prices[1] < prices[2]:
@@ -260,7 +276,6 @@ def _builder(
         if unit == "tick":
             return TickCandle(symbol, venue, broker, size, timestamp, clock, *prices,
                               amount, adjustment)
-        assert timestamp is not None
         return MinuteCandle(symbol, venue, broker, size, timestamp, *prices,
                             amount, adjustment)
 
@@ -271,5 +286,11 @@ def decode_krx_bars(plan: BarPlan, text: str) -> tuple[MinuteCandle, ...] | tupl
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
+    assert plan.size is not None
+    # Kiwoom repeats the code it was asked for, or leaves it blank for a share that is not on NXT.
+    if plan.broker == "kiwoom" and root.get("stk_cd") != plan.sent_symbol and (
+            plan.venue != "NXT" or root.get("stk_cd") != ""
+            or _kiwoom_bar_rows(root, plan.unit, plan.venue)):
+        raise ValueError("stk_cd: SymbolMismatch")
     return decode_bars(plan.broker, plan.symbol, plan.venue, plan.unit, plan.size, root,
                        until_date=plan.until_date, limit=plan.limit)

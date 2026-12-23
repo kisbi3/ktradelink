@@ -252,6 +252,19 @@ def _rows(root: dict, field: str) -> list[dict]:
     return rows
 
 
+def kiwoom_chart_rows(root: dict, field: str, venue: str, expected: tuple[str, ...]) -> list[dict]:
+    """The rows of a Korean chart page.
+
+    For a share that is not on NXT, Kiwoom sends one row with every field blank. Only that
+    row, with all ``expected`` fields, means that there is none.
+    """
+    rows = _rows(root, field)
+    if (venue == "NXT" and len(rows) == 1 and all(name in rows[0] for name in expected)
+            and all(value == "" for value in rows[0].values())):
+        return []
+    return rows
+
+
 def _position(plan: AccountPlan, row: dict) -> Position:
     code, quantity = _need_text(row, "stk_cd"), _need_whole(row, "rmnd_qty")
     match = _CODE.fullmatch(code)

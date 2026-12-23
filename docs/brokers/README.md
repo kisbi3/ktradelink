@@ -11,7 +11,11 @@ listed first. The only verified orders are one-share KRX and US ones on Kiwoom's
 - [US symbols and exchanges at six brokers, 2026-12-22](us-symbol-names-2026-12-22.md)
 - [US quotes at KIS, LS, DB and Toss, documents only, 2026-12-22](us-quotes-four-brokers-2026-12-22.md)
 - [Minute and tick bars at Kiwoom and Meritz, 2026-12-23](minute-and-tick-reads-2026-12-23.md)
+- [KRX daily bars by market and session, 2026-12-23](daily-sessions-2026-12-23.md)
+- [Trade lists, and trades and bars by market, 2026-12-23](trade-lists-2026-12-23.md)
+- [Price and order book by market, 2026-12-23](quote-markets-2026-12-23.md)
 - [Real-time trades and order books at Kiwoom and Meritz, 2026-12-23](real-time-quotes-2026-12-23.md)
+- [First live orders at Meritz, 2026-12-24](meritz-orders-2026-12-24.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)
 - [Six-broker ticker identity and response IDs](ticker-identity-2026-12-19.md)
@@ -45,4 +49,4 @@ described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md), the pa
 [ADR 0045](../decisions/0045-kiwoom-us-paper-orders.md). Meritz account reads are in
 [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md) and [ADR 0046](../decisions/0046-meritz-us-account-reads.md),
 its order lookups and US minute bars in [ADR 0047](../decisions/0047-meritz-order-lookups-and-us-minutes.md)
-and its live limit orders, never sent so far, in [ADR 0048](../decisions/0048-meritz-limit-orders.md).
+and its live limit orders in [ADR 0048](../decisions/0048-meritz-limit-orders.md).

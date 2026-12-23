@@ -4,6 +4,9 @@ Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). T
 Kiwoom and Meritz. Extends [ADR 0036](0036-kiwoom-minutes-listings-symbols.md), [ADR 0042](0042-us-quotes.md) and
 [ADR 0047](0047-meritz-order-lookups-and-us-minutes.md). Everything here reads market data.
 
+> **Changed by [ADR 0053](0053-trade-lists.md):** Meritz's single trades are no longer tick bars. `fetch_trades` reads them, and
+> `fetch_tick_ohlcv` is Kiwoom only. Both and the minute bars also take NXT and the combined market.
+
 ## Evidence
 
 - [Kiwoom-REST-API specification](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/_data/kiwoom_api_spec.json),

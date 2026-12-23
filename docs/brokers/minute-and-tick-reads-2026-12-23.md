@@ -9,6 +9,9 @@ paper server and Meritz's live server. Account details, keys, prices and raw res
 | 15:33 | `5b29b657ec570d2aaaff2e35397d178b23759d38` | 28 and exchange lookups | The finished methods, compared |
 | 15:34 | the same, with a local script | 12 | Which seconds a one-minute bar holds |
 | 16:38 | `6004148b9b54034522e990f1e8f01be17ef52d01` | 35 | Stricter row checks on real pages |
+| 23:38 | `337343d29f91b0618441a288b34e3b90f4e13da7` | 15 and exchange lookups | US bars nine minutes after New York opened |
+
+> The methods for single trades have changed since. See [trade lists](trade-lists-2026-12-23.md).
 
 ## Shape of the answers
 
@@ -63,6 +66,25 @@ Minute bars of 1 and 60 minutes and bars of 1 and, at Kiwoom, 10 trades were rea
 - **34 of 35 pages were accepted.** No row had an open or close outside high and low, a zero price or a missing volume.
 - One Kiwoom request got HTTP 429. It was the second one to the KRX tick route within a second. It was not sent again.
 
+## New York open
+
+At 09:39 New York time the newest 40 bars of each page were compared at the same start. Most of them are from before the opening, and the
+last one was still growing.
+
+| Share, length | Pairs | Same open | Same high | Same low | Same close | Same volume |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KO, 1 minute | 40 | 31 | 32 | 36 | 30 | 26 |
+| KO, 5 minutes | 39 | 34 | 27 | 33 | 30 | 32 |
+| BRK.B, 1 minute | 40 | 38 | 39 | 40 | 37 | 31 |
+| BRK.B, 5 minutes | 39 | 33 | 32 | 36 | 32 | 30 |
+| NVDA, 1 minute | 40 | 2 | 28 | 36 | 4 | 1 |
+| NVDA, 5 minutes | 40 | 11 | 34 | 33 | 10 | 6 |
+
+- Moved by one bar, at most 9 values of a kind agreed. The start times match while New York is open too.
+- KO and BRK.B agree far more often than NVDA. Which trades each broker leaves out or puts in the next bar was not checked.
+- Kiwoom's page of 30-trade bars of KO reached the running minute. Two requests for one-trade bars were held back by the library's own
+  spacing, because the script asked too soon. They were not sent.
+
 ## Not checked
 
-The US regular session with these methods, days around a daylight saving change, and splits.
+US one-trade bars while New York is open, days around a daylight saving change, and splits.

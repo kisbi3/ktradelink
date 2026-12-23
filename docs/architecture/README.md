@@ -7,12 +7,14 @@ Details moved from the front page on 2026-12-22.
 > **Pre-alpha.** Six experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](../usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](../usage/public-fetch-order-book.md)
-> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books.
+> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books. Kiwoom and Meritz
+> [quotes](../decisions/0054-quotes-of-each-market.md) also cover NXT and both markets combined.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv` and `fetch_tick_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) their
-> [minute and tick bars](../decisions/0050-tick-bars-and-more-minutes.md), KRX and US. Both also read
+> [`fetch_minute_ohlcv` and `fetch_trades`](../usage/guide.ko.md#13-분봉과-종목-목록) their
+> [minute bars](../decisions/0050-tick-bars-and-more-minutes.md) and [trades](../decisions/0053-trade-lists.md), Korea and US.
+> `fetch_tick_ohlcv` is Kiwoom only. Both also read
 > [US tickers, books and daily bars](../decisions/0042-us-quotes.md), as do KIS, LS, DB and Toss
 > [without a server check](../decisions/0043-us-quotes-four-brokers.md). All are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway
@@ -31,8 +33,8 @@ Details moved from the front page on 2026-12-22.
 > [caps on one order](../decisions/0049-order-limits.md),
 > [US account reads](../decisions/0046-meritz-us-account-reads.md) and
 > [order lookups and US minute bars](../decisions/0047-meritz-order-lookups-and-us-minutes.md). KRX and US
-> orders at Kiwoom have been checked with one share on the paper server. Meritz orders are tested with mocked HTTPS
-> only. No live order has been sent.
+> orders at Kiwoom have been checked with one share on the paper server. At Meritz, [two US orders](../brokers/meritz-orders-2026-12-24.md)
+> of one share were accepted and cancelled. Its KRX orders are tested with mocked HTTPS only. No live order has been sent to Kiwoom.
 > [`stream`](../decisions/0051-real-time-quotes.md) receives real-time trades and books at Kiwoom and Meritz.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the

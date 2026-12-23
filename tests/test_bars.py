@@ -1,4 +1,4 @@
-"""ADR 0050. Minute and tick bars at Kiwoom and Meritz. Synthetic values, every connection is a mock."""
+"""ADR 0050 and 0053. Minute bars, tick bars and trades at Kiwoom and Meritz. Synthetic values, every connection is a mock."""
 
 import asyncio
 from dataclasses import replace
@@ -10,12 +10,12 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _https_transport as wire
-from ktradelink._bars import plan_bars
+from ktradelink._bars import UNITS, plan_bars
 from ktradelink._us_equity import plan_us
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine
-from ktradelink.models import MinuteCandle, TickCandle
+from ktradelink.models import MinuteCandle, TickCandle, Trade
 from tests import test_kiwoom_bundle as kiwoom
 from tests import test_meritz_reads as meritz
 from tests.test_meritz_client import credentials
@@ -164,14 +164,16 @@ def test_meritz_trades_have_a_time_and_no_date(monkeypatch):
     _, reads = meritz.replies(monkeypatch, *(meritz.answer(page, tr_cont="1", tr_cont_key="x")
                                              for page in (krx, usa, krx)))
     with reader("meritz") as session:
-        first = session.fetch_tick_ohlcv(CODE)
-        second = session.fetch_tick_ohlcv("KO", venue="NYSE")
-        assert session.fetch_tick_ohlcv(CODE, 1, limit=1) == first[1:]
-    assert first == tuple(TickCandle(CODE, "KRX", "meritz", 1, None, "15:19:59", *[Decimal(price)] * 4, 7,
-                                     "unspecified") for price in (104, 105))
+        first = session.fetch_trades(CODE)
+        second = session.fetch_trades("KO", venue="NYSE")
+        assert session.fetch_trades(CODE, limit=1) == first[1:]
+    assert first == tuple(Trade(CODE, "KRX", "meritz", Decimal(price), 7, "15:19:59", 100, "KRX", None)
+                          for price in (104, 105))
     # Midnight in New York lies between the two. The order of the page stays.
-    assert [(bar.time, bar.timestamp, bar.close, bar.volume) for bar in second] == [
-        ("23:58:24", None, Decimal("93.4"), 50), ("00:01:31", None, Decimal("93.5"), 50)]
+    assert second == (
+        Trade("KO", "NYSE", "meritz", Decimal("93.4"), 50, "23:58:24", None, None, None),
+        Trade("KO", "NYSE", "meritz", Decimal("93.5"), 50, "00:01:31", None, None, None))
+    assert (first[0].currency, second[0].currency) == ("KRW", "USD")
     assert [sent(conn) for conn in reads[:2]] == [
         ("GET", "/market/v1/trades/ticks", {"mrkt_div_code": "J", "iscd": CODE}),
         ("GET", "/market/v1/overseas/trades/ticks", {
@@ -180,16 +182,16 @@ def test_meritz_trades_have_a_time_and_no_date(monkeypatch):
 
 @pytest.mark.parametrize("method,rows,detail", [
     ("fetch_minute_ohlcv", [], "data: NoBars"),
-    ("fetch_tick_ohlcv", [], "data: NoBars"),
-    ("fetch_tick_ohlcv", None, "data: MissingField"),
+    ("fetch_trades", [], "data: NoTrades"),
+    ("fetch_trades", None, "data: MissingField"),
     ("fetch_minute_ohlcv", [{k: v for k, v in KRX_MINUTE.items() if k != "date"}], "date: MissingField"),
     ("fetch_minute_ohlcv", [{**KRX_MINUTE, "date": "20261322"}], "cntg_hour: InvalidTimestamp"),
     ("fetch_minute_ohlcv", [KRX_MINUTE, KRX_MINUTE], "cntg_hour: DuplicateDate"),
     ("fetch_minute_ohlcv", [{**KRX_MINUTE, "lprc": 0}], "lprc: ZeroPrice"),
-    ("fetch_tick_ohlcv", [{**KRX_TRADE, "prpr_hour": "240000"}], "prpr_hour: InvalidTimestamp"),
-    ("fetch_tick_ohlcv", [{**KRX_TRADE, "prpr_hour": "15:19"}], "prpr_hour: InvalidTimestamp"),
-    ("fetch_tick_ohlcv", [KRX_TRADE, {**KRX_TRADE, "stck_prpr": 0}], "stck_prpr: ZeroPrice"),
-    ("fetch_tick_ohlcv", [{**KRX_TRADE, "cntg_vol": "x"}], "cntg_vol: InvalidNumber"),
+    ("fetch_trades", [{**KRX_TRADE, "prpr_hour": "240000"}], "prpr_hour: InvalidTimestamp"),
+    ("fetch_trades", [{**KRX_TRADE, "prpr_hour": "15:19"}], "prpr_hour: InvalidTimestamp"),
+    ("fetch_trades", [KRX_TRADE, {**KRX_TRADE, "stck_prpr": 0}], "stck_prpr: ZeroPrice"),
+    ("fetch_trades", [{**KRX_TRADE, "cntg_vol": "x"}], "cntg_vol: InvalidNumber"),
 ])
 def test_unclear_meritz_bars_are_refused(method, rows, detail, monkeypatch):
     meritz.replies(monkeypatch, meritz.answer(rows))
@@ -205,9 +207,9 @@ KIWOOM = {  # Every new Kiwoom route: method, symbol, venue, rows, request ID, o
 }
 MERITZ = {
     "krx_minute": ("fetch_minute_ohlcv", CODE, "KRX", KRX_MINUTE),
-    "krx_tick": ("fetch_tick_ohlcv", CODE, "KRX", KRX_TRADE),
+    "krx_trade": ("fetch_trades", CODE, "KRX", KRX_TRADE),
     "us_minute": ("fetch_minute_ohlcv", "KO", "NYSE", US_MINUTE),
-    "us_tick": ("fetch_tick_ohlcv", "KO", "NYSE", US_TRADE),
+    "us_trade": ("fetch_trades", "KO", "NYSE", US_TRADE),
 }
 
 
@@ -282,20 +284,19 @@ def test_meritz_contradictions_are_refused_outside_the_limit_too(route, monkeypa
 @pytest.mark.parametrize("change,detail", [
     ({"exch_code": "2", "altn_exch_ssn_id": "42", "altn_exch_board_id": "G1"}, "exch_code: VenueMismatch"),
     ({"exch_code": "2"}, "exch_code: VenueMismatch"), ({"exch_code": 1}, "exch_code: InvalidType"),
-    ({"altn_exch_ssn_id": "42"}, "altn_exch_ssn_id: VenueMismatch"),
-    ({"altn_exch_board_id": "G1"}, "altn_exch_board_id: VenueMismatch")])
+    ({"altn_exch_ssn_id": "42"}, "altn_exch_ssn_id: VenueMismatch")])
 def test_a_trade_of_another_venue_is_never_a_krx_trade(change, detail, monkeypatch):
-    call = meritz_page(monkeypatch, "krx_tick", [KRX_TRADE, {**KRX_TRADE, **change}], limit=1)
+    call = meritz_page(monkeypatch, "krx_trade", [KRX_TRADE, {**KRX_TRADE, **change}], limit=1)
     assert meritz.fails(call).detail == detail
 
 
 def test_a_trade_named_as_krx_is_accepted(monkeypatch):
     named = {**KRX_TRADE, "exch_code": "1", "altn_exch_ssn_id": "40", "altn_exch_board_id": "G4"}
-    assert len(meritz_page(monkeypatch, "krx_tick", [named])()) == 1
+    assert len(meritz_page(monkeypatch, "krx_trade", [named])()) == 1
 
 
 @pytest.mark.parametrize("code", ["9999\0", "0000\0\0", "\0"])
-@pytest.mark.parametrize("read", ["minute", "tick", "ticker"])
+@pytest.mark.parametrize("read", ["minute", "trade", "ticker"])
 def test_a_damaged_code_is_accepted_for_domestic_quotes_only(code, read, monkeypatch):
     if read == "ticker":
         meritz.replies(monkeypatch, meritz.answer({"iscd": "KO", "prpr": "93.0000"}, code))
@@ -313,9 +314,9 @@ def test_a_damaged_code_is_accepted_for_domestic_quotes_only(code, read, monkeyp
     ("000131", "240000", False), ("000131", None, False)])
 def test_both_clocks_of_a_us_trade_must_agree(hour, korea, ok, monkeypatch):
     row = {**US_TRADE, "hour": hour, "korea_hour": korea}
-    call = meritz_page(monkeypatch, "us_tick", [row])
+    call = meritz_page(monkeypatch, "us_trade", [row])
     if ok:
-        assert [(bar.time.replace(":", ""), bar.timestamp) for bar in call()] == [(hour, None)]
+        assert [trade.time.replace(":", "") for trade in call()] == [hour]
     else:
         assert meritz.fails(call).detail.startswith("korea_hour: ")
 
@@ -332,23 +333,28 @@ def test_both_clocks_of_a_us_trade_must_agree(hour, korea, ok, monkeypatch):
         ("kiwoom", "fetch_tick_ohlcv", {"limit": 0}), ("kiwoom", "fetch_tick_ohlcv", {"limit": page + 1}),
         ("kiwoom", "fetch_minute_ohlcv", {"minutes": 7}), ("kiwoom", "fetch_minute_ohlcv", {"limit": page + 1}),
         ("kiwoom", "fetch_minute_ohlcv", {"until_date": "20261222"}),
-        ("meritz", "fetch_tick_ohlcv", {"ticks": 3}), ("meritz", "fetch_tick_ohlcv", {"limit": 41}),
+        ("kiwoom", "fetch_trades", {"limit": 101 if page == 900 else 51}), ("kiwoom", "fetch_trades", {"limit": "1"}),
+        ("meritz", "fetch_trades", {"limit": 0}), ("meritz", "fetch_trades", {"limit": 41}),
         ("meritz", "fetch_minute_ohlcv", {"minutes": 45}), ("meritz", "fetch_minute_ohlcv", {"limit": 41}),
         ("meritz", "fetch_minute_ohlcv", {"until_date": "2026-12-22"}))])
 def test_other_options_send_nothing(broker, method, symbol, options, https):
     with pytest.raises(kt.InvalidParameter) as caught:
         getattr(reader(broker), method)(symbol, **options)
-    reason = "invalid_tick_options" if "tick" in method else "invalid_minute_options"
+    reason = f"invalid_{UNITS[method]}_options"
     assert (caught.value.reason, diagnose(caught.value).code) == (reason, reason)
     https.assert_not_called()
 
 
-@pytest.mark.parametrize("broker", ["ls", "db", "toss"])
-def test_other_brokers_have_no_tick_bars(broker, https):
-    session = kt.connect(broker, environment="live", credentials=kt.Credentials(KEY, SECRET))
-    for symbol, venue, reason in ((CODE, "KRX", "tick_route_not_enabled"), ("KO", "NYSE", "venue_not_supported")):
+@pytest.mark.parametrize("broker,method", [
+    ("meritz", "fetch_tick_ohlcv"),
+    *((broker, method) for broker in ("ls", "db", "toss") for method in UNITS)])
+def test_a_method_that_a_broker_lacks_sends_nothing(broker, method, https):
+    session = kt.connect(broker, environment="live", credentials=credentials() if broker == "meritz"
+                         else kt.Credentials(KEY, SECRET))
+    reason = f"{UNITS[method]}_route_not_enabled"
+    for symbol, venue in ((CODE, "KRX"), ("KO", "NYSE"), ("KO", "US")):
         with pytest.raises(kt.UnsupportedCapability) as caught:
-            session.fetch_tick_ohlcv(symbol, venue=venue)
+            getattr(session, method)(symbol, venue=venue)
         assert (caught.value.reason, diagnose(caught.value).code) == (reason, reason)
     https.assert_not_called()
 
@@ -360,14 +366,18 @@ PLANS = [
     ("kiwoom", lambda env: plan_us("kiwoom", env, "fetch_minute_ohlcv", "KO", "NYSE", size=1,
                                    until_date="2026-12-22")),
     ("meritz", lambda env: plan_bars("meritz", env, "minute", CODE, 60)),
-    ("meritz", lambda env: plan_bars("meritz", env, "tick", CODE, 1)),
-    ("meritz", lambda env: plan_us("meritz", env, "fetch_tick_ohlcv", "KO", "NYSE", size=1)),
+    ("kiwoom", lambda env: plan_bars("kiwoom", env, "tick", CODE, 1, venue="NXT")),
+    ("kiwoom", lambda env: plan_bars("kiwoom", env, "trade", CODE, None, limit=100)),
+    ("kiwoom", lambda env: plan_us("kiwoom", env, "fetch_trades", "KO", "NYSE", limit=50)),
+    ("meritz", lambda env: plan_bars("meritz", env, "minute", CODE, 1, venue="BROKER_COMPOSITE")),
+    ("meritz", lambda env: plan_bars("meritz", env, "trade", CODE, None, venue="NXT")),
+    ("meritz", lambda env: plan_us("meritz", env, "fetch_trades", "KO", "NYSE")),
 ]
 
 
 @pytest.mark.parametrize("change", [
     {"path": "/api/dostk/ordr"}, {"path": "/trading/v1/orders/buy"}, {"json_body": '{"stk_cd":"000660"}'},
-    {"query": (("acno", "1"),)}, {"origin": "https://example.com"}, {"size": 2}, {"limit": 0}])
+    {"query": (("acno", "1"),)}, {"origin": "https://example.com"}, {"size": 2}, {"limit": 0}, {"venue": "KOSPI"}])
 @pytest.mark.parametrize("broker,build", [pair for pair in PLANS if pair[0] == "meritz"])
 def test_the_transport_accepts_only_planned_requests(broker, build, change):
     identity, provider, cache = setup_wire()
@@ -383,7 +393,7 @@ def test_a_plan_says_exactly_what_was_asked(broker, build):
     plan = build("live")
     if type(plan).__name__ == "BarPlan":
         again = plan_bars(plan.broker, "live", plan.unit, plan.symbol, plan.size, until_date=plan.until_date,
-                          limit=plan.limit)
+                          limit=plan.limit, venue=plan.venue)
     else:
         again = plan_us(plan.broker, "live", plan.quote_method, plan.symbol, plan.venue, limit=plan.limit,
                         size=plan.size, until_date=plan.until_date)
@@ -394,7 +404,7 @@ def test_no_bars_without_network_consent(https):
     for broker in ("kiwoom", "meritz"):
         session = kt.connect(broker, environment="live",
                              credentials=credentials() if broker == "meritz" else kt.Credentials(KEY, SECRET))
-        for method in (session.fetch_minute_ohlcv, session.fetch_tick_ohlcv):
+        for method in (session.fetch_minute_ohlcv, session.fetch_trades):
             for symbol, venue in ((CODE, "KRX"), ("KO", "NYSE")):
                 with pytest.raises(kt.KTradeLinkError) as caught:
                     method(symbol, venue=venue)
@@ -402,28 +412,28 @@ def test_no_bars_without_network_consent(https):
     https.assert_not_called()
 
 
-def test_the_exchange_is_found_for_ticks(monkeypatch):
+def test_the_exchange_is_found_for_trades(monkeypatch):
     monkeypatch.setattr("ktradelink._public_client.sleep", lambda seconds: None)
     found = {"iscd": "KO", "prpr": "93.0000"}
     meritz.replies(monkeypatch, meritz.answer({"iscd": "", "prpr": "0.0000"}), meritz.answer(found),
                    meritz.answer([US_TRADE]))
-    (bar,) = meritz.client().fetch_tick_ohlcv("KO", venue="US")
-    assert (bar.symbol, bar.venue, bar.ticks) == ("KO", "NYSE", 1)
+    (trade,) = meritz.client().fetch_trades("KO", venue="US")
+    assert (trade.symbol, trade.venue, trade.price) == ("KO", "NYSE", Decimal("93.5"))
 
 
-def test_both_engines_pass_tick_calls_on(monkeypatch):
+def test_both_engines_pass_calls_on(monkeypatch):
     monkeypatch.setattr("ktradelink._pacing._policy", lambda *_args: ("meritz-test", 0))
     options = dict(credentials=credentials(), allow_network=True, accept_unverified=True)
     meritz.replies(monkeypatch, meritz.answer([KRX_TRADE]), meritz.answer([KRX_MINUTE]))
     with BrokerEngine(environment="live") as engine:
         engine.add_broker("meritz", **options)
-        assert engine.fetch_tick_ohlcv("meritz", CODE, limit=1)[0].time == "15:19:59"
+        assert engine.fetch_trades("meritz", CODE, limit=1)[0].time == "15:19:59"
         assert engine.fetch_minute_ohlcv("meritz", CODE)[0].timestamp == ms(KST, 23, 9, 4)
     meritz.replies(monkeypatch, meritz.answer([US_TRADE]))
 
     async def run():
         async with AsyncBrokerEngine(environment="live") as engine:
             engine.add_broker("meritz", **options)
-            return await engine.fetch_tick_ohlcv("meritz", "KO", 1, limit=5, venue="NYSE")
+            return await engine.fetch_trades("meritz", "KO", limit=5, venue="NYSE")
     assert asyncio.run(run())[0].time == "00:01:31"
     serve(monkeypatch)

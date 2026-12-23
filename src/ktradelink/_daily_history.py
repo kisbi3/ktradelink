@@ -152,11 +152,15 @@ class _DailyRange(Protocol):
 def select_daily(
     plan: _DailyRange, page: tuple[Candle, ...], *,
     continuation: DailyContinuation = DailyContinuation.NONE, session: str = "regular",
+    scope: str | None = None,
 ) -> tuple[Candle, ...]:
     """Check the whole decoded page before proving the requested prefix.
 
     Only documented closures can be skipped. Stop at the first missing
     required date, even for a request spanning thousands of years.
+
+    On NXT a share can lack days or be absent, and no calendar tells. Missing
+    days are then not an error, but a page that does not reach back far enough is.
     """
     received = DeliveryState.RESPONSE_RECEIVED
     if continuation is not DailyContinuation.NONE and continuation is not DailyContinuation.MORE:
@@ -169,7 +173,7 @@ def select_daily(
         if (type(bar) is not Candle or bar.broker != plan.broker or bar.venue != plan.venue
                 or bar.symbol != plan.symbol or bar.adjustment != "adjusted"
                 or bar.session != session or bar.timeframe != "1d" or bar.volume is None
-                or bar.low <= 0 or bar.info or bar.scope_description is not None
+                or bar.low <= 0 or bar.info or bar.scope_description != scope
                 or bar.complete is not None or bar.retrieved_at is not None
                 or bar.source_timestamp is not None):
             raise ResponseSchemaError("daily_provenance_mismatch", delivery=received, stage="quote")
@@ -180,6 +184,14 @@ def select_daily(
         previous = bar.timestamp
         if bar.timestamp < plan.since_ms:
             offset += 1
+
+    if plan.venue == "NXT":
+        # Closed days at the start need no bar, so the first other day is far enough.
+        first = next(required_dates(plan.first_day, plan.last_day, 1), plan.first_day)
+        reached = offset > 0 or (bool(page) and page[0].session_date <= first.isoformat())
+        if continuation is DailyContinuation.MORE and not reached:
+            raise IncompleteMarketData("daily_more_pages_indicated", delivery=received, stage="quote")
+        return page[offset:][:plan.limit]
 
     stop = offset
     for day in required_dates(plan.first_day, plan.last_day, plan.limit):

@@ -84,7 +84,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
     has ended.
 12. **A cancelled opening sends nothing more.** A request already written is finished. No other one is written, and nothing connects,
     also when the cancellation comes while a request is connecting. On the WebSocket the last check is where the library writes to the
-    connection. It covers the handshake, sign-in, registrations and answers to pings. Only the closing is still sent. `close()` waits up to five seconds. If a token request takes longer, `closed` stays `False` until the thread has ended.
+    connection. It covers the handshake, sign-in, registrations and answers to the broker's ping messages. Only WebSocket control frames of the closing are
+    still sent: the close frame and, if the server's own ping came just before it, the pong that the protocol requires. `close()` waits up to five seconds. If a token request takes longer, `closed` stays `False` until the thread has ended.
     `AsyncBrokerEngine.aclose()` waits the same way without holding up the event loop.
 
 ## Dependency

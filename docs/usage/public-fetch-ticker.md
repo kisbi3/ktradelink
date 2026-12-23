@@ -75,12 +75,14 @@ with client:
   `kis_expiry_timezone=timezone(timedelta(hours=9))` if you have established
   that KIS uses KST. The library will not guess.
 - **Symbol and venue:** six ASCII characters in `[0-9A-Z]` (ADR 0016),
-  `venue="KRX"` only. Lowercase, whitespace and native forms such as
+  `venue="KRX"` unless named below. Lowercase, whitespace and native forms such as
   `A005930` or `005930_NX` raise `InvalidSymbol`; nothing is folded or
-  stripped. A symbol with a letter (e.g. `0000D0`) is accepted for KIS, DB and Toss but
-  raises `UnsupportedCapability` for Kiwoom and LS, whose documents do not
+  stripped. A symbol with a letter (e.g. `0000D0`) is accepted for every broker but
+  LS, which raises `UnsupportedCapability` because its documents do not
   show such codes. Whether KIS's quote route accepts one is not verified.
-  `NXT` and `BROKER_COMPOSITE` are unsupported; there is no fallback to KRX.
+  Kiwoom and Meritz also take `venue="NXT"` and `"BROKER_COMPOSITE"`, both markets
+  combined by the broker ([ADR 0054](../decisions/0054-quotes-of-each-market.md)). Elsewhere
+  they are unsupported. There is no fallback to KRX.
 - **`params`:** must be `None` or empty for now. Unknown options are errors.
 - **Result:** the same `ktradelink.models.Ticker` the decoders produce.
   `timestamp` and `retrieved_at` are `None`. LS fills only `last` and

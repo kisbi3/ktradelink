@@ -65,8 +65,9 @@ def status_failure(
     # Meritz quotes can carry NUL bytes in the code next to valid data (ADR 0037).
     # The native decoder then decides from the symbol echo and the prices.
     # The publisher reports this damage for domestic quotes only, not for US quotes or accounts.
+    # An empty list proves nothing, so it needs a readable code.
     success = value == profile.status_ok or value in profile.also_ok or (
-        damaged_code_ok and broker == "meritz" and profile.status_ok == "0000"
+        damaged_code_ok and root.get("data") != [] and broker == "meritz" and profile.status_ok == "0000"
         and type(value) is str and "\0" in value)
     if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
         return BodyErrorDecision(ResponseSchemaError, "quote_status_conflict")

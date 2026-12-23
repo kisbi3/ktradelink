@@ -19,7 +19,8 @@ order method is added for Meritz.
 
 - **A separate session label.** `J` includes trades after the regular session. `Candle.session`
   gains the value `extended`, and the caller must ask for it. The default `regular` is still
-  refused for Meritz, and `extended` is refused for Kiwoom.
+  refused for Meritz. [ADR 0052](0052-one-extended-daily-bar.md) later added `exch_use_yn=N` to the
+  request and `extended` for Kiwoom.
 - **Coverage.** The checks of ADR 0022 apply: every required date up to `limit`, no row on a known
   closure or at or after `until`, one page, no partial result. Rows before `since` are checked and
   skipped. A range over one year is refused

@@ -13,7 +13,9 @@ request. The opt-in quote transport revalidates a plan before using it.
 
 import json
 from dataclasses import dataclass
+from functools import partial
 
+from ktradelink._krx_markets import KRX_MARKETS, decode_market_quote, sent_code, takes_market
 from ktradelink._request_plan import (
     AuthRequirements,
     OfflineResponseRejected,
@@ -58,6 +60,10 @@ class OrderBookRequestPlan:
     evidence_level: str
     transport_implemented: bool = False
 
+    @property
+    def sent_symbol(self) -> str:
+        return sent_code(self.broker, self.symbol, self.venue)
+
 
 def _checked_limit(limit: object, broker: str) -> int | None:
     if limit is None:
@@ -84,7 +90,7 @@ def plan_order_book_request(
         )
     if broker not in _PLANNED:
         raise QuotePlanUnavailable("No evidenced order-book route for this broker")
-    if venue != ("BROKER_COMPOSITE" if broker == "toss" else "KRX"):
+    if not takes_market(broker, venue) and venue != ("BROKER_COMPOSITE" if broker == "toss" else "KRX"):
         raise QuotePlanUnavailable("Venue not verified for this offline route")
     code = _checked_symbol(broker, symbol)
     checked_limit = _checked_limit(limit, broker)
@@ -110,10 +116,10 @@ def plan_order_book_request(
         query = (("symbol", code),)
         public_headers = ()
     elif broker == "meritz":
-        # J = KRX. The device header is added with the credentials, never here.
+        # The device header is added with the credentials, never here.
         method = "GET"
         path = "/market/v1/orderbook"
-        query = (("mrkt_div_code", "J"), ("iscd", code))
+        query = (("mrkt_div_code", KRX_MARKETS[venue][broker]), ("iscd", code))
         public_headers = ()
     elif broker == "db":
         method = "POST"
@@ -127,14 +133,14 @@ def plan_order_book_request(
                                separators=(",", ":"))
     else:
         # Kiwoom REST-API 953e5db ka10004: a bare 6-digit stk_cd is the KRX
-        # code (NXT is "_NX", SOR "_AL"; neither is offered here).
+        # code, NXT is "_NX" and SOR "_AL".
         method = "POST"
         path = "/api/dostk/mrkcond"
         public_headers = (
             ("api-id", "ka10004"),
             ("content-type", "application/json;charset=UTF-8"),
         )
-        json_body = json.dumps({"stk_cd": code}, separators=(",", ":"))
+        json_body = json.dumps({"stk_cd": sent_code(broker, code, venue)}, separators=(",", ":"))
 
     return OrderBookRequestPlan(
         broker=broker,
@@ -176,6 +182,5 @@ def decode_offline_order_book_response(
         raise OfflineResponseRejected("Offline response body must be JSON text")
     from ktradelink._native import decode_order_book_candidate
 
-    return decode_order_book_candidate(
-        plan.broker, plan.symbol, plan.venue, json_text, limit=plan.limit
-    )
+    return decode_market_quote(partial(decode_order_book_candidate, limit=plan.limit),
+                               plan.broker, plan.symbol, plan.venue, json_text)

@@ -14,6 +14,7 @@ Proposed 2026-12-22 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
 - Keep the existing native decoder. It needs all ten ranks and a matching symbol echo.
 - For the ticker and the order book, accept an `rsp_cd` that contains a NUL byte. The
   publisher documents this damage next to valid data. The symbol echo then decides.
+  An empty list with such a code is refused ([ADR 0052](0052-one-extended-daily-bar.md)).
   The native contract stays 7. The first-use probe refuses a build without this rule.
 - Allow the device header on ticker and order book plans only.
 - Accept `rsp_sub_msg` in the error envelope and treat `EGW00201` as throttling.

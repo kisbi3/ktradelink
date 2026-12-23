@@ -47,8 +47,10 @@ ticker request cannot substitute for the native book decoder check.
   Either or both sides can be empty. Missing fields, gaps, zero prices with
   positive size and malformed values raise `ResponseSchemaError` even beyond `limit=1`.
 - The symbol follows ADR 0016. KIS accepts six ASCII uppercase letters or
-  digits in the planner, as do DB and Toss. Kiwoom requires six digits.
+  digits in the planner, as do Kiwoom, DB, Toss and Meritz.
   KRX is the default. Symbol and scope are request context.
+- Kiwoom and Meritz also take `venue="NXT"` and `"BROKER_COMPOSITE"`, both markets
+  combined by the broker ([ADR 0054](../decisions/0054-quotes-of-each-market.md)).
 - Toss requires `venue="BROKER_COMPOSITE"`. Its KRX + NXT book can be
   crossed or one-sided. The optional timestamp is the last update.
   Other public routes leave it unset. No retrieval time is inferred.

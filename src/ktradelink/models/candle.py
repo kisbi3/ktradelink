@@ -140,12 +140,11 @@ class MinuteCandle:
 
 @dataclass(frozen=True, slots=True)
 class TickCandle:
-    """One bar of ``ticks`` trades exactly as reported, or one trade when it is 1.
+    """One bar of ``ticks`` trades exactly as reported. Only Kiwoom has such bars.
 
     ``time`` is the reported ``HH:MM:SS`` on the clock of the exchange, Seoul or New York.
-    ``timestamp`` is the same moment as UTC milliseconds. It is ``None`` at Meritz,
-    which sends a time without a date. The time of a Kiwoom bar seems to be that
-    of its first trade, and US times are whole minutes there. Several bars can have the same time. The list
+    ``timestamp`` is the same moment as UTC milliseconds. It seems to be the time
+    of the first trade, and US times are whole minutes. Several bars can have the same time. The list
     is in trading order, oldest first. The newest bar can hold fewer trades.
     """
 
@@ -153,7 +152,7 @@ class TickCandle:
     venue: str
     broker: str
     ticks: int
-    timestamp: int | None
+    timestamp: int
     time: str
     open: Decimal
     high: Decimal
