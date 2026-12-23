@@ -38,6 +38,7 @@ class TransportFailure(Enum):
     QUOTE_IN_FLIGHT = "toss_quote_write_in_flight"
     EVIDENCE_MISSING = "broker_wire_contract_not_verified"
     DEADLINE = "deadline_exceeded"
+    GIVEN_UP = "stream_closed"
     CAPACITY = "deadline_worker_unavailable"
     CONNECT = "https_connect_failed"
     TLS = "tls_handshake_failed"

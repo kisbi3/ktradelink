@@ -9,7 +9,7 @@ replays local data with no credential or network path.
 Few gateway reads have been checked, see the documentation.
 Network access is off by default. A Kiwoom or Meritz account can be read,
 and Kiwoom orders sent, after separate opt-ins. Live orders need one more.
-There are no streaming operations.
+``BrokerClient.stream`` receives real-time trades and order books at Kiwoom and Meritz.
 """
 
 from ktradelink._open import load_credentials, open_broker

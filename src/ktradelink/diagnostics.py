@@ -82,6 +82,12 @@ _REASONS = (
     "market_order_value_unknown",
     "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
     "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",
+    "websockets_not_installed", "invalid_stream_options", "stream_not_enabled",
+    "too_many_stream_subscriptions", "stream_already_open", "stream_closed",
+    "stream_connect_failed", "stream_connection_lost", "stream_answer_timeout",
+    "stream_answer_unexpected", "stream_message_invalid", "stream_sign_in_refused",
+    "stream_refused_by_broker", "stream_session_limit", "stream_closed_by_broker",
+    "stream_reconnect_failed", "stream_failed",
 )
 
 
@@ -108,7 +114,7 @@ def diagnose(error: Exception) -> Diagnostic:
         return Diagnostic("unexpected", "unknown", "unknown", None)
     return Diagnostic(
         _KINDS[type(error)],
-        stage if type(stage) is str and stage in ("token", "quote", "order") else "request",
+        stage if type(stage) is str and stage in ("token", "quote", "order", "stream") else "request",
         delivery.value if type(delivery) is errors.DeliveryState else "unknown",
         reason if type(reason) is str and reason in _REASONS else None,
     )
@@ -166,6 +172,9 @@ _ACTIONS = {
     "credentials_for_another_connection": "check_key_files",
     "key_file_unsafe": "check_key_files",
     "key_file_unreadable": "check_key_files",
+    "stream_closed_by_broker": "check_other_connections",
+    "stream_session_limit": "check_other_connections",
+    "stream_sign_in_refused": "check_session",
 }
 
 

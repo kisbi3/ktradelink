@@ -98,6 +98,8 @@ def kiwoom_rest_marker(message: object) -> str | None:
 _SHOWN_DETAIL = re.compile(
     r"return_code: -?[0-9]{1,5}(?: \[[0-9]{3,5}\])?(?: RC[0-9]{4})?"
     r"|warn_cls_code: (?:[1-9a-h]|UnclearWarning)"
+    r"|status: [1-5][0-9]{2}|close_code: [1-4][0-9]{3}"
+    r"|message: (?:InvalidValue|InvalidFrame|InvalidText|TooLarge)|handshake: InvalidEnvelope"
     r"|(?:ord_no|oder_no|data|root): (?:MissingField|InvalidNumber|InvalidEnvelope)"
     r"|token: (?:json|error|status|rsp_cd|code|access_token|token|token_type|expires_in"
     r"|access_token_token_expired|expires_dt)"

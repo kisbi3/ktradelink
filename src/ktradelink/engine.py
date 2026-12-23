@@ -22,6 +22,8 @@ from ktradelink._public_client import (
     _check_symbol,
     _check_venue,
 )
+from ktradelink._stream import Opening, QuoteStream
+from ktradelink._stream_wire import CHANNELS
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
 from ktradelink.models import (
@@ -151,6 +153,11 @@ class BrokerEngine:
         self.close()
 
     def close(self) -> None:
+        self._close(wait=True)
+
+    def _close(self, *, wait: bool) -> list[QuoteStream]:
+        """Without ``wait``, returns at once. The streams that were asked to end are returned."""
+        streams: list[QuoteStream] = []
         # One assignment stops even preselected reads and prepared sends.
         self._lifetime.closed = True
         guard = self._lock if self._pid == getpid() else nullcontext()
@@ -161,17 +168,20 @@ class BrokerEngine:
             with guard:
                 clients = self._clients
                 if not clients:
-                    return
+                    return streams
                 self._clients = {}
             with ExitStack() as cleanup:
                 for client in reversed(clients.values()):
-                    cleanup.callback(client.close)
+                    cleanup.callback(client.close if wait else client._close_now)
+                for client in clients.values():  # All at once, so that the waits overlap.
+                    streams += client._stop_streams()
         except BaseException:
             # No new registrations are possible. A later close can retry.
             if clients:
                 with guard:
                     self._clients = clients
             raise
+        return streams
 
     def add_broker(
         self, broker: str, *, credentials: kt.Credentials, allow_network: bool = False,
@@ -253,6 +263,17 @@ class BrokerEngine:
     def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:
         return self._client(broker, "fetch_ticker").fetch_ticker(symbol, venue=venue, params=params)
+
+    def stream(self, broker: str, symbols: list[str] | tuple[str, ...], *,
+               channels: tuple[str, ...] = CHANNELS, venue: str = "KRX",
+               buffer: int = 10_000) -> QuoteStream:
+        """Trades and order books as they happen. See ``BrokerClient.stream()``."""
+        return self._open_stream(Opening(), broker, symbols, channels, venue, buffer)
+
+    def _open_stream(self, opening: Opening, broker: str, symbols: list[str] | tuple[str, ...],
+                     channels: tuple[str, ...], venue: str, buffer: int) -> QuoteStream:
+        return self._client(broker, "fetch_ticker")._open_stream(
+            opening, symbols, channels, venue, buffer)
 
     def fetch_order_book(self, broker: str, symbol: str, *, venue: str = "KRX",
                          limit: int | None = None,

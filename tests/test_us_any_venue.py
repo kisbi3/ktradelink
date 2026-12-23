@@ -148,7 +148,7 @@ def test_a_paced_client_waits_inside_one_call_only(monkeypatch, https):
 def test_the_wait_respects_the_deadline(monkeypatch, https):
     monkeypatch.setattr("ktradelink._pacing._policy", lambda *args: (args[2], 60_000))
     https.side_effect = [kiwoom.token(), lookup(("NVDA", "ND"))]
-    error = kiwoom.failure(kiwoom.client(rate_limit=True, deadline_ms=200).fetch_ticker, "NVDA", venue="US")
+    error = kiwoom.failure(kiwoom.client(rate_limit=True, deadline_ms=1_000).fetch_ticker, "NVDA", venue="US")
     assert (error.reason, error.delivery) == ("deadline_exceeded", kt.DeliveryState.NOT_SENT)
 
 

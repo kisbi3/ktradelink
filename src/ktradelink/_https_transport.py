@@ -24,6 +24,7 @@ from time import monotonic_ns as _elapsed_ns
 from typing import Never
 from urllib.parse import urlencode, urlsplit
 
+from ktradelink import _wanted
 from ktradelink._account import AccountPlan, plan_account
 from ktradelink._bars import BarPlan, plan_bars
 from ktradelink._credential_runtime import (
@@ -717,6 +718,7 @@ class _Attempt:
         self._socket: socket.socket | None = None
         self._state = DeliveryState.NOT_SENT
         self._result: WireResponse | TransportError | None = None
+        self._given_up = _wanted.signal()  # For the worker, which has its own context.
 
     def remaining(self) -> float:
         return max(0, self.end_ns - _elapsed_ns()) / 1_000_000_000
@@ -727,7 +729,7 @@ class _Attempt:
 
     def admit(self, sock: socket.socket | None) -> bool:
         with self._lock:
-            if self._cancelled or not self.remaining():
+            if self._cancelled or not self.remaining() or _wanted.given_up():
                 return False
             self._socket = sock
             self._state = DeliveryState.UNKNOWN
@@ -763,7 +765,8 @@ class _Attempt:
         # traceback or exception context back to the caller.
         result: WireResponse | TransportError | None = None
         try:
-            result = sender._send_once(request, self._receipt, self)
+            with _wanted.until(self._given_up):
+                result = sender._send_once(request, self._receipt, self)
         except TransportError as exc:
             result = TransportError(exc.kind, exc.delivery, exc.diagnostic, detail=exc.detail,
                                     unauthorized=exc.unauthorized or self._unauthorized)
@@ -950,6 +953,8 @@ class HttpsTransport:
                     _reject(TransportFailure.DEADLINE)
             conn = self._open_https(host, port=port, timeout=timeout, context=context)
             scope.connection = conn
+            if _wanted.given_up():
+                _reject(TransportFailure.GIVEN_UP)
             conn.connect()
             return conn
         except TransportError:
@@ -1040,6 +1045,8 @@ class HttpsTransport:
             self._checked_binding_time(request)
         if attempt is not None and attempt.expired():
             _reject(TransportFailure.DEADLINE)
+        if _wanted.given_up():
+            _reject(TransportFailure.GIVEN_UP)
 
         # A refusal releases the slot before socket cleanup. An admitted
         # token holds it until the worker has finished closing the connection.
@@ -1076,7 +1083,10 @@ class HttpsTransport:
                     # Toss token admission is atomic with retirement above.
                     if failure is None and attempt is not None and toss_client is None:
                         if not attempt.admit(conn.sock):
-                            failure = TransportFailure.DEADLINE
+                            failure = (TransportFailure.GIVEN_UP if _wanted.given_up()
+                                       else TransportFailure.DEADLINE)
+                    elif failure is None and _wanted.given_up():
+                        failure = TransportFailure.GIVEN_UP
                     if failure is None:
                         state = DeliveryState.UNKNOWN  # any write failure may be partial
                         try:

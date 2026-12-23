@@ -57,7 +57,7 @@ class DeliveryState(Enum):
     RESPONSE_RECEIVED = "response_received"
 
 
-_STAGES = (None, "token", "quote", "order")
+_STAGES = (None, "token", "quote", "order", "stream")
 
 
 def _rebuild(cls, reason, delivery, stage, detail):
@@ -79,7 +79,7 @@ class KTradeLinkError(Exception):
         if type(delivery) is not DeliveryState:
             raise TypeError("delivery must be a DeliveryState")
         if stage not in _STAGES:
-            raise TypeError("stage must be None, 'token', 'quote' or 'order'")
+            raise TypeError("stage must be None, 'token', 'quote', 'order' or 'stream'")
         if detail is not None and type(detail) is not str:
             raise TypeError("detail must be a str or None")
         self.reason = reason

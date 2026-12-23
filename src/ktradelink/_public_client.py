@@ -92,6 +92,14 @@ from ktradelink._request_plan import (
     decode_offline_quote_response,
     plan_ticker_request,
 )
+from ktradelink._stream import Opening, QuoteStream
+from ktradelink._stream_wire import (
+    CHANNELS,
+    MAX_STREAMS,
+    MAX_SUBSCRIPTIONS,
+    plan_stream,
+    subscriptions,
+)
 from ktradelink._token_codec import TokenError, TokenFailure, save_example_token_response
 from ktradelink._transport_status import RequestFailure, ResponseReceipt, TransportFailure
 from ktradelink._us_equity import (
@@ -109,6 +117,7 @@ from ktradelink._us_equity import (
     us_spelling_known,
 )
 from ktradelink._us_sources import unknown_symbol
+from ktradelink._wanted import check_wanted, until
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -255,6 +264,7 @@ _TRANSPORT_CLASSES: dict[TransportFailure, type[KTradeLinkError]] = {
     TransportFailure.EVIDENCE_MISSING: UnsupportedCapability,
     # Only close() changes this client's credentials.
     TransportFailure.STALE_CREDENTIAL: ClientClosed,
+    TransportFailure.GIVEN_UP: ClientClosed,
 }
 
 
@@ -664,7 +674,7 @@ class BrokerClient:
                  "_kis_tz", "_db_prod_ack", "_db_no_prior_ack",
                  "_token_owner_pid", "_token_lock", "_state_lock", "_clearing", "_cleared", "_decoder_ready",
                  "_book_decoder_ready", "_daily_decoder_ready", "_market_cache", "_market_lock",
-                 "_us_listings")
+                 "_us_listings", "_streams")
 
     def __init__(self, key: object, broker: str, environment: str, pair: CredentialPair,
                  *, allow_network: bool, timeout_ms: int,
@@ -707,6 +717,7 @@ class BrokerClient:
         self._cache = InMemoryTokenCache(bound_elapsed=True, client_provider=self._provider)
         self._market_cache: dict[str, tuple[int, tuple[Market, ...]]] = {}
         self._us_listings: dict[str, tuple[int, str, str]] = {}
+        self._streams: list[QuoteStream | None] = []  # None: one is being opened.
 
     @property
     def broker(self) -> str:
@@ -750,8 +761,29 @@ class BrokerClient:
 
         This removes references only; Python cannot erase strings from memory.
         A token already issued stays valid at the broker until it expires.
+        Waits up to five seconds for the thread of each open stream.
         """
+        streams = self._stop_streams()
+        try:
+            for stream in streams:
+                stream.close()  # ``stream.closed`` tells whether it has ended.
+        finally:
+            self._close_now()
+
+    def _stop_streams(self) -> list[QuoteStream]:
+        """Refuse new work and ask the open streams to end. Does not wait."""
         self._provider.retire()
+        if self._token_owner_pid != getpid():
+            return []
+        with self._state_lock:
+            streams = [stream for stream in self._streams if stream is not None]
+        for stream in streams:
+            stream.request_stop()
+        return streams
+
+    def _close_now(self) -> None:
+        """The part of ``close()`` that does not wait."""
+        self._stop_streams()
         if self._token_owner_pid != getpid():
             # A fork can copy locks held by vanished threads. Detach this
             # child's private copies without entering any inherited locks.
@@ -1071,14 +1103,144 @@ class BrokerClient:
         raise InvalidSymbol("us_symbol_not_found", stage="quote",
                             delivery=DeliveryState.RESPONSE_RECEIVED)
 
-    def _wait_turn(self, plan: UsPlan | OrderPlan, end: int | None) -> None:
+    def _wait_turn(self, plan: QuoteRequestPlan | UsPlan | OrderPlan, end: int | None) -> None:
         """Space the requests of one call. A slot still taken is refused by the next check."""
         stage = "order" if type(plan) is OrderPlan else "quote"
         stop = monotonic_ns() + 2_000_000_000
         while not self._transport.allows(plan, "quote") and monotonic_ns() < stop:
             self._require_open()
+            check_wanted()
             self._check_deadline(end, stage, DeliveryState.NOT_SENT)
             sleep(0.01)
+
+    def stream(self, symbols: list[str] | tuple[str, ...], *,
+               channels: tuple[str, ...] = CHANNELS, venue: str = "KRX",
+               buffer: int = 10_000) -> QuoteStream:
+        """Trades and ten-level order books as they happen, at Kiwoom and Meritz (ADR 0051).
+
+            with broker.stream(["005930", "000660"]) as stream:
+                for event in stream:
+                    ...
+
+        An event is a ``StreamTrade``, ``StreamBook`` or ``StreamGap``. ``channels`` is
+        ``("trades",)``, ``("order_book",)`` or both. ``venue="US"`` finds the exchange of
+        each share, as in ``fetch_ticker``. The selection of a stream cannot be changed.
+
+        First sends one ordinary quote request per share, because Meritz accepts a
+        subscription for a share that does not exist. ``venue="US"`` uses its lookup for that.
+        Kiwoom gets one of them every 1.2 seconds.
+
+        Kiwoom keeps **one connection per account**: a second one, also of another
+        program, ends the first. Meritz allows two, with 20 subscriptions each. A US share
+        needs three there for trades and one for the book, a Korean one needs one each.
+
+        A lost connection is made again up to three times and always shows as a
+        ``StreamGap``. ``buffer`` events wait for a slow reader, then the oldest are dropped.
+        """
+        return self._open_stream(Opening(), symbols, channels, venue, buffer)
+
+    def _open_stream(self, opening: Opening, symbols: list[str] | tuple[str, ...],
+                     channels: tuple[str, ...], venue: str, buffer: int) -> QuoteStream:
+        if type(symbols) is list:
+            symbols = tuple(symbols)  # The caller may change the list while requests are sent.
+        us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
+        if not us and (type(venue) is not str or venue != "KRX"):
+            raise InvalidVenue("venue_not_supported")
+        if (type(symbols) is not tuple or not symbols
+                or any(type(symbol) is not str for symbol in symbols)
+                or len(set(symbols)) != len(symbols)
+                or type(channels) is not tuple or not channels
+                or any(type(channel) is not str or channel not in CHANNELS for channel in channels)
+                or len(set(channels)) != len(channels)
+                or type(buffer) is not int or not 1 <= buffer <= 1_000_000):
+            raise InvalidParameter("invalid_stream_options")
+        if self._broker not in MAX_STREAMS:
+            raise UnsupportedCapability("stream_not_enabled")
+        for symbol in symbols:
+            if us and not is_us_symbol(symbol):
+                raise InvalidSymbol("invalid_us_symbol")
+            if not us:
+                _check_read_request(self._broker, symbol, venue, None)
+        if len(symbols) * subscriptions(self._broker, us, channels) > MAX_SUBSCRIPTIONS[self._broker]:
+            raise InvalidParameter("too_many_stream_subscriptions")
+        self._require_network()
+        with self._state_lock:
+            if len(self._streams) >= MAX_STREAMS[self._broker]:
+                raise InvalidParameter("stream_already_open")
+            self._streams.append(None)
+        stream = None
+        try:
+            found = []
+            with until(opening.cancelled):
+                for index, symbol in enumerate(symbols):
+                    if index and self._broker == "kiwoom":
+                        self._rest(1.2)  # The paper server refused six checks at the usual spacing.
+                    check_wanted()
+                    found.append(self._stream_listing(symbol, venue))
+                check_wanted()
+            listings = tuple(found)
+            if len({listing[1:] for listing in listings}) != len(listings):
+                raise InvalidParameter("invalid_stream_options")  # Two spellings of one share.
+            stream = QuoteStream(plan_stream(self._broker, self._environment, listings, channels),
+                                 self._stream_token, buffer=buffer, on_end=self._forget_stream)
+        finally:
+            with self._state_lock:
+                self._streams.remove(None)
+                if stream is not None:
+                    self._streams.append(stream)
+        opening.attach(stream)
+        stream._start()
+        if self.closed:  # The client was closed while the stream was being opened.
+            stream.close()
+            self._require_open()
+        return stream
+
+    def _rest(self, seconds: float) -> None:
+        stop = monotonic_ns() + int(seconds * 1_000_000_000)
+        while monotonic_ns() < stop:
+            self._require_open()
+            check_wanted()
+            sleep(0.01)
+
+    def _stream_listing(self, symbol: str, venue: str) -> tuple[str, str, str]:
+        """The caller's symbol, the broker's symbol and the exchange, once the broker knows the share."""
+        # KRX, US quotes and US lookups can have separate spacing.
+        if venue == ANY_US:
+            sent, exchange = us_lookups(self._broker, symbol)[0]
+            self._wait_turn(cast(UsPlan, plan_us(
+                self._broker, self._environment, FIND_VENUE, sent, exchange)), None)
+            sent, exchange, _ = self._us_listing(symbol, self._deadline())
+            return symbol, sent, exchange
+        self._wait_turn(self._any_quote_plan() if venue == "KRX" else cast(UsPlan, plan_us(
+            self._broker, self._environment, "fetch_ticker", symbol, venue)), None)
+        self.fetch_ticker(symbol, venue=venue)
+        return symbol, symbol, venue
+
+    def _any_quote_plan(self) -> QuoteRequestPlan:
+        """Pacing and sign-in depend on the broker only."""
+        return plan_ticker_request(self._broker, "005930", venue="KRX", environment=self._environment)
+
+    def _stream_token(self) -> str:
+        """The usual token, renewed once if it has run out."""
+        self._require_network()
+        if not self._reusable_token():
+            plan = self._any_quote_plan()
+            self._wait_turn(plan, None)
+            self._ensure_token(plan, self._deadline())
+        lease = None
+        try:
+            lease = self._cache.get(self._provider, self._identity, now_ms=_now_ms("token"),
+                                    min_remaining_ms=TOKEN_REUSE_MARGIN_MS)
+        except CredentialError:
+            pass
+        if lease is None:
+            raise AuthenticationError("token_invalid_before_send", stage="stream")
+        return lease.access_token
+
+    def _forget_stream(self, stream: QuoteStream) -> None:
+        with self._state_lock:
+            if stream in self._streams:
+                self._streams.remove(stream)
 
     def _account_plan(self, method: str, symbol: object = None,
                       venue: object = "KRX") -> AccountPlan:
@@ -1403,6 +1565,7 @@ class BrokerClient:
             if not prior_ack:
                 raise AuthenticationError("db_prior_token_uncertain", stage="token")
             self._db_no_prior_ack = False
+        check_wanted()
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
@@ -1463,6 +1626,7 @@ class BrokerClient:
             failure = _from_transport(error, "quote")
         if failure is not None:
             raise failure.exception()
+        check_wanted()
         receipt = ResponseReceipt()
         try:
             response = self._transport.send(request, deadline_ns=end, receipt=receipt)

@@ -8,11 +8,14 @@ from decimal import Decimal
 from functools import partial
 from os import getpid
 from threading import Event
+from time import monotonic
 from typing import Any, Literal, Never, Self, SupportsIndex, TypeVar
 
 import ktradelink as kt
 from ktradelink._error_codes import shown_detail
 from ktradelink._public_client import KNOWN_BROKERS
+from ktradelink._stream import CLOSE_S, AsyncQuoteStream, Opening, QuoteStream
+from ktradelink._stream_wire import CHANNELS
 from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import diagnose
@@ -68,7 +71,7 @@ class AsyncBrokerEngine:
     Its slot remains occupied until completion, including all reads of a batch.
     """
 
-    __slots__ = ("_engine", "_limit", "_loop", "_pending", "_pid", "_pool")
+    __slots__ = ("_ending", "_engine", "_limit", "_loop", "_pending", "_pid", "_pool")
 
     def __init__(self, *, environment: str, deadline_ms: int = 10_000,
                  max_concurrency: int = len(KNOWN_BROKERS),
@@ -82,6 +85,7 @@ class AsyncBrokerEngine:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pool: ThreadPoolExecutor | None = None
         self._pending: set[asyncio.Future[Any]] = set()
+        self._ending: list[QuoteStream] = []  # Streams whose threads aclose() waits for.
 
     @property
     def environment(self) -> str:
@@ -210,7 +214,7 @@ class AsyncBrokerEngine:
 
     def _stop_admission(self) -> None:
         try:
-            self._engine.close()
+            self._ending += self._engine._close(wait=False)  # The loop must go on running.
         finally:
             if self._pool is not None:
                 pool, self._pool = self._pool, None
@@ -219,7 +223,10 @@ class AsyncBrokerEngine:
                 pool.shutdown(wait=False)
 
     async def aclose(self) -> None:
-        """Stop admission, close registered clients, then drain even cancelled awaits."""
+        """Stop admission, close registered clients, then drain even cancelled awaits.
+
+        Waits up to five seconds for the threads of open streams. The event loop goes on meanwhile.
+        """
         if self._pid != getpid():
             self._engine.close()  # No inherited executor or loop locks in the child.
             return
@@ -245,6 +252,13 @@ class AsyncBrokerEngine:
             # gather can finish inline before a completed job's callback
             # runs. Admission has stopped and every tracked job is now done.
             self._pending.clear()
+        stop = monotonic() + CLOSE_S
+        while any(not stream.closed for stream in self._ending) and monotonic() < stop:
+            try:
+                await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                interrupted = True
+        self._ending.clear()
         return interrupted
 
     async def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
@@ -252,6 +266,28 @@ class AsyncBrokerEngine:
         return await self._read(partial(
             self._engine.fetch_ticker, broker, symbol, venue=venue, params=params,
         ))
+
+    async def stream(self, broker: str, symbols: list[str] | tuple[str, ...], *,
+                     channels: tuple[str, ...] = CHANNELS, venue: str = "KRX",
+                     buffer: int = 10_000) -> AsyncQuoteStream:
+        """Trades and order books as they happen. See ``BrokerClient.stream()``.
+
+            async with await engine.stream("kiwoom", ["005930"]) as stream:
+                async for event in stream:
+                    ...
+
+        Only opening it takes a place in the pool. Cancelling the await stops the opening:
+        a request already sent is finished, and no other request or connection follows.
+        """
+        opening = Opening()
+        if type(symbols) is list:
+            symbols = tuple(symbols)  # Another task may change the list meanwhile.
+        try:
+            return AsyncQuoteStream(await self._read(partial(
+                self._engine._open_stream, opening, broker, symbols, channels, venue, buffer)))
+        except asyncio.CancelledError:
+            opening.cancel()
+            raise
 
     async def fetch_listing_ticker(self, listing: Listing) -> Ticker:
         """Run the same listing and venue checks as the synchronous engine."""

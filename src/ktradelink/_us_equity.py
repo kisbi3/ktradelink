@@ -413,6 +413,11 @@ def decode_us(
     elif plan.quote_method == FIND_VENUE:
         return _venue(plan, root)
     if plan.quote_method in UNITS and plan.size is not None:
+        if plan.broker == "kiwoom":
+            # The specification lists no symbol here. If one comes, it must be the asked one.
+            for field, asked in (("stk_cd", plan.symbol), ("stex_tp", _EXCHANGES["kiwoom"][plan.venue])):
+                if root.get(field) not in (None, "", asked):
+                    raise ValueError(f"{field}: SymbolMismatch")
         return decode_bars(plan.broker, plan.symbol, plan.venue, UNITS[plan.quote_method],
                            plan.size, root, until_date=plan.until_date, limit=plan.limit)
     if plan.quote_method == "fetch_ohlcv":
