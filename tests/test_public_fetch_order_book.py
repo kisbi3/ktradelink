@@ -79,7 +79,7 @@ def test_capabilities_by_method_and_environment():
             ("fetch_order_book", "live"), ("fetch_order_book", "paper"),
             ("fetch_ohlcv", "live"), ("fetch_ohlcv", "paper"),
             *((method, environment) for method in (
-                "fetch_minute_ohlcv", "load_markets", "fetch_balance", "fetch_positions",
+                "fetch_minute_ohlcv", "fetch_tick_ohlcv", "load_markets", "fetch_balance", "fetch_positions",
                 "fetch_open_orders", "fetch_fills", "create_order", "amend_order", "cancel_order",
             ) for environment in ("live", "paper")),
         ]

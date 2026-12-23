@@ -34,6 +34,7 @@ from ktradelink.models import (
     OrderBook,
     OrderReceipt,
     Position,
+    TickCandle,
     Ticker,
 )
 from ktradelink.models._validation import US_VENUES
@@ -285,6 +286,14 @@ class BrokerEngine:
     ) -> tuple[MinuteCandle, ...]:
         return self._quote_client(broker, "fetch_minute_ohlcv", venue).fetch_minute_ohlcv(
             symbol, minutes, until_date=until_date, limit=limit, venue=venue,
+        )
+
+    def fetch_tick_ohlcv(
+        self, broker: str, symbol: str, ticks: int = 1, *, limit: int | None = None,
+        venue: str = "KRX",
+    ) -> tuple[TickCandle, ...]:
+        return self._quote_client(broker, "fetch_tick_ohlcv", venue).fetch_tick_ohlcv(
+            symbol, ticks, limit=limit, venue=venue,
         )
 
     def fetch_open_orders(self, broker: str, symbol: str | None = None, *,

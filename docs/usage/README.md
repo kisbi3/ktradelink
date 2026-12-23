@@ -46,12 +46,12 @@ topics offline. It does not establish a WebSocket connection.
 | **Toss** | `documented_candidate` (`live` only) | Implemented (ADR 0015) | — | — | 6 ASCII `[0-9A-Z]` |
 | **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | [`documented_candidate`](../brokers/meritz-reads-2026-12-22.md) (live only) | `documented_candidate` (adjusted daily, `extended` session, live only) | 6 ASCII `[0-9A-Z]` |
 
-Toss and Kiwoom also offer [listings by board](market-data-controls.md). Kiwoom has
-[minute bars](guide.ko.md#13-분봉과-종목-목록). Toss has explicit
+Toss and Kiwoom also offer [listings by board](market-data-controls.md). Kiwoom and Meritz have
+[minute and tick bars](guide.ko.md#13-분봉과-종목-목록). Toss has explicit
 BROKER_COMPOSITE books in live configurations only. A dash means
-the corresponding KRX route is unavailable. Discovery returns 24 rows per
+the corresponding KRX route is unavailable. Discovery returns 26 rows per
 broker, two per method. Filter by both `method` and `environment`, including
-when selecting ticker rows. Each client's `capabilities` contains the twelve
+when selecting ticker rows. Each client's `capabilities` contains the thirteen
 rows for its environment.
 
 ```python

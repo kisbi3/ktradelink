@@ -414,6 +414,7 @@ def test_paper_stays_closed():
     rows = {(c.method, c.environment): c.state for c in kt.capabilities("meritz")}
     assert {key for key, state in rows.items() if state != "unsupported"} == {
         (method, "live") for method in ("fetch_ticker", "fetch_order_book", "fetch_ohlcv",
+                                        "fetch_minute_ohlcv", "fetch_tick_ohlcv",
                                         "fetch_balance", "fetch_positions",
                                         "fetch_open_orders", "fetch_fills",
                                         "create_order", "amend_order", "cancel_order")}

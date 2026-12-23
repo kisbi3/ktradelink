@@ -70,6 +70,7 @@ _REASONS = (
     "daily_route_not_enabled", "invalid_daily_interval_or_limit", "invalid_daily_options",
     "invalid_market_options", "market_list_not_enabled", "market_more_pages_indicated",
     "invalid_minute_options", "minute_route_not_enabled",
+    "invalid_tick_options", "tick_route_not_enabled",
     "broker_paper_market_closed", "broker_paper_account_not_for_orders",
     "broker_paper_account_ended",
     "order_access_not_enabled", "order_route_not_enabled",

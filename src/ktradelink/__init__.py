@@ -2,7 +2,7 @@
 
 Experimental KRX candidates include ``fetch_ticker`` for KIS, Kiwoom, LS,
 DB, Toss and Meritz, ``fetch_order_book`` for KIS, Kiwoom, DB and Meritz, and bounded adjusted
-``fetch_ohlcv`` for Kiwoom and Meritz. Kiwoom also has minute bars. Toss and Kiwoom list
+``fetch_ohlcv`` for Kiwoom and Meritz, with minute and tick bars. Toss and Kiwoom list
 boards and Toss adds explicit composite depth.
 Tests use synthetic inputs and mocked HTTPS. The separate simulation module
 replays local data with no credential or network path.

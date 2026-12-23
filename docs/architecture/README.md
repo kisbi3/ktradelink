@@ -4,14 +4,15 @@ Details moved from the front page on 2026-12-22.
 
 ## Detailed status
 
-> **Pre-alpha.** Five experimental market-data methods are available through
+> **Pre-alpha.** Six experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](../usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](../usage/public-fetch-order-book.md)
 > covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) Kiwoom's minute bars. Both also read
+> [`fetch_minute_ohlcv` and `fetch_tick_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) their
+> [minute and tick bars](../decisions/0050-tick-bars-and-more-minutes.md), KRX and US. Both also read
 > [US tickers, books and daily bars](../decisions/0042-us-quotes.md), as do KIS, LS, DB and Toss
 > [without a server check](../decisions/0043-us-quotes-four-brokers.md). All are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway

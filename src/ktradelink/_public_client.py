@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from os import getpid
 from time import monotonic_ns, sleep
-from typing import Literal, cast, overload
+from typing import Any, Literal, cast, overload
 
 from ktradelink import _https_transport as _transport
 from ktradelink._account import (
@@ -32,6 +32,7 @@ from ktradelink._account import (
     meritz_account_continuation,
     plan_account,
 )
+from ktradelink._bars import UNITS, BarPlan, decode_krx_bars, plan_bars
 from ktradelink._credential_runtime import (
     CredentialError,
     CredentialFailure,
@@ -60,7 +61,6 @@ from ktradelink._meritz_daily import (
     extended_continuation,
     plan_extended_daily,
 )
-from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
     OrderLimits,
@@ -141,6 +141,7 @@ from ktradelink.models import (
     OrderBookLevel,
     OrderReceipt,
     Position,
+    TickCandle,
     Ticker,
 )
 from ktradelink.models._validation import US_VENUES
@@ -210,8 +211,7 @@ _FETCH_ORDER_BOOK = {
     "toss": QuoteStatus(None, None),
     "meritz": QuoteStatus("rsp_cd", "0000"),
 }
-_FETCH_MINUTES = {"kiwoom": QuoteStatus("return_code", 0)}
-_FETCH_OHLCV = {**_FETCH_MINUTES, "meritz": QuoteStatus("rsp_cd", "0000")}
+_FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0), "meritz": QuoteStatus("rsp_cd", "0000")}
 # Each broker has one session. The caller must name the one it gets.
 _DAILY_SESSION = {"kiwoom": "regular", "meritz": "extended"}
 _ACCOUNT = {"kiwoom": QuoteStatus("return_code", 0)}
@@ -224,7 +224,8 @@ _METHODS: Mapping[str, Mapping[str, QuoteStatus]] = {
     "fetch_ticker": _FETCH_TICKER,
     "fetch_order_book": _FETCH_ORDER_BOOK,
     "fetch_ohlcv": _FETCH_OHLCV,
-    "fetch_minute_ohlcv": _FETCH_MINUTES,  # KRX. US minute bars are Meritz only.
+    "fetch_minute_ohlcv": _FETCH_OHLCV,
+    "fetch_tick_ohlcv": _FETCH_OHLCV,
     "load_markets": {"toss": QuoteStatus(None, None), "kiwoom": QuoteStatus("return_code", 0)},
     "fetch_balance": _ACCOUNT_READS,
     "fetch_positions": _ACCOUNT_READS,
@@ -295,7 +296,7 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 
     Anything not listed is unsupported. Toss books are composite only.
     One row per method and environment describes Korean venues. US tickers,
-    order books, daily and minute bars (ADR 0042, 0043, 0047) have no row.
+    order books, daily, minute and tick bars (ADR 0042, 0043, 0047, 0050) have no row.
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -646,8 +647,8 @@ def _daily_decoder_preflight() -> bool:
 
 
 _CONSTRUCT = object()
-_Result = (Ticker | OrderBook | tuple[Candle, ...] | tuple[MinuteCandle, ...] | tuple[Market, ...]
-           | AccountResult | OrderReceipt)
+_Result = (Ticker | OrderBook | tuple[Candle, ...] | tuple[MinuteCandle, ...] | tuple[TickCandle, ...]
+           | tuple[Market, ...] | AccountResult | OrderReceipt)
 
 
 class BrokerClient:
@@ -949,39 +950,55 @@ class BrokerClient:
         self, symbol: str, minutes: int = 1, *, until_date: str | None = None,
         limit: int | None = None, venue: str = "KRX",
     ) -> tuple[MinuteCandle, ...]:
-        """Newest page of Kiwoom adjusted minute bars, oldest first.
+        """The newest page of minute bars at Kiwoom or Meritz, oldest first.
 
-        ``minutes`` is 1, 3, 5, 10, 15, 30, 45 or 60. ``until_date``
-        (``YYYY-MM-DD``) moves the page back so that it ends on that day.
-        ``limit`` (1-900) keeps only the newest bars of the page. Nothing
-        promises that the page reaches back to a given time. See
-        ``MinuteCandle`` for gaps, extended hours and unfinished bars.
+        ``venue`` is ``"KRX"``, ``"US"`` or a US exchange. ``minutes`` is 1, 3, 5, 10,
+        15, 30, 45 or 60; Meritz has no 45. ``limit`` keeps only the newest bars of the
+        page, which has 900 (KRX) or 100 (US) at Kiwoom and 40 at Meritz. Nothing
+        promises that the page reaches back to a given time.
 
-        Meritz has US bars only, with ``venue="US"`` or an exchange: 1, 3, 5,
-        10, 15, 30 or 60 minutes and at most the newest 40 bars.
+        ``until_date`` (``YYYY-MM-DD``, on the exchange's calendar) moves a Kiwoom page
+        back so that it ends on that day. Meritz has no such option. See ``MinuteCandle``
+        for gaps, extended hours and unfinished bars.
         """
+        return cast(tuple[MinuteCandle, ...], self._bars(
+            "fetch_minute_ohlcv", symbol, minutes, until_date, limit, venue))
+
+    def fetch_tick_ohlcv(
+        self, symbol: str, ticks: int = 1, *, limit: int | None = None, venue: str = "KRX",
+    ) -> tuple[TickCandle, ...]:
+        """The newest page of tick bars at Kiwoom or Meritz, oldest first.
+
+        One bar holds ``ticks`` trades: 1, 3, 5, 10 or 30 at Kiwoom. Meritz lists single
+        trades, so only 1 works there, and it sends no date. ``venue`` and ``limit`` are
+        those of ``fetch_minute_ohlcv``. See ``TickCandle`` for times and unfinished bars.
+        """
+        return cast(tuple[TickCandle, ...], self._bars(
+            "fetch_tick_ohlcv", symbol, ticks, None, limit, venue))
+
+    def _bars(self, method: str, symbol: str, size: int, until_date: str | None,
+              limit: int | None, venue: str) -> object:
         if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
-            if until_date is not None:
-                raise InvalidParameter("invalid_minute_options")
-            return cast(tuple[MinuteCandle, ...], self._us_quote(
-                "fetch_minute_ohlcv", symbol, venue, None, limit=limit, minutes=minutes))
+            return self._us_quote(method, symbol, venue, None, limit=limit, size=size,
+                                  until_date=until_date)
         end = self._deadline()
         _check_read_request(self._broker, symbol, venue, None)
-        if self._broker not in _METHODS["fetch_minute_ohlcv"]:
-            raise UnsupportedCapability("minute_route_not_enabled")
+        unit = UNITS[method]
+        if self._broker not in _METHODS[method]:
+            raise UnsupportedCapability(f"{unit}_route_not_enabled")
         try:
-            plan = plan_minutes(self._broker, self._environment, symbol, minutes,
-                                until_date=until_date, limit=limit)
+            plan = plan_bars(self._broker, self._environment, unit, symbol, size,
+                             until_date=until_date, limit=limit)
         except QuotePlanUnavailable:
             plan = None
         if plan is None:
-            raise InvalidParameter("invalid_minute_options")
+            raise InvalidParameter(f"invalid_{unit}_options")
         self._require_network()
         self._ensure_token(plan, end)
-        return cast(tuple[MinuteCandle, ...], self._fetch_quote(plan, end))
+        return self._fetch_quote(plan, end)
 
     def _us_quote(self, method: str, symbol: object, venue: str, params: object,
-                  **window: int | None) -> object:
+                  **window: Any) -> object:
         end = self._deadline()
         if not us_documented(self._broker, self._environment, method):
             raise UnsupportedCapability("venue_not_supported")
@@ -1000,7 +1017,7 @@ class BrokerClient:
         else:
             invalid = False
         if invalid:
-            raise InvalidParameter("invalid_minute_options" if method == "fetch_minute_ohlcv"
+            raise InvalidParameter(f"invalid_{UNITS[method]}_options" if method in UNITS
                                    else "invalid_daily_interval_or_limit")
         if plan is None:
             self._require_open()
@@ -1022,7 +1039,7 @@ class BrokerClient:
         if plan.symbol == asked:
             return result
         if isinstance(result, tuple):
-            return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle | MinuteCandle, ...], result))
+            return tuple(replace(bar, symbol=asked) for bar in cast(tuple[Candle | MinuteCandle | TickCandle, ...], result))
         return replace(cast(Ticker | OrderBook, result), symbol=asked)
 
     def _us_listing(self, asked: str, end: int | None) -> tuple[str, str, bool]:
@@ -1431,7 +1448,7 @@ class BrokerClient:
     def _fetch_quote(self, plan: MarketPlan, end: int | None = None) -> tuple[Market, ...]: ...
 
     @overload
-    def _fetch_quote(self, plan: AccountPlan | MinutePlan | OrderPlan | UsPlan,
+    def _fetch_quote(self, plan: AccountPlan | BarPlan | OrderPlan | UsPlan,
                      end: int | None = None) -> _Result: ...
 
     def _fetch_quote(self, plan: _transport._QuotePlan, end: int | None = None) -> _Result:
@@ -1490,8 +1507,8 @@ class BrokerClient:
             profile = _FETCH_OHLCV[self._broker]
         elif type(plan) is MarketPlan:
             profile = _METHODS["load_markets"][self._broker]
-        elif type(plan) is MinutePlan:
-            profile = _METHODS["fetch_minute_ohlcv"][self._broker]
+        elif type(plan) is BarPlan:
+            profile = _FETCH_OHLCV[self._broker]
         elif type(plan) is AccountPlan:
             profile = _METHODS[plan.account_method][self._broker]
         elif type(plan) is UsPlan:
@@ -1509,11 +1526,12 @@ class BrokerClient:
             symbol=None if isinstance(plan, (MarketPlan, AccountPlan, OrderPlan)) or (
                 type(plan) is UsPlan and (
                     self._broker == "kis" or plan.quote_method in (
-                        "fetch_ohlcv", "fetch_minute_ohlcv", FIND_VENUE))
+                        "fetch_ohlcv", *UNITS, FIND_VENUE))
             ) else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan or (
                 type(plan) is UsPlan and self._broker == "toss"
                 and plan.quote_method in ("fetch_order_book", "fetch_ohlcv")),
+            damaged_code_ok=type(plan) is not UsPlan,
         )
         if status_result is not None:
             if status_result.drop_token:
@@ -1571,8 +1589,8 @@ class BrokerClient:
                 result = decode_markets(plan, text)
             elif type(plan) is AccountPlan:
                 result = decode_account(plan, text)
-            elif type(plan) is MinutePlan:
-                result = decode_minutes(plan, text)
+            elif type(plan) is BarPlan:
+                result = decode_krx_bars(plan, text)
             elif type(plan) is OrderPlan:
                 result = decode_receipt(plan, text)
             elif type(plan) is UsPlan:
@@ -1606,7 +1624,7 @@ class BrokerClient:
         if type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv":
             return select_us_daily(plan, cast(tuple[Candle, ...], result),
                                    us_continuation(plan, text, response.daily_continuation))
-        if type(plan) in (AccountPlan, MinutePlan, OrderPlan, UsPlan):
+        if type(plan) in (AccountPlan, BarPlan, OrderPlan, UsPlan):
             return result
         expected_type = OrderBook if type(plan) is OrderBookRequestPlan else Ticker
         if (not isinstance(result, (Ticker, OrderBook)) or type(result) is not expected_type

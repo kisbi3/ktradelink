@@ -128,7 +128,8 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
   일봉에는 `session="extended"`를 직접 넣습니다.
 - [키움 모의 주문](guide.ko.md#14-모의-주문)은 `create_order`, `amend_order`, `cancel_order`로
   보내고 `fetch_open_orders`, `fetch_fills`로 확인합니다. `allow_orders=True`도 필요합니다.
-- [키움 분봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`로 읽습니다.
+- [키움과 메리츠의 분봉과 틱봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`와
+  `fetch_tick_ohlcv("kiwoom", symbol, 10)`으로 읽습니다.
 - [토스와 키움 종목 목록](market-data-controls.md)은 `load_markets("toss", market="KOSPI")`
   또는 `market="KOSDAQ"`으로 구분합니다.
 
