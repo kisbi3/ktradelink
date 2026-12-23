@@ -187,7 +187,7 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 16
+    assert len(BLOCKS) == 17
 
 
 def test_real_time_example(run, monkeypatch):
@@ -199,6 +199,16 @@ def test_real_time_example(run, monkeypatch):
     assert lines[3:] == ["체결 005930 17:20:24 181300 9"] * 17
     assert calls == [TOKEN, ("ka10001", "005930"), ("ka10001", "000660")]
     assert all(link.closed.is_set() for link in server.links[1:])
+
+
+def test_real_time_example_of_both_markets(run, monkeypatch):
+    from tests.test_stream import K_TRADE, Server, real
+    server = Server(monkeypatch, [real("0B", {**K_TRADE, "9081": "KRX"}, "005930_AL"),
+                                  real("0B", {**K_TRADE, "9081": "NXT"}, "005930_AL")] * 10)
+    lines, calls, _ = run(16)
+    assert lines == ["KRX 17:20:24 181300 3", "NXT 17:20:24 181300 3"] * 10
+    assert calls == [TOKEN, ("ka10001", "005930_AL")]
+    assert '"005930_AL"' in server.links[0].sent[1]
 
 
 def test_live_balance_example_uses_only_the_live_folder_and_server(run):

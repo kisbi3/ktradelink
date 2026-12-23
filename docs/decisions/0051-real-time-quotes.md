@@ -5,6 +5,8 @@ market-data connections. The [server record](../brokers/real-time-quotes-2026-12
 [2026-11-05 evidence and its gates](../brokers/websocket-evidence-2026-11-05.md#10-implementation-gates) and on
 [ADR 0030](0030-bounded-async-and-stream-state.md).
 
+> **Extended by [ADR 0055](0055-real-time-market-choice.md):** Korean shares can also be streamed from NXT or both markets combined.
+
 ## Scope of the first version
 
 Trades and ten-level order books, for KRX and US symbols, at Kiwoom and Meritz. Market data only.
@@ -125,5 +127,5 @@ Still unknown: how Meritz ends a connection, how long either server keeps one, a
 
 ## Not in the first version
 
-Notices of the user's own orders and fills, NXT and combined venues, expected prices, changing the symbols of an open stream, and the
+Notices of the user's own orders and fills, NXT and combined venues (added by ADR 0055), expected prices, changing the symbols of an open stream, and the
 other four brokers. KIS stays closed: it documents an unencrypted address only.

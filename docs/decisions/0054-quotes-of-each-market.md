@@ -25,7 +25,7 @@ Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
   markets itself.
 - **Meritz's combined book says that its depth may be that of KRX only** and that the inclusion of NXT is unverified, in its own
   `scope_description`. A program can read this without the guide. See below.
-- The other brokers, `stream` and `session="regular"` do not change.
+- The other brokers and `session="regular"` do not change. [ADR 0055](0055-real-time-market-choice.md) extends `stream`.
 
 ## Not established
 

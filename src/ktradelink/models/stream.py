@@ -14,15 +14,17 @@ class StreamTrade:
 
     ``time`` is the reported ``HH:MM:SS`` on the clock of the exchange, Seoul or
     New York. US times are whole minutes at Kiwoom. ``timestamp`` is the same moment as UTC
-    milliseconds, or ``None`` when no date is sent, as in every KRX trade.
+    milliseconds, or ``None`` when no date is sent, as in every Korean trade.
     ``received_at`` is when this computer got the message, in UTC milliseconds.
 
-    ``side`` is who took the price, set only for KRX trades at Kiwoom, which documents it.
-    ``side_code`` is the broker's own mark, as sent, where its meaning is not certain. For KRX
+    ``side`` is who took the price, set only for Korean trades at Kiwoom, which documents it.
+    ``side_code`` is the broker's own mark, as sent, where its meaning is not certain. For Korean
     trades at Meritz it is ``"1"`` or ``"2"``. The documents call ``"1"`` buy, but the trades compared
     so far were the other way round. For US trades at Kiwoom it is the sign of the volume, ``"+"`` or
     ``"-"``, which the documents do not explain.
     ``delayed`` is Meritz's own mark for US quotes and otherwise ``None``.
+    ``executed_on`` is the market of a Korean trade, ``"KRX"`` or ``"NXT"``. It is ``None`` for US
+    trades, and for a trade of both markets combined whose market the broker did not say.
     """
 
     symbol: str
@@ -37,6 +39,7 @@ class StreamTrade:
     timestamp: int | None
     received_at: int
     delayed: bool | None = None
+    executed_on: str | None = None
 
     @property
     def currency(self) -> str:
@@ -48,7 +51,7 @@ class StreamBook:
     """The whole order book of up to ten levels after a change, best price first.
 
     The time fields are those of ``StreamTrade``. A book has a ``timestamp`` only for
-    US shares at Meritz.
+    US shares at Meritz. ``scope_description`` says when the broker combined KRX and NXT.
     """
 
     symbol: str
@@ -60,6 +63,7 @@ class StreamBook:
     timestamp: int | None
     received_at: int
     delayed: bool | None = None
+    scope_description: str | None = None
 
     def __post_init__(self) -> None:
         _validate_side("bids", self.bids)

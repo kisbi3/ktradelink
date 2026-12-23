@@ -35,7 +35,8 @@ Details moved from the front page on 2026-12-22.
 > [order lookups and US minute bars](../decisions/0047-meritz-order-lookups-and-us-minutes.md). KRX and US
 > orders at Kiwoom have been checked with one share on the paper server. At Meritz, [two US orders](../brokers/meritz-orders-2026-12-24.md)
 > of one share were accepted and cancelled. Its KRX orders are tested with mocked HTTPS only. No live order has been sent to Kiwoom.
-> [`stream`](../decisions/0051-real-time-quotes.md) receives real-time trades and books at Kiwoom and Meritz.
+> [`stream`](../decisions/0051-real-time-quotes.md) receives real-time trades and books at Kiwoom and Meritz,
+> since [ADR 0055](../decisions/0055-real-time-market-choice.md) also of NXT and both Korean markets combined.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the
 > [six-broker simulator](../usage/simulator.md) without keys.

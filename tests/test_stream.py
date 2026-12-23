@@ -170,7 +170,7 @@ def test_meritz_registers_one_feed_at_a_time():
                 "body": {"tr_cd": kind, "tr_key": "NY@BRKb"}}) for kind in kinds]
     assert [name for name, _, _ in requests(plan_stream("meritz", "live", KRX, BOTH), TOKEN)] == [
         "ohhts_stck_cntg", "ohhts_stck_aspr"]
-    assert [subscriptions("meritz", us, BOTH) for us in (False, True)] == [2, 4]
+    assert [subscriptions("meritz", venue, BOTH) for venue in ("KRX", "US", "NYSE")] == [2, 4, 4]
 
 
 def test_meritz_waits_for_each_answer_before_the_next_request(monkeypatch):
@@ -192,7 +192,7 @@ def test_kiwoom_trades_and_books(monkeypatch):
         trade, book, bought = (events.read(2) for _ in range(3))
         assert events.last_received_at == bought.received_at and events.ignored == 0
     assert trade == StreamTrade("005930", "KRX", "kiwoom", Decimal(181300), 3, 15580951, "sell", None,
-                                "17:20:24", None, trade.received_at)
+                                "17:20:24", None, trade.received_at, executed_on="KRX")
     assert (bought.side, bought.volume, bought.currency) == ("buy", 7, "KRW")
     assert type(book) is StreamBook and (book.time, book.timestamp) == ("17:20:24", None)
     assert len(book.bids) == len(book.asks) == 10
@@ -214,7 +214,7 @@ def test_meritz_trades_and_books(monkeypatch):
         trade, book = events.read(2), events.read(2)
     # The documented meaning of the code was contradicted, so it is passed on without a name.
     assert trade == StreamTrade("005930", "KRX", "meritz", Decimal(181100), 10, 99, None, "1", "17:23:00", None,
-                                trade.received_at)
+                                trade.received_at, executed_on="KRX")
     assert book.bids[0] == OrderBookLevel(Decimal(100), 2) and book.asks[0] == OrderBookLevel(Decimal(101), 1)
 
 
@@ -969,7 +969,7 @@ def test_a_failed_opening_frees_the_place(monkeypatch):
     (["005930"], {"channels": ("orders",)}, "invalid_stream_options"),
     (["005930"], {"channels": ["trades"]}, "invalid_stream_options"),
     (["005930"], {"buffer": 0}, "invalid_stream_options"), (["005930"], {"buffer": True}, "invalid_stream_options"),
-    (["005930"], {"venue": "NXT"}, "venue_not_supported"), (["KO"], {}, "symbol_must_be_six_uppercase_alphanumerics"),
+    (["005930"], {"venue": "SOR"}, "venue_not_supported"), (["KO"], {}, "symbol_must_be_six_uppercase_alphanumerics"),
     (["ko"], {"venue": "US"}, "invalid_us_symbol"),
     ([f"{n:06}" for n in range(51)], {}, "too_many_stream_subscriptions")])
 def test_a_wrong_selection_is_refused_before_anything_is_sent(symbols, options, reason, monkeypatch):
