@@ -32,6 +32,7 @@ from ktradelink.models import (
     Position,
     TickCandle,
     Ticker,
+    Trade,
 )
 
 __all__ = ["AsyncBrokerEngine"]
@@ -345,6 +346,11 @@ class AsyncBrokerEngine:
         return await self._read(partial(
             self._engine.fetch_tick_ohlcv, broker, symbol, ticks, limit=limit, venue=venue,
         ))
+
+    async def fetch_trades(self, broker: str, symbol: str, *, limit: int | None = None,
+                           venue: str = "KRX") -> tuple[Trade, ...]:
+        return await self._read(partial(
+            self._engine.fetch_trades, broker, symbol, limit=limit, venue=venue))
 
     async def fetch_open_orders(
         self, broker: str, symbol: str | None = None, *, venue: str = "KRX",

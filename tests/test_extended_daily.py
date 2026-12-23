@@ -208,7 +208,7 @@ def test_other_requests_stay_krx_only(venue, monkeypatch):
     for make in (kiwoom, meritz):
         with pytest.raises(kt.UnsupportedCapability, match="venue_not_supported"):
             make().fetch_ohlcv("005930", venue=venue, **query)
-        for call in ("fetch_ticker", "fetch_order_book", "fetch_minute_ohlcv"):
+        for call in ("fetch_ticker", "fetch_order_book"):
             with pytest.raises(kt.UnsupportedCapability):
                 getattr(make(), call)("005930", venue=venue)
         for symbol in ("005930_NX", "005930_AL"):

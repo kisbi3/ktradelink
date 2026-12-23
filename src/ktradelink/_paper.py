@@ -23,7 +23,7 @@ _CANDIDATES = {
     "kis": ("https://openapivts.koreainvestment.com:29443", ("fetch_ticker", "fetch_order_book")),
     "kiwoom": ("https://mockapi.kiwoom.com", (
         "fetch_ticker", "fetch_order_book", "fetch_ohlcv", "fetch_balance", "fetch_positions",
-        "fetch_minute_ohlcv", "fetch_tick_ohlcv", "load_markets", "fetch_open_orders", "fetch_fills",
+        "fetch_minute_ohlcv", "fetch_tick_ohlcv", "fetch_trades", "load_markets", "fetch_open_orders", "fetch_fills",
         "create_order", "amend_order", "cancel_order",
     )),
 }
@@ -55,8 +55,8 @@ def paper_profile(broker: str, method: str = "fetch_ticker") -> PaperProfile:
         raise QuotePlanUnavailable("Unknown broker")
     if type(method) is not str or method not in (
         "fetch_ticker", "fetch_order_book", "fetch_ohlcv", "load_markets",
-        "fetch_balance", "fetch_positions", "fetch_minute_ohlcv", "fetch_tick_ohlcv", "fetch_open_orders",
-        "fetch_fills", "create_order", "amend_order", "cancel_order",
+        "fetch_balance", "fetch_positions", "fetch_minute_ohlcv", "fetch_tick_ohlcv", "fetch_trades",
+        "fetch_open_orders", "fetch_fills", "create_order", "amend_order", "cancel_order",
     ):
         raise QuotePlanUnavailable("Unknown method")
     if broker in _BLOCKERS:

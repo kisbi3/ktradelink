@@ -256,7 +256,7 @@ class WireRequest:
                     canonical = plan_bars(
                         self.source.broker, self.source.environment, self.source.unit,
                         self.source.symbol, self.source.size, until_date=self.source.until_date,
-                        limit=self.source.limit,
+                        limit=self.source.limit, venue=self.source.venue,
                     )
                 elif type(self.source) is UsPlan:
                     canonical = plan_us(

@@ -20,18 +20,13 @@ from ktradelink._account import (
 )
 from ktradelink._daily_history import DailyContinuation, daily_bounds
 from ktradelink._krx_calendar import required_dates
+from ktradelink._krx_markets import KRX_MARKETS, kiwoom_rows, sent_code
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Candle
 from ktradelink.models.candle import _session_anchor
 
 _DATE = re.compile("[0-9]{8}")
-# How each broker names the market: a suffix of the code at Kiwoom, a parameter at Meritz.
-DAILY_VENUES = {
-    "KRX": {"kiwoom": "", "meritz": "J"},
-    "NXT": {"kiwoom": "_NX", "meritz": "NJ"},
-    "BROKER_COMPOSITE": {"kiwoom": "_AL", "meritz": "TJ"},
-}
 COMPOSITE_SCOPE = "KRX and NXT daily bars combined by the broker"
 
 
@@ -56,8 +51,7 @@ class ExtendedDailyPlan:
 
     @property
     def sent_symbol(self) -> str:
-        """The code as Kiwoom receives it and repeats it in its answer."""
-        return self.symbol + (DAILY_VENUES[self.venue]["kiwoom"] if self.broker == "kiwoom" else "")
+        return sent_code(self.broker, self.symbol, self.venue)
 
     @property
     def scope(self) -> str | None:
@@ -70,7 +64,7 @@ def plan_extended_daily(
 ) -> ExtendedDailyPlan | None:
     """Return None when a valid interval contains no label requiring a bar."""
     if (type(broker) is not str or broker not in ("kiwoom", "meritz") or type(venue) is not str
-            or venue not in DAILY_VENUES or type(environment) is not str):
+            or venue not in KRX_MARKETS or type(environment) is not str):
         raise QuotePlanUnavailable("Extended daily route unavailable")
     origin = _origin(broker, environment)
     code = _checked_symbol(broker, symbol)
@@ -89,13 +83,13 @@ def plan_extended_daily(
         # Without exch_use_yn, prices are those of the regular session and the volume is not.
         return ExtendedDailyPlan(
             *common, "GET", "/market/v1/candles/days",
-            (("mrkt_div_code", DAILY_VENUES[venue]["meritz"]), ("exch_use_yn", "N"), ("iscd", code), ("mod_stpr_cls_code", "0"),
-             ("from", start), ("to", end)), (), None, venue)
+            (("mrkt_div_code", KRX_MARKETS[venue]["meritz"]), ("exch_use_yn", "N"), ("iscd", code),
+             ("mod_stpr_cls_code", "0"), ("from", start), ("to", end)), (), None, venue)
     return ExtendedDailyPlan(
         *common, "POST", "/api/dostk/chart", (),
         (("content-type", "application/json;charset=UTF-8"), ("api-id", "ka10081"),
          ("cont-yn", "N"), ("next-key", "")),
-        json.dumps({"stk_cd": code + DAILY_VENUES[venue]["kiwoom"], "base_dt": end, "upd_stkpc_tp": "1"},
+        json.dumps({"stk_cd": sent_code(broker, code, venue), "base_dt": end, "upd_stkpc_tp": "1"},
                    separators=(",", ":")), venue)
 
 
@@ -143,9 +137,8 @@ def decode_extended_daily(plan: ExtendedDailyPlan, text: str) -> tuple[Candle, .
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
-    rows = _rows(root, _FIELDS[plan.broker][0])
-    if plan.broker == "kiwoom" and len(rows) == 1 and rows[0] and all(value == "" for value in rows[0].values()):
-        rows = []  # Kiwoom's answer when it has no bar, as for a share that is not on NXT.
+    # Kiwoom has no bar for a share that is not on NXT. Meritz refuses it.
+    rows = (kiwoom_rows if plan.broker == "kiwoom" else _rows)(root, _FIELDS[plan.broker][0])
     return tuple(sorted((_bar(plan, row) for row in rows),
                         key=lambda bar: bar.timestamp))
 

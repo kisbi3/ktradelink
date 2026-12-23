@@ -26,13 +26,22 @@ from ktradelink._account import (
     _rows,
     _whole,
 )
-from ktradelink._bars import UNITS, check_bars, decode_bars
+from ktradelink._bars import SIZES, UNITS, check_bars, decode_bars
 from ktradelink._daily_history import DailyContinuation, daily_bounds
 from ktradelink._extended_daily import extended_continuation
 from ktradelink._request_plan import QuotePlanUnavailable, _origin
+from ktradelink._trades import decode_trades
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState, IncompleteMarketData, ResponseSchemaError
-from ktradelink.models import Candle, MinuteCandle, OrderBook, OrderBookLevel, TickCandle, Ticker
+from ktradelink.models import (
+    Candle,
+    MinuteCandle,
+    OrderBook,
+    OrderBookLevel,
+    TickCandle,
+    Ticker,
+    Trade,
+)
 from ktradelink.models._validation import US_VENUES
 from ktradelink.models.candle import _session_anchor
 
@@ -50,7 +59,7 @@ _MERITZ_ROUTES = {
     "fetch_order_book": "/market/v1/overseas/orderbook",
     "fetch_ohlcv": "/market/v1/overseas/candles/days",
     "fetch_minute_ohlcv": "/market/v1/overseas/candles/minutes",
-    "fetch_tick_ohlcv": "/market/v1/overseas/trades/ticks",
+    "fetch_trades": "/market/v1/overseas/trades/ticks",
     FIND_VENUE: "/market/v1/overseas/prices",
 }
 _ROUTES = {
@@ -59,6 +68,7 @@ _ROUTES = {
     "fetch_ohlcv": ("usa06012", "/api/us/chart"),
     "fetch_minute_ohlcv": ("usa06011", "/api/us/chart"),
     "fetch_tick_ohlcv": ("usa06010", "/api/us/chart"),
+    "fetch_trades": ("usa20150", "/api/us/mrkcond"),
     FIND_VENUE: ("usa10098", "/api/us/stkinfo"),
 }
 _TICKER_FIELDS = {  # last, open, high, low, previous close, volume, currency
@@ -103,7 +113,7 @@ def is_us_symbol(symbol: object) -> bool:
 
 def us_documented(broker: str, environment: str, quote_method: str) -> bool:
     if quote_method in UNITS:
-        return broker in ("kiwoom", "meritz")
+        return (broker, UNITS[quote_method]) in SIZES
     return _us_sources.documented(broker, environment, quote_method)
 
 
@@ -161,7 +171,7 @@ class UsPlan:
     json_body: str | None
     method: str = "POST"
     query: tuple[tuple[str, str], ...] = ()
-    size: int | None = None  # Minutes or trades of one bar.
+    size: int | None = None  # Minutes or trades of one bar. A trade list has none.
     until_date: str | None = None
 
 
@@ -171,7 +181,7 @@ def plan_us(
     size: int | None = None, until_date: str | None = None,
 ) -> UsPlan | None:
     """Return None when a valid daily interval contains no New York midnight."""
-    if (broker not in _EXCHANGES or quote_method not in _MERITZ_ROUTES or not is_us_symbol(symbol)
+    if (broker not in _EXCHANGES or quote_method not in _ROUTES or not is_us_symbol(symbol)
             or venue not in ({ANY_US} if quote_method == FIND_VENUE and broker in ("kiwoom", "toss")
                              else _EXCHANGES[broker])
             or not us_documented(broker, environment, quote_method)):
@@ -191,7 +201,7 @@ def plan_us(
                                 or not 1 <= limit <= BOOK_DEPTH):
         raise QuotePlanUnavailable("Invalid US book limit")
     if unit is None and (size is not None or until_date is not None):
-        raise QuotePlanUnavailable("Only minute and tick bars take a size and an end date")
+        raise QuotePlanUnavailable("Only minute and tick bars take a size")
     common = (broker, environment, quote_method, symbol, venue, limit, since_ms, until_ms,
               first, last, _origin(broker, environment))
     if broker == "meritz":
@@ -222,7 +232,8 @@ def plan_us(
     if unit is not None:
         if end is not None:
             body["strt_dt"] = end  # As above, the newest day of the page.
-        body |= {"tic_scope": str(size), "upd_stkpc_tp": "1", "exrt_appl_tp": "0"}
+        if size is not None:
+            body |= {"tic_scope": str(size), "upd_stkpc_tp": "1", "exrt_appl_tp": "0"}
     return UsPlan(
         *common, path,
         (("content-type", "application/json;charset=UTF-8"), ("api-id", api_id),
@@ -401,7 +412,7 @@ def _venue(plan: UsPlan, root: dict) -> str:
 def decode_us(
     plan: UsPlan, text: str,
 ) -> (Ticker | OrderBook | tuple[Candle, ...] | tuple[MinuteCandle, ...]
-      | tuple[TickCandle, ...] | str):
+      | tuple[TickCandle, ...] | tuple[Trade, ...] | str):
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
@@ -412,12 +423,14 @@ def decode_us(
         root = _us_sources.unwrap(plan.broker, plan.quote_method, plan.symbol, plan.venue, root)
     elif plan.quote_method == FIND_VENUE:
         return _venue(plan, root)
-    if plan.quote_method in UNITS and plan.size is not None:
+    if plan.quote_method in UNITS:
         if plan.broker == "kiwoom":
             # The specification lists no symbol here. If one comes, it must be the asked one.
             for field, asked in (("stk_cd", plan.symbol), ("stex_tp", _EXCHANGES["kiwoom"][plan.venue])):
                 if root.get(field) not in (None, "", asked):
                     raise ValueError(f"{field}: SymbolMismatch")
+        if plan.size is None:
+            return decode_trades(plan.broker, plan.symbol, plan.venue, root, us=True, limit=plan.limit)
         return decode_bars(plan.broker, plan.symbol, plan.venue, UNITS[plan.quote_method],
                            plan.size, root, until_date=plan.until_date, limit=plan.limit)
     if plan.quote_method == "fetch_ohlcv":

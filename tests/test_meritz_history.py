@@ -214,7 +214,7 @@ def test_only_bars_take_a_size_and_they_need_one():
     for broker, method, options in (("meritz", "fetch_ticker", {"size": 1}),
                                     ("kiwoom", "fetch_ticker", {"until_date": "2026-12-22"}),
                                     ("kiwoom", "fetch_minute_ohlcv", {}),
-                                    ("meritz", "fetch_tick_ohlcv", {})):
+                                    ("meritz", "fetch_tick_ohlcv", {"size": 1}), ("meritz", "fetch_trades", {"size": 1})):
         with pytest.raises(ValueError):
             plan_us(broker, "live", method, "KO", "NYSE", **options)
 
