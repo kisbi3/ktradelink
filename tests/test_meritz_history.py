@@ -28,6 +28,7 @@ KRX = {"oder_no": 1234567, "orgl_oder_no": 0, "iscd": "A005930", "kor_issu_abwr_
        "rctf_cncl_cls_code": "1", "oder_cls_code": "01"}
 USA = {"oder_date": "20261222", "oder_no": 7654321, "orgl_oder_no": 7654320, "iscd": "ZZZQ.OQ",
        "ovrs_stck_mrkt_tr_cls_code": "01", "iscd_name": "가상전자", "ovrs_stck_symb_iscd": "ZZZQ",
+       "ovrs_exch_vndr_idno": "0537",
        "seln_byov_clcd": "1", "aspr_type_code": "2", "odqt": 3, "ovrs_stck_oder_prc": "93.2500",
        "cntg_qty": 1, "cntg_crnc_prc": "93.3000", "ncnt_qty": 2, "oder_rctf_cncl_cls_code": "1",
        "oder_exec_ymdh": "2026-12-22 23:41:05", "ovrs_stck_oder_stat_cls_code": "0", "oder_cfee": "0.0700"}
@@ -76,7 +77,7 @@ def test_us_orders_and_fills(monkeypatch):
         (order,), (fill,) = session.fetch_open_orders(venue="US"), session.fetch_fills(venue="US")
     assert order == OpenOrder("meritz", "live", "7654321", "7654320", "ZZZQ.OQ", "ZZZQ", "가상전자", "sell",
                               "매도정정", "지정가", "정상", 3, 2, Decimal("93.25"), "23:41:05", currency="USD",
-                              date="20261222")
+                              date="20261222", venue="NASDAQ")
     assert fill == Fill("meritz", "live", "7654321", "7654320", "ZZZQ.OQ", "ZZZQ", "가상전자", "sell", "매도정정",
                         "지정가", "정상", Decimal("93.3"), 1, 3, 2, Decimal("0.07"), None, "23:41:05",
                         currency="USD")
@@ -178,6 +179,8 @@ def test_minute_bars_find_the_exchange(monkeypatch):
 @pytest.mark.parametrize("rows,detail", [
     ([], "data: NoBars"), (None, "data: MissingField"), ([BAR, BAR], "korea_hour: DuplicateDate"),
     ([{**BAR, "korea_hour": "250000"}], "korea_hour: InvalidTimestamp"),
+    ([{**BAR, "korea_date": "2026122", "korea_hour": "3000500"}], "korea_hour: InvalidTimestamp"),
+    ([{**BAR, "korea_date": "202612230", "korea_hour": "00500"}], "korea_hour: InvalidTimestamp"),
     ([{**BAR, "korea_date": "2026-1223"}], "korea_hour: InvalidTimestamp"),
     ([{**BAR, "korea_date": None}], "korea_date: MissingField"),
     ([{**BAR, "prpr": "0.0000"}], "prpr: ZeroPrice"),
@@ -248,3 +251,12 @@ def test_both_engines_pass_the_calls_on(monkeypatch):
                     await engine.fetch_minute_ohlcv("meritz", "KO", venue="NYSE"))
     orders, bars = asyncio.run(run())
     assert (orders[0].remaining, len(bars)) == (2, 1)
+
+
+def test_never_more_than_the_newest_forty_minute_bars(monkeypatch):
+    page = [{**BAR, "korea_hour": f"00{minute:02}00"} for minute in range(41)]
+    replies(monkeypatch, answer(page), answer(page))
+    with client(allow_account=False) as session:
+        bars = session.fetch_minute_ohlcv("KO", 1, venue="NYSE")
+        assert session.fetch_minute_ohlcv("KO", 1, venue="NYSE", limit=40) == bars
+    assert len(bars) == 40 and bars[0].timestamp == at(23, 0, 0) and bars[-1].timestamp == at(23, 0, 39)

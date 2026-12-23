@@ -11,9 +11,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, cast
 
 from ktradelink._daily_history import DailyContinuation
+from ktradelink._order import MAX_AMOUNT, MERITZ_VENDORS, is_order_day
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Balance, Fill, OpenOrder, Position
@@ -60,6 +61,9 @@ _MERITZ_STATES = {
     "KRX": {"0": "미접수", "1": "접수", "2": "확인", "3": "거부"},
     "US": {"0": "정상", "1": "거부", "2": "자동거부", "3": "자동취소(체결후)", "4": "미접수"},
 }
+_MERITZ_VENUES = {code: venue for venue, code in MERITZ_VENDORS.items()}
+# Refused, refused automatically, cancelled automatically: nothing is left to change.
+_MERITZ_ENDED = frozenset(_MERITZ_STATES["US"][code] for code in "123")
 _DAY = re.compile("[0-9]{8}")
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
@@ -301,6 +305,35 @@ def _meritz_identity(plan: AccountPlan, row: dict) -> tuple[
             None if status is None else _MERITZ_STATES[plan.venue].get(status, status))
 
 
+def _names_listing(code: str, symbol: str) -> bool:
+    """Whether ``PLTR.OQ`` is ``PLTR`` with an exchange suffix. ``BRK.B`` may also be ``BRKb.N``."""
+    base, dot, suffix = code.rpartition(".")
+    stem, share, letter = symbol.rpartition(".")
+    names = (symbol, stem + letter.lower()) if share and len(letter) == 1 else (symbol,)
+    return bool(dot and suffix) and base in names
+
+
+def us_order_to_change(orders: tuple[OpenOrder, ...], order_id: str, symbol: str,
+                       venue: str) -> tuple[int, str] | None:
+    """Shares left and date of the one listed order that a Meritz US change may name.
+
+    The change itself carries neither symbol nor exchange, so a row that contradicts
+    the caller or itself gives ``None``. ``venue`` is an exchange or ``"US"``.
+    """
+    rows = [row for row in orders if row.order_id == order_id]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if (row.symbol != symbol or not _names_listing(row.broker_symbol, symbol)
+            or venue not in ("US", row.venue)
+            or row.status in _MERITZ_ENDED or (row.side_label or "").endswith("취소")
+            or not 0 < row.remaining <= MAX_AMOUNT
+            or row.quantity is not None and row.remaining > row.quantity
+            or not is_order_day(row.date)):
+        return None
+    return row.remaining, cast(str, row.date)
+
+
 def _meritz_orders(plan: AccountPlan, root: dict) -> tuple[OpenOrder, ...] | tuple[Fill, ...]:
     if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
         return ()
@@ -322,7 +355,9 @@ def _meritz_orders(plan: AccountPlan, root: dict) -> tuple[OpenOrder, ...] | tup
             orders.append(OpenOrder(
                 *_meritz_identity(plan, row), quantity=_meritz_whole(row, "odqt"), remaining=left,
                 price=_meritz_number(row, asked), time=time, currency=currency,
-                date=None if domestic else _text(row, "oder_date")))
+                date=None if domestic else _text(row, "oder_date"),
+                venue=None if domestic else _MERITZ_VENUES.get(
+                    _text(row, "ovrs_exch_vndr_idno") or "")))
             continue
         quantity, price = _meritz_whole(row, filled), _meritz_number(row, paid)
         if quantity is None or price is None:

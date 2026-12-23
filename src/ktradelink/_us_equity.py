@@ -89,7 +89,7 @@ _SERIES = re.compile("([A-Z]+)(?:[.]([A-Z])|-([A-Z]?))")
 _PLAIN = re.compile("[A-Z]+")
 _KIS_CLASS = re.compile("[A-Z]+[.][A-Z]+")
 _DATE = re.compile("[0-9]{8}")
-_TIME = re.compile("[0-9]{14}")
+_HOUR = re.compile("[0-9]{6}")
 _SEOUL = timezone(timedelta(hours=9))
 US_MINUTES = (1, 3, 5, 10, 15, 30, 60)  # 45 gave two bars with one label.
 MINUTE_PAGE = 40  # Published page size at Meritz.
@@ -377,10 +377,10 @@ def _minute_bars(plan: UsPlan, root: dict) -> tuple[MinuteCandle, ...]:
     assert plan.minutes is not None
     bars = []
     for row in _rows(root, "data"):
-        text, start = _need_text(row, "korea_date") + _need_text(row, "korea_hour"), None
-        if _TIME.fullmatch(text):
+        day, hour, start = _need_text(row, "korea_date"), _need_text(row, "korea_hour"), None
+        if _DATE.fullmatch(day) and _HOUR.fullmatch(hour):
             try:
-                start = (datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=_SEOUL)
+                start = (datetime.strptime(day + hour, "%Y%m%d%H%M%S").replace(tzinfo=_SEOUL)
                          - timedelta(minutes=plan.minutes))
             except (ValueError, OverflowError):
                 pass
@@ -398,7 +398,7 @@ def _minute_bars(plan: UsPlan, root: dict) -> tuple[MinuteCandle, ...]:
     bars.sort(key=lambda bar: bar.timestamp)
     if any(a.timestamp == b.timestamp for a, b in zip(bars, bars[1:], strict=False)):
         raise ValueError("korea_hour: DuplicateDate")
-    return tuple(bars if plan.limit is None else bars[-plan.limit:])
+    return tuple(bars[-(plan.limit or MINUTE_PAGE):])
 
 
 def _venue(plan: UsPlan, root: dict) -> str:

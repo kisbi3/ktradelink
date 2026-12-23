@@ -31,6 +31,7 @@ from ktradelink._account import (
     decode_account,
     meritz_account_continuation,
     plan_account,
+    us_order_to_change,
 )
 from ktradelink._credential_runtime import (
     CredentialError,
@@ -63,7 +64,6 @@ from ktradelink._meritz_daily import (
 from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
-    ORDER_DAY,
     OrderLimits,
     OrderNotAccepted,
     OrderPlan,
@@ -1227,7 +1227,7 @@ class BrokerClient:
             failure: RequestFailure | None = None
             try:
                 if change:
-                    quantity, day = self._open_us_order(cast(str, order_id), sent, end)
+                    quantity, day = self._open_us_order(cast(str, order_id), sent, venue, end)
                     looked_up = True
                 else:
                     sent, exchange, looked_up = self._us_listing(sent, end)
@@ -1247,20 +1247,19 @@ class BrokerClient:
             self._wait_turn(plan, end)
         return plan
 
-    def _open_us_order(self, order_id: str, symbol: str, end: int | None) -> tuple[int, str]:
+    def _open_us_order(self, order_id: str, symbol: str, venue: str,
+                       end: int | None) -> tuple[int, str]:
         """Shares left and order date, which Meritz wants with every change of a US order.
 
-        Meritz takes no symbol there, so the caller's symbol is compared here.
+        Meritz takes no symbol or exchange there, so both are compared here.
         """
         plan = self._account_plan("fetch_open_orders", venue=ANY_US)
         self._ensure_token(plan, end)
-        rows = [row for row in cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end))
-                if row.order_id == order_id]
-        day = rows[0].date if len(rows) == 1 else None
-        if (day is None or not ORDER_DAY.fullmatch(day) or rows[0].symbol != symbol
-                or not 0 < rows[0].remaining <= MAX_AMOUNT):
+        found = us_order_to_change(cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end)),
+                                   order_id, symbol, venue)
+        if found is None:
             raise InvalidParameter("order_not_in_open_list", stage="order")
-        return rows[0].remaining, day
+        return found
 
     def _send_order(self, method: str, action: str, symbol: object, quantity: object,
                     price: object, order_type: str | None, order_id: object,

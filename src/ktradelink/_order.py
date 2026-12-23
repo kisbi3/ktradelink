@@ -8,6 +8,7 @@ Plans and receipts only. The public client owns the send and its outcome.
 import json
 import re
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from typing import Literal, cast
@@ -29,10 +30,11 @@ US_ORDER_ID = re.compile(r"(?!0+\Z)[0-9]{9}")
 _US_CODE = re.compile(r"[A-Z][A-Za-z0-9._/-]{0,11}")
 assert US_EXCHANGES.keys() == US_VENUES
 MERITZ_ORDER_ID = re.compile("[1-9][0-9]{0,10}")
+MERITZ_VENDORS = {"NASDAQ": "0537", "NYSE": "0321", "AMEX": "0066"}
 _MERITZ_LEAVES = {"buy": "buy", "sell": "sell", "amend": "modify", "cancel": "cancel"}
-_MERITZ_VENDORS = {"NASDAQ": "0537", "NYSE": "0321", "AMEX": "0066"}
-ORDER_DAY = re.compile("20[0-9]{6}")
-_WARNING = re.compile("[1-9a-h]")
+_ORDER_DAY = re.compile("20[0-9]{6}")
+# Published separately for each market. Any other value proves nothing.
+_KRX_WARNING, _US_WARNING = re.compile("[1-9a-h]"), re.compile("[1-3]")
 
 
 class OrderNotAccepted(Exception):
@@ -62,6 +64,17 @@ class OrderPlan:
 def order_id_known(broker: str, venue: str, order_id: object) -> bool:
     form = MERITZ_ORDER_ID if broker == "meritz" else ORDER_ID if venue == "KRX" else US_ORDER_ID
     return type(order_id) is str and form.fullmatch(order_id) is not None
+
+
+def is_order_day(day: object) -> bool:
+    """A real calendar date as ``YYYYMMDD``."""
+    if type(day) is not str or not _ORDER_DAY.fullmatch(day):
+        return False
+    try:
+        date(int(day[:4]), int(day[4:6]), int(day[6:]))
+    except ValueError:
+        return False
+    return True
 
 
 def whole_won(price: object) -> int | None:
@@ -178,7 +191,7 @@ def _plan_meritz_order(
 ) -> OrderPlan:
     """Limit orders only. ``warn_cnfr_yn`` is always N: a warning is never confirmed here."""
     new, domestic = action in ("buy", "sell"), venue == "KRX"
-    if environment != "live" or not (domestic or venue in _MERITZ_VENDORS or venue == "US" and not new):
+    if environment != "live" or not (domestic or venue in MERITZ_VENDORS or venue == "US" and not new):
         raise QuotePlanUnavailable("order route not enabled")
     if order_type != ("limit" if new else None):
         raise QuotePlanUnavailable("invalid order type")
@@ -189,7 +202,7 @@ def _plan_meritz_order(
         raise QuotePlanUnavailable("invalid order quantity")
     if (order_id is not None) if new else not order_id_known("meritz", venue, order_id):
         raise QuotePlanUnavailable("invalid order number")
-    if (day is not None) if new or domestic else type(day) is not str or not ORDER_DAY.fullmatch(day):
+    if (day is not None) if new or domestic else not is_order_day(day):
         raise QuotePlanUnavailable("invalid order date")
     number = int(order_id) if order_id is not None else 0
     body: dict[str, object]
@@ -214,7 +227,7 @@ def _plan_meritz_order(
         text = dollars(price)
         if (price is not None) if action == "cancel" else text is None:
             raise QuotePlanUnavailable("invalid order price")
-        body = ({"ovrs_stck_symb_iscd": symbol, "ovrs_exch_vndr_idno": _MERITZ_VENDORS[venue]} if new
+        body = ({"ovrs_stck_symb_iscd": symbol, "ovrs_exch_vndr_idno": MERITZ_VENDORS[venue]} if new
                 else {"oder_date": day, "orgl_oder_no": number})
         body |= {"oder_cls_code": "01", "odqt": quantity}
         if text is not None:
@@ -283,7 +296,8 @@ def _meritz_receipt(plan: OrderPlan, root: dict) -> OrderReceipt:
         raise ValueError("data: MissingField")
     number, warning = data.get("oder_no"), data.get("warn_cls_code")
     if warning != "0":
-        if (type(warning) is str and _WARNING.fullmatch(warning)
+        published = _KRX_WARNING if plan.venue == "KRX" else _US_WARNING
+        if (type(warning) is str and published.fullmatch(warning)
                 and number in (None, 0, "") and type(number) is not bool):
             raise OrderNotAccepted(f"warn_cls_code: {warning}")
         raise ValueError("warn_cls_code: UnclearWarning")

@@ -31,17 +31,24 @@ publisher's `open-api-mcp`.
 - **Limit orders only**, for whole shares, on `KRX` (`exch_kind_code` 01) and US exchanges. Market, stop, credit and
   reserved orders, NXT and SOR stay closed. US prices have at most four decimals.
 - **A warning is never confirmed.** `warn_cnfr_yn` is always `N`. A held order raises `BrokerRejected` with
-  `order_held_by_warning` and the code. A warning together with an order number is unclear.
+  `order_held_by_warning` and the code. Only the codes published for that market count, so 4 to 9 and a to h are unclear
+  for a US order. A warning together with an order number is unclear too.
 - **Everything else is `OrderOutcomeUnknown`**, including every HTTP error. The publisher sends timeouts and refusals
   alike as HTTP 500, so the status cannot prove that nothing was accepted. `detail` keeps the short broker code.
 - **KRX changes.** A given share count is sent as a partial change, so nothing beyond it is touched. `cancel_order`
   without a count cancels the whole order.
-- **US changes** first read today's open US orders. The order must be listed once, with the caller's symbol. Its date and
-  remaining shares are sent, and both must be in the form an order takes. Otherwise nothing is written and the error is
-  `order_not_in_open_list`.
+- **US changes** first read today's open US orders, because the change itself names neither symbol nor exchange. The
+  order's date and remaining shares are sent. Nothing is written and the error is `order_not_in_open_list` unless
+  - the order number is listed exactly once;
+  - `ovrs_stck_symb_iscd` is the caller's symbol, and `iscd` is that symbol with an exchange suffix (`PLTR.OQ`). For
+    `BRK.B` both `BRK.B.N` and `BRKb.N` are taken, because the publisher shows no example;
+  - `ovrs_exch_vndr_idno` is the caller's exchange, unless the caller said `"US"`;
+  - the status is not `1` refused, `2` refused automatically or `3` cancelled automatically, and the row is not itself a
+    cancellation;
+  - the remaining count is positive and not above the ordered count, and the date exists in the calendar.
 - **`venue="US"`** accepts an exchange only if the answer repeats the symbol with a positive price. A name without a
   usable price stops the call before the order.
-- `OpenOrder.date` is new and set only for US orders at Meritz.
+- `OpenOrder.date` and `OpenOrder.venue` are new and set only for US orders at Meritz.
 - The transport rebuilds each request and compares it before writing.
 
 ## Limits
@@ -51,5 +58,7 @@ publisher's `open-api-mcp`.
 - Only the optional caps of [ADR 0049](0049-order-limits.md) limit one order. Loss and the number of orders are not
   limited, and the price is not compared with the market.
 - A price far from the market can still fill, or be refused outside the daily price limit.
+- An open order whose status is missing or not published can still be changed. So can one whose separate
+  `rctf_cncl_cls_code` says `3`: that field is not read.
 - Not known: whether a partial change by the full remaining count behaves like a whole one, how long the open US list
   keeps an order, and whether the table (text) or the example (number) is right for US prices. Text is sent.

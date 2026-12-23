@@ -33,8 +33,8 @@ SHA-256 `e973a21b287178a8d35aa2e45294a72c0575869050b45668edbf7f32ba32b6df`.
 
 ## Decision: US minute bars
 
-- **1, 3, 5, 10, 15, 30 and 60 minutes**, at most the newest 40 bars, which is one page. `until_date` is refused: the
-  route has no such field.
+- **1, 3, 5, 10, 15, 30 and 60 minutes**, at most the newest 40 bars, which is one page. A longer
+  answer is cut to the newest 40. `until_date` is refused: the route has no such field.
 - **`timestamp` is the start of the bar.** The server labels the end, in Korean time. Kiwoom labels the start. The length
   is taken off so that both mean the same. The specification does not say which one the label is; see below.
 - **No 45-minute bars.** The live page had two bars with one label.

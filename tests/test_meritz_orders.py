@@ -11,7 +11,7 @@ import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink._order import plan_order
 from ktradelink.async_engine import AsyncBrokerEngine
-from ktradelink.diagnostics import diagnose
+from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import OrderReceipt
 from tests.test_meritz_client import DEVICE, MESSAGE, TOKEN, credentials
@@ -27,7 +27,7 @@ KRX = "/trading/v1/orders/"
 US = "/trading/v1/overseas/orders/"
 NEW = {"oder_cls_code": "01", "oder_cond_cls_code": "0", "orgl_oder_no": 0, "whol_rctf_cncl_yn": "N",
        "warn_cnfr_yn": "N", "exch_kind_code": "01"}
-OPEN = {**USA, "oder_no": 1234567, "ovrs_stck_symb_iscd": "KO"}
+OPEN = {**USA, "oder_no": 1234567, "iscd": "KO.N", "ovrs_stck_symb_iscd": "KO", "ovrs_exch_vndr_idno": "0321"}
 ORDERS = {
     "buy": (("create_order", "005930", "buy", 1), BUY, KRX + "buy",
             {"iscd": "A005930", "oder_unpr": 50000, "odqt": 1, **NEW}),
@@ -101,26 +101,17 @@ def test_a_us_change_takes_count_and_date_from_the_open_list(method, options, le
     [], [{**OPEN, "oder_no": 5}], [OPEN, OPEN], [{**OPEN, "ovrs_stck_symb_iscd": "AAPL"}],
     [{**OPEN, "ncnt_qty": 0}], [{**OPEN, "ncnt_qty": 10**12}], [{**OPEN, "oder_date": ""}],
     [{**OPEN, "oder_date": "2026-12-22"}], [{**OPEN, "oder_date": "19991222"}],
+    [{**OPEN, "oder_date": "20260230"}], [{**OPEN, "oder_date": "20261301"}],
+    [{**OPEN, "odqt": 3, "ncnt_qty": 4}], [{**OPEN, "odqt": 0}],
+    [{**OPEN, "ovrs_stck_oder_stat_cls_code": "1"}], [{**OPEN, "ovrs_stck_oder_stat_cls_code": "2"}],
+    [{**OPEN, "ovrs_stck_oder_stat_cls_code": "3"}], [{**OPEN, "oder_rctf_cncl_cls_code": "2"}],
+    [{**OPEN, "iscd": "PLTR.OQ"}], [{**OPEN, "iscd": "KO"}], [{**OPEN, "iscd": "KO."}],
+    [{**OPEN, "iscd": "KO.B.N"}], [{**OPEN, "iscd": "KOb.N"}],
 ])
 @pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
 def test_a_us_change_of_an_unlisted_order_writes_nothing(rows, engine_type, monkeypatch):
     factory, _ = replies(monkeypatch, answer(rows, "5766"))
-    options = dict(credentials=credentials(), allow_network=True, accept_unverified=True,
-                   allow_account=True, **LIVE)
-
-    async def run():
-        async with AsyncBrokerEngine(environment="live") as engine:
-            engine.add_broker("meritz", **options)
-            await engine.cancel_order("meritz", NO, "KO", venue="US")
-
-    if engine_type is None:
-        error = fails(client(**LIVE).cancel_order, NO, "KO", venue="US")
-    elif engine_type is AsyncBrokerEngine:
-        error = fails(lambda: asyncio.run(run()))
-    else:
-        with BrokerEngine(environment="live") as engine:
-            engine.add_broker("meritz", **options)
-            error = fails(engine.cancel_order, "meritz", NO, "KO", venue="US")
+    error = fails(on_engine, engine_type, "cancel_order", NO, "KO", venue="US")
     assert (type(error), error.reason, error.stage, error.delivery) == (
         kt.InvalidParameter, "order_not_in_open_list", "order", kt.DeliveryState.NOT_SENT)
     assert diagnose(error).code == "order_not_in_open_list"
@@ -145,8 +136,10 @@ def test_us_venue_finds_the_exchange_first(monkeypatch):
     assert receipt.venue == "NYSE"
 
 
-@pytest.mark.parametrize("kind", ["buy", "cancel_all", "us_buy"])
-@pytest.mark.parametrize("code", ["1", "2", "8", "a", "h"])
+@pytest.mark.parametrize("kind,code", [
+    *((kind, code) for kind in ("buy", "cancel_all") for code in "123456789abcdefgh"),
+    *(("us_buy", code) for code in "123"),
+])
 @pytest.mark.parametrize("number", [0, None])
 def test_a_warning_means_not_accepted_and_is_never_confirmed(kind, code, number, monkeypatch):
     factory, (order,) = replies(monkeypatch, accepted(number, code))
@@ -156,6 +149,85 @@ def test_a_warning_means_not_accepted_and_is_never_confirmed(kind, code, number,
     assert (error.stage, error.delivery) == ("order", kt.DeliveryState.RESPONSE_RECEIVED)
     assert MESSAGE not in str(error) and written(order)[1]["warn_cnfr_yn"] == "N"
     assert factory.call_count == 2
+
+
+US_CHANGES = {"amend": ("amend_order", {"price": Decimal("51.5")}), "cancel": ("cancel_order", {})}
+
+
+def on_engine(engine_type, method, *args, **options):
+    """Call one order method on an engine, or on the client for ``None``."""
+    opened = dict(credentials=credentials(), allow_network=True, accept_unverified=True,
+                  allow_account=True, **LIVE)
+
+    async def run():
+        async with AsyncBrokerEngine(environment="live") as engine:
+            engine.add_broker("meritz", **opened)
+            return await getattr(engine, method)("meritz", *args, **options)
+
+    if engine_type is None:
+        return getattr(client(**LIVE), method)(*args, **options)
+    if engine_type is AsyncBrokerEngine:
+        return asyncio.run(run())
+    with BrokerEngine(environment="live") as engine:
+        engine.add_broker("meritz", **opened)
+        return getattr(engine, method)("meritz", *args, **options)
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("row,symbol,venue", [
+    ({"ovrs_exch_vndr_idno": "0537"}, "KO", "NYSE"), ({"ovrs_exch_vndr_idno": "0321"}, "KO", "NASDAQ"),
+    ({"ovrs_exch_vndr_idno": "0000"}, "KO", "NYSE"), ({"ovrs_exch_vndr_idno": None}, "KO", "AMEX"),
+    ({"iscd": "PLTR.OQ"}, "KO", "US"), ({"ovrs_stck_symb_iscd": "PLTR"}, "KO", "US"),
+    ({"iscd": "BRKa.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
+    ({"iscd": "BRK.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
+])
+def test_a_us_change_never_names_another_listing(row, symbol, venue, change, engine_type, monkeypatch):
+    factory, _ = replies(monkeypatch, answer([{**OPEN, **row}], "5766"))
+    method, options = US_CHANGES[change]
+    error = fails(on_engine, engine_type, method, NO, symbol, venue=venue, **options)
+    assert (type(error), error.reason, error.delivery) == (
+        kt.InvalidParameter, "order_not_in_open_list", kt.DeliveryState.NOT_SENT)
+    assert factory.call_count == 2  # the token and the list
+
+
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("row,symbol,venue", [
+    ({"iscd": "PLTR.OQ", "ovrs_stck_symb_iscd": "PLTR", "ovrs_exch_vndr_idno": "0537"}, "PLTR", "NASDAQ"),
+    ({"iscd": "BRK.B.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "NYSE"),
+    ({"iscd": "BRKb.N", "ovrs_stck_symb_iscd": "BRK.B"}, "BRK.B", "US"),
+    ({"ovrs_exch_vndr_idno": "0000"}, "KO", "US"), ({"odqt": 2, "ncnt_qty": 2}, "KO", "NYSE"),
+    ({"odqt": None}, "KO", "NYSE"), ({"ovrs_stck_oder_stat_cls_code": "4"}, "KO", "NYSE"),
+])
+def test_a_consistent_open_order_can_be_changed(row, symbol, venue, change, monkeypatch):
+    _, (_, order) = replies(monkeypatch, answer([{**OPEN, **row}], "5766"), accepted())
+    method, options = US_CHANGES[change]
+    receipt = getattr(client(**LIVE), method)(NO, symbol, venue=venue, **options)
+    assert written(order)[1]["odqt"] == 2 and (receipt.symbol, receipt.venue) == (symbol, venue)
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("action", ["buy", "sell", *US_CHANGES])
+@pytest.mark.parametrize("number,warning,known", [
+    (0, "1", True), (0, "2", True), (None, "3", True),
+    (0, "4", False), (0, "9", False), (None, "a", False), (0, "h", False), (7654321, "1", False),
+])
+def test_only_published_us_warnings_mean_not_accepted(number, warning, known, action, engine_type, monkeypatch):
+    lists = [answer([OPEN], "5766")] if action in US_CHANGES else []
+    factory, conns = replies(monkeypatch, *lists, accepted(number, warning))
+    if action in US_CHANGES:
+        method, options = US_CHANGES[action]
+        args = (NO, "KO")
+    else:
+        method, args, options = "create_order", ("KO", action, 1), {"order_type": "limit", "price": Decimal("50.25")}
+    error = fails(on_engine, engine_type, method, *args, venue="NYSE", **options)
+    if known:
+        assert (type(error), error.reason, error.detail) == (
+            kt.BrokerRejected, "order_held_by_warning", f"warn_cls_code: {warning}")
+    else:
+        assert type(error) is kt.OrderOutcomeUnknown
+        assert recovery_hint(diagnose(error)) == "check_open_orders_and_fills"
+    assert MESSAGE not in str(error) and factory.call_count == 1 + len(conns)
 
 
 UNCLEAR = [
@@ -173,6 +245,16 @@ def test_any_other_answer_leaves_the_outcome_unknown(payload, monkeypatch):
     error = send("buy", call=fails)
     assert type(error) is kt.OrderOutcomeUnknown and error.stage == "order"
     assert MESSAGE not in str(error) and factory.call_count == 2
+
+
+@pytest.mark.parametrize("payload", [*UNCLEAR, accepted(0, "1"), accepted(0, "h")])
+def test_both_engines_report_the_same_order_failure(payload, monkeypatch):
+    seen = []
+    for engine_type in (BrokerEngine, AsyncBrokerEngine):
+        replies(monkeypatch, payload)
+        error = fails(on_engine, engine_type, "create_order", "005930", "buy", 1, **BUY)
+        seen.append((type(error), error.reason, error.stage, error.delivery, error.detail))
+    assert seen[0] == seen[1]
 
 
 @pytest.mark.parametrize("status,payload,detail", [
