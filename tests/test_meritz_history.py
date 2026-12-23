@@ -29,6 +29,8 @@ KRX = {"oder_no": 1234567, "orgl_oder_no": 0, "iscd": "A005930", "kor_issu_abwr_
 USA = {"oder_date": "20261222", "oder_no": 7654321, "orgl_oder_no": 7654320, "iscd": "ZZZQ.OQ",
        "ovrs_stck_mrkt_tr_cls_code": "01", "iscd_name": "가상전자", "ovrs_stck_symb_iscd": "ZZZQ",
        "ovrs_exch_vndr_idno": "0537", "oder_able_qty": 2, "rctf_cncl_cls_code": "1", "loan_dtl_type_code": "0000",
+       "deal_cls_code": "1", "cncl_cnfr_qty": 0, "ovrs_stck_rfus_idnt_code": "", "ovrs_stck_rfus_reas": "",
+       "loan_date": "", "loan_srno": 0,
        "seln_byov_clcd": "1", "aspr_type_code": "2", "odqt": 3, "ovrs_stck_oder_prc": "93.2500",
        "cntg_qty": 1, "cntg_crnc_prc": "93.3000", "ncnt_qty": 2, "oder_rctf_cncl_cls_code": "1",
        "oder_exec_ymdh": "2026-12-22 23:41:05", "ovrs_stck_oder_stat_cls_code": "0", "oder_cfee": "0.0700"}

@@ -161,9 +161,18 @@ REFUSED = {
     "ovrs_exch_vndr_idno": [None, "0000", "0104", "0537"],
     "aspr_type_code": [None, *"1456789AB", "0"],
     "oder_rctf_cncl_cls_code": [None, "2", "9"],
-    "rctf_cncl_cls_code": ["3", "9"],
+    "rctf_cncl_cls_code": [None, "3", "9"],
+    "seln_byov_clcd": [None, "0", "2", "3"],
+    "deal_cls_code": [None, *"02345678"],
+    "orgl_oder_no": [None, 0, 1234567],
+    "ovrs_stck_oder_prc": [None, "0", "0.0000", "-93.25"],
+    "cncl_cnfr_qty": [None, -1, 1],
+    "ovrs_stck_rfus_idnt_code": ["E1"],
+    "ovrs_stck_rfus_reas": [MESSAGE],
+    "loan_date": ["20261222"],
+    "loan_srno": [1, -1],
     "ovrs_stck_oder_stat_cls_code": [None, "1", "2", "3", "9"],
-    "loan_dtl_type_code": ["0101"],
+    "loan_dtl_type_code": [None, "", "0101"],
     "odqt": [None, 0, 1, 2, -3],
     "cntg_qty": [None, -1, 2, 3],
     "ncnt_qty": [None, 0, -1, 1, 3, 4, 10**12],
@@ -173,6 +182,8 @@ ROWS = [
     [], [{**OPEN, "oder_no": 5}], [OPEN, OPEN], [OPEN, {**OPEN, "ovrs_stck_mrkt_tr_cls_code": "02"}],
     [{**OPEN, "ncnt_qty": 10**12, "oder_able_qty": 10**12, "odqt": 10**12 + 1}],
     *([{**OPEN, field: value}] for field, values in REFUSED.items() for value in values),
+    [{**OPEN, "oder_rctf_cncl_cls_code": "0"}],
+    [{**OPEN, "loan_dtl_type_code": None, "loan_date": "20261222", "loan_srno": 1}],
     # A cancellation row stays one without a side.
     *([{**OPEN, "oder_rctf_cncl_cls_code": "2", "seln_byov_clcd": side}] for side in ("1", "", None)),
 ]
@@ -200,10 +211,36 @@ def test_only_an_ordinary_open_limit_order_is_changed(rows, change, engine_type,
 
 
 @pytest.mark.parametrize("change", US_CHANGES)
-@pytest.mark.parametrize("field", ["iscd", "oder_no", "odqt", "aspr_type_code"])
-@pytest.mark.parametrize("value", [None, True, [], 1.5])
+@pytest.mark.parametrize("field", ["iscd", "oder_no", "odqt", "aspr_type_code", "loan_date", "loan_srno"])
+@pytest.mark.parametrize("value", [True, [], 1.5])
 def test_an_unreadable_row_changes_nothing(field, value, change, monkeypatch):
     refused_change(None, change, [{**OPEN, field: value}], "KO", "US", monkeypatch)
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("number", [None, 0, "missing"])
+@pytest.mark.parametrize("market", ["01", "02"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_row_without_a_number_leaves_the_order_unidentified(first, market, number, change, engine_type,
+                                                              monkeypatch):
+    other = {**OPEN, "oder_no": number, "ovrs_stck_mrkt_tr_cls_code": market}
+    if number == "missing":
+        del other["oder_no"]
+    rows = [other, OPEN] if first else [OPEN, other]
+    error = refused_change(engine_type, change, rows, "KO", "US", monkeypatch)
+    assert type(error) is kt.ResponseSchemaError and error.detail == "oder_no: MissingField"
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("change", US_CHANGES)
+@pytest.mark.parametrize("code", ["0000", "5762", "5820", "5822", "0001", "", None])
+def test_only_a_completed_lookup_names_an_order(code, change, engine_type, monkeypatch):
+    factory, _ = replies(monkeypatch, answer([OPEN], code))
+    method, options = US_CHANGES[change]
+    error = fails(on_engine, engine_type, method, NO, "KO", venue="US", **options)
+    assert (error.stage, error.delivery) == ("order", kt.DeliveryState.NOT_SENT)
+    assert factory.call_count == 2
 
 
 NASDAQ = {"iscd": "PLTR.OQ", "ovrs_stck_symb_iscd": "PLTR", "ovrs_exch_vndr_idno": "0537"}
@@ -231,8 +268,10 @@ def test_a_us_change_never_names_another_listing(row, symbol, venue, change, eng
     ({**BRK, "iscd": "BRKb.N"}, "BRK.B", "US"),
     ({"iscd": "KO.AX", "ovrs_exch_vndr_idno": "0066"}, "KO", "AMEX"),
     ({"odqt": 2, "cntg_qty": 0}, "KO", "NYSE"), ({"odqt": 9}, "KO", "NYSE"),
-    ({"oder_rctf_cncl_cls_code": "0", "ovrs_stck_oder_stat_cls_code": "4"}, "KO", "NYSE"),
-    ({"seln_byov_clcd": None, "loan_dtl_type_code": None, "rctf_cncl_cls_code": "2"}, "KO", "NYSE"),
+    ({"oder_rctf_cncl_cls_code": "0", "orgl_oder_no": 0, "ovrs_stck_oder_stat_cls_code": "4"}, "KO", "NYSE"),
+    ({"seln_byov_clcd": "2", "deal_cls_code": "2", "rctf_cncl_cls_code": "2"}, "KO", "NYSE"),
+    ({"odqt": 4, "cncl_cnfr_qty": 1, "loan_date": "        ", "ovrs_stck_rfus_reas": " "}, "KO", "NYSE"),
+    ({"loan_date": None, "loan_srno": None, "ovrs_stck_rfus_idnt_code": None}, "KO", "NYSE"),
 ])
 def test_a_consistent_open_order_can_be_changed(row, symbol, venue, change, engine_type, monkeypatch):
     _, (_, order) = replies(monkeypatch, answer([{**OPEN, **row}], "5766"), accepted())

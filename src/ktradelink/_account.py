@@ -65,6 +65,17 @@ _MERITZ_VENUES = {code: venue for venue, code in MERITZ_VENDORS.items()}
 # ovrs_stck_exch_idno of the publisher's exchange list. Its examples use OQ as the suffix of a code.
 _MERITZ_SUFFIXES = {"OQ": "NASDAQ", "NY": "NYSE", "AX": "AMEX"}
 _SUFFIX = re.compile("[A-Z]{1,2}")
+# What an ordinary open US limit order says. Every field is documented as required.
+_ORDINARY = {
+    "ovrs_stck_mrkt_tr_cls_code": ("01",),  # US
+    "seln_byov_clcd": ("1", "2"),  # sell, buy
+    "aspr_type_code": ("2",),  # limit
+    "oder_rctf_cncl_cls_code": ("0", "1"),  # new, amended; not a cancellation
+    "rctf_cncl_cls_code": ("1", "2"),  # normal, amended; not cancelled
+    "ovrs_stck_oder_stat_cls_code": ("0", "4"),  # normal, not yet accepted
+    "loan_dtl_type_code": ("0000",),
+}
+_ORDINARY_BLANK = ("ovrs_stck_rfus_idnt_code", "ovrs_stck_rfus_reas", "loan_date")
 _DAY = re.compile("[0-9]{8}")
 _MERITZ_NO_DATA = ("5820", "5822")
 _ONE_SYMBOL = {"fetch_open_orders": "all_stk_tp", "fetch_fills": "qry_tp"}
@@ -331,30 +342,41 @@ def _us_order_to_change(target: tuple[str, str, str], root: dict) -> tuple[int, 
     an ordinary open limit order of the caller's instrument, with counts that agree.
     ``target`` is order number, symbol, and an exchange or ``"US"``.
     """
-    if root.get("data") is None and root.get("rsp_cd") in _MERITZ_NO_DATA:
+    if root.get("rsp_cd") != "5766":  # Only a completed lookup, not "no data" with a row.
         return ()
     order_id, symbol, wanted = target
-    # Every market counts: the change names only the date and the number.
-    rows = [row for row in _rows(root, "data") if _meritz_order_id(row, "oder_no") == order_id]
-    if len(rows) != 1:
+    matches = []
+    for row in _rows(root, "data"):
+        # Every market counts: the change names only the date and the number. A row
+        # without a number leaves open whether the number is unique.
+        number = _meritz_order_id(row, "oder_no")
+        if number is None:
+            raise ValueError("oder_no: MissingField")
+        if number == order_id:
+            matches.append(row)
+    if len(matches) != 1:
         return ()
-    row = rows[0]
+    row = matches[0]
     venue = _MERITZ_VENUES.get(_text(row, "ovrs_exch_vndr_idno") or "")
-    ordered, filled, left, changeable = (
-        _meritz_whole(row, field) for field in ("odqt", "cntg_qty", "ncnt_qty", "oder_able_qty"))
-    day = _text(row, "oder_date")
     if (venue is None or wanted not in ("US", venue)
-            or _text(row, "ovrs_stck_mrkt_tr_cls_code") != "01"
             or _text(row, "ovrs_stck_symb_iscd") != symbol
             or not _names_listing(_need_text(row, "iscd"), symbol, venue)
-            or _text(row, "aspr_type_code") != "2"  # limit
-            or _text(row, "oder_rctf_cncl_cls_code") not in ("0", "1")  # new or amended
-            or _text(row, "rctf_cncl_cls_code") not in (None, "1", "2")  # "3" is cancelled
-            or _text(row, "ovrs_stck_oder_stat_cls_code") not in ("0", "4")  # normal, not yet accepted
-            or _text(row, "loan_dtl_type_code") not in (None, "0000")
-            or ordered is None or filled is None or left is None
-            or filled < 0 or not 0 < left <= MAX_AMOUNT or filled + left > ordered
-            or changeable != left or day is None or not is_order_day(day)):
+            or any(_text(row, field) not in values for field, values in _ORDINARY.items())
+            or any((_text(row, field) or "").strip() for field in _ORDINARY_BLANK)
+            or _meritz_whole(row, "loan_srno") not in (None, 0)
+            or _text(row, "deal_cls_code") != _text(row, "seln_byov_clcd")):
+        return ()
+    # A new order has no original and an amended one does.
+    original = _meritz_order_id(row, "orgl_oder_no")
+    if original == order_id or (original is None) != (_text(row, "oder_rctf_cncl_cls_code") == "0"):
+        return ()
+    price, day = _meritz_number(row, "ovrs_stck_oder_prc"), _text(row, "oder_date")
+    ordered, filled, cancelled, left, changeable = (_meritz_whole(row, field) for field in (
+        "odqt", "cntg_qty", "cncl_cnfr_qty", "ncnt_qty", "oder_able_qty"))
+    if (price is None or price <= 0 or day is None or not is_order_day(day)
+            or ordered is None or filled is None or cancelled is None or left is None
+            or filled < 0 or cancelled < 0 or not 0 < left <= MAX_AMOUNT
+            or filled + cancelled + left > ordered or changeable != left):
         return ()
     return left, day
 
