@@ -92,7 +92,7 @@ from ktradelink._request_plan import (
     decode_offline_quote_response,
     plan_ticker_request,
 )
-from ktradelink._stream import QuoteStream
+from ktradelink._stream import Opening, QuoteStream
 from ktradelink._stream_wire import (
     CHANNELS,
     MAX_STREAMS,
@@ -772,7 +772,14 @@ class BrokerClient:
         with self._state_lock:
             streams = [stream for stream in self._streams if stream is not None]
         for stream in streams:
-            stream.close()
+            stream.request_stop()
+        try:
+            for stream in streams:
+                stream.close()  # Waits up to five seconds. ``stream.closed`` tells the rest.
+        finally:
+            self._clear_stores()
+
+    def _clear_stores(self) -> None:
         with self._state_lock:
             if self._cleared or self._clearing:
                 return
@@ -1117,6 +1124,10 @@ class BrokerClient:
         A lost connection is made again up to three times and always shows as a
         ``StreamGap``. ``buffer`` events wait for a slow reader, then the oldest are dropped.
         """
+        return self._open_stream(Opening(), symbols, channels, venue, buffer)
+
+    def _open_stream(self, opening: Opening, symbols: list[str] | tuple[str, ...],
+                     channels: tuple[str, ...], venue: str, buffer: int) -> QuoteStream:
         us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
         if not us and (type(venue) is not str or venue != "KRX"):
             raise InvalidVenue("venue_not_supported")
@@ -1147,8 +1158,9 @@ class BrokerClient:
             found = []
             for index, symbol in enumerate(symbols):
                 if index and self._broker == "kiwoom":
-                    self._rest(1.2)  # The paper server refused six checks at the usual spacing.
-                found.append(self._stream_listing(symbol, venue))
+                    self._rest(1.2, opening)  # The paper server refused six checks at the usual spacing.
+                found.append(self._stream_listing(symbol, venue, opening))
+            opening.check()
             listings = tuple(found)
             if len({listing[1:] for listing in listings}) != len(listings):
                 raise InvalidParameter("invalid_stream_options")  # Two spellings of one share.
@@ -1159,29 +1171,33 @@ class BrokerClient:
                 self._streams.remove(None)
                 if stream is not None:
                     self._streams.append(stream)
-        stream.start()
+        opening.attach(stream)
+        stream._start()
         if self.closed:  # The client was closed while the stream was being opened.
             stream.close()
             self._require_open()
         return stream
 
-    def _rest(self, seconds: float) -> None:
+    def _rest(self, seconds: float, opening: Opening) -> None:
         stop = monotonic_ns() + int(seconds * 1_000_000_000)
         while monotonic_ns() < stop:
             self._require_open()
+            opening.check()
             sleep(0.01)
 
-    def _stream_listing(self, symbol: str, venue: str) -> tuple[str, str, str]:
+    def _stream_listing(self, symbol: str, venue: str, opening: Opening) -> tuple[str, str, str]:
         """The caller's symbol, the broker's symbol and the exchange, once the broker knows the share."""
         # KRX, US quotes and US lookups can have separate spacing.
         if venue == ANY_US:
             sent, exchange = us_lookups(self._broker, symbol)[0]
             self._wait_turn(cast(UsPlan, plan_us(
                 self._broker, self._environment, FIND_VENUE, sent, exchange)), None)
+            opening.check()
             sent, exchange, _ = self._us_listing(symbol, self._deadline())
             return symbol, sent, exchange
         self._wait_turn(self._any_quote_plan() if venue == "KRX" else cast(UsPlan, plan_us(
             self._broker, self._environment, "fetch_ticker", symbol, venue)), None)
+        opening.check()
         self.fetch_ticker(symbol, venue=venue)
         return symbol, symbol, venue
 

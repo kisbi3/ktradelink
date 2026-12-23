@@ -47,27 +47,39 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - `StreamTrade` has the price, the volume of this trade, the cumulative volume, the reported clock time and `received_at`, the
   time at which this computer got it. `delayed` shows Meritz's own flag for US quotes.
 - **`side` is set only for KRX trades at Kiwoom**, from the documented sign of the volume. Meritz documents a code too, but
-  every compared trade contradicted it. It is passed on unnamed as `side_code`.
+  every compared trade contradicted it. It is passed on unnamed as `side_code`. So is the sign
+  of Kiwoom's US volumes, which the specification does not explain.
 - **`timestamp` is set only when the broker sends a date.** KRX messages have none at either broker, and Kiwoom's US books
   have none either, so it is `None` there.
 - A stream needs the same network consent as other quotes, and no account or order opt-in.
 
 ## Safety rules
 
-1. **A lost connection is always visible.** The stream yields `StreamGap` before any later data. Missing trades are not filled
-   in, and nothing is taken from another source.
+1. **A lost connection is always visible.** The stream yields `StreamGap` before any later data. An attempt that delivers quotes and
+   then fails before every subscription is confirmed gets a gap of its own. Missing trades are not filled in, and nothing is taken from
+   another source.
 2. **Reconnecting is limited.** Three attempts, after 2, 4 and 8 seconds. The count starts again when a connection lasted a minute. Then
    the stream ends with an error. The same subscriptions are sent again; nothing else ever is.
-3. **No fight over the one connection.** When Kiwoom closes with 1000, or Meritz reports too many sessions (`WSC00110`), the
-   stream ends at once. So does any other refusal, and a failed token request. Reconnecting would throw out another program, which would do the same.
-4. **Silence is shown, not judged.** Meritz says that quiet periods are normal. `last_received_at` tells how old the last message is.
-5. **A slow program loses data visibly.** Messages wait in a queue of fixed size. When it is full, the oldest are dropped and a
+3. **Only a loss that may pass by itself is followed by an attempt:** a dropped line, no answer, an HTTP 5xx, or one of the closing codes 1001,
+   1005, 1006, 1011 to 1014. Everything else ends the stream at once: any refusal, other HTTP statuses, other closing codes, a certificate that
+   is not trusted, a failed token request, and a message that breaks the protocol or exceeds 1 MiB.
+4. **No fight over the one connection.** Kiwoom's 1000 means that another connection took over, so the stream ends. Reconnecting would throw
+   that one out, and it would do the same. What Meritz means by 1000 is not known. There it counts as a lost line.
+5. **Silence is shown, not judged.** Meritz says that quiet periods are normal. `last_received_at` tells how old the last message is.
+6. **A slow program loses data visibly.** Messages wait in a queue of fixed size. When it is full, the oldest are dropped and a
    `StreamGap` says how many. A lost connection stays visible even then.
-6. **An unreadable message ends the stream** with an error. Unknown message kinds are counted and never shown as data.
-7. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
-8. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
-   text. Redirects, proxies from the environment and compression are off. TLS is verified as for other requests.
-9. **One Kiwoom stream per client.** A second one is refused before connecting.
+7. **An unreadable message ends the stream** with an error. That includes a book with a missing rank, which is not an empty one. Unknown
+   message kinds are counted and never shown as data.
+8. **An answer must fit its request.** Meritz answers a registration with `tr_type` 1. An answer with another one, or for another share, is
+   refused, and also the message that something was unsubscribed.
+9. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
+10. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
+    text, and a finished stream keeps no exception, whose frames would hold the token. Redirects, proxies from the environment and
+    compression are off. TLS is verified as for other requests.
+11. **One Kiwoom stream per client.** A second one is refused before connecting. The place is free again only when the first one's thread
+    has ended.
+12. **A cancelled opening connects to nothing.** A quote request already sent is finished. `close()` waits up to five seconds. If a token
+    request takes longer, `closed` stays `False` until the thread has ended, and no connection follows.
 
 ## Dependency
 

@@ -985,7 +985,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 
 ### 값을 읽을 때 알아둘 점
 
-- **끊기면 `StreamGap`이 나옵니다.** 2초, 4초, 8초 뒤에 최대 세 번 다시 연결합니다. 그사이의 체결은 채우지 않습니다.
+- **끊기면 `StreamGap`이 나옵니다.** 2초, 4초, 8초 뒤에 최대 세 번 다시 연결합니다. 그사이의 체결은 채우지 않습니다. 증권사가
+  거절한 경우에는 다시 연결하지 않고 오류로 끝납니다.
 - **프로그램이 느리면 오래된 것부터 버립니다.** 10,000개까지 기다리고, 넘치면 `StreamGap`의 `dropped`가 버린 개수를 알려 줍니다.
 - **조용한 것과 멈춘 것은 구분하기 어렵습니다.** `stream.last_received_at`이 마지막으로 시세를 받은 시각입니다. 거래가 잦은 종목이
   오래 조용하면 닫고 새로 여는 것이 안전합니다.
@@ -994,6 +995,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - **키움 미국 체결의 시각은 분까지만** 있어서 초가 항상 `00`입니다.
 - **`side`(매수, 매도)는 키움 국내 체결에만 있습니다.** 메리츠는 받은 코드를 `side_code`에 그대로 둡니다. 메리츠 문서는 `"1"`이 매수,
   `"2"`가 매도라고 하지만, [같은 체결 100건을 키움과 비교](../brokers/real-time-quotes-2026-12-23.md#side-of-a-meritz-trade)했더니 모두 반대였습니다.
+  키움 미국 체결은 거래량에 붙은 `+`나 `-`를 `side_code`에 둡니다. 키움 문서에 그 뜻이 없습니다.
 - **정규장 뒤에도 옵니다.** 시간외 거래도 체결로 나오고, 구분하는 표시는 없습니다. 예상 체결가는 거래가 아니라서 빼고
   `stream.ignored`에 개수만 셉니다.
 - **미국 호가의 `delayed`:** 메리츠가 지연 시세라고 표시했는지입니다. 키움은 이런 표시가 없어 `None`입니다.
@@ -1007,6 +1009,9 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 | `stream_session_limit` | 메리츠 연결이 이미 두 개입니다. |
 | `stream_already_open` | 이 연결에서 열 수 있는 실시간 시세를 이미 열었습니다. 먼저 닫으세요. |
 | `too_many_stream_subscriptions` | 종목이나 채널을 줄이세요. |
+| `stream_refused_by_broker` | 증권사가 연결이나 구독을 거절했습니다. `error.detail`의 코드를 보세요. |
+| `stream_sign_in_refused` | 토큰이나 권한이 거절됐습니다. 새로 연결해도 같으면 키와 신청 상태를 확인하세요. |
+| `http_rate_limited` | 요청이 너무 잦습니다. 잠시 쉬었다가 여세요. |
 | `stream_reconnect_failed` | 세 번 다시 연결했지만 안 됐습니다. 인터넷과 증권사 공지를 보세요. |
 | `stream_message_invalid` | 읽을 수 없는 메시지가 와서 멈췄습니다. `error.detail`과 함께 알려 주세요. |
 

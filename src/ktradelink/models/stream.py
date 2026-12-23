@@ -18,8 +18,10 @@ class StreamTrade:
     ``received_at`` is when this computer got the message, in UTC milliseconds.
 
     ``side`` is who took the price, set only for KRX trades at Kiwoom, which documents it.
-    ``side_code`` is Meritz's code for a KRX trade as sent. Its documents call ``"1"`` buy, but the
-    trades compared so far were the other way round, so ``side`` stays ``None``.
+    ``side_code`` is the broker's own mark, as sent, where its meaning is not certain. For KRX
+    trades at Meritz it is ``"1"`` or ``"2"``. The documents call ``"1"`` buy, but the trades compared
+    so far were the other way round. For US trades at Kiwoom it is the sign of the volume, ``"+"`` or
+    ``"-"``, which the documents do not explain.
     ``delayed`` is Meritz's own mark for US quotes and otherwise ``None``.
     """
 

@@ -13,7 +13,7 @@ from typing import Any, Literal, Never, Self, SupportsIndex, TypeVar
 import ktradelink as kt
 from ktradelink._error_codes import shown_detail
 from ktradelink._public_client import KNOWN_BROKERS
-from ktradelink._stream import AsyncQuoteStream, QuoteStream
+from ktradelink._stream import AsyncQuoteStream, Opening
 from ktradelink._stream_wire import CHANNELS
 from ktradelink._transport_status import RequestFailure
 from ktradelink.catalog import Listing
@@ -264,24 +264,15 @@ class AsyncBrokerEngine:
                 async for event in stream:
                     ...
 
-        Only opening it takes a place in the pool. Cancelling the await closes the stream.
+        Only opening it takes a place in the pool. Cancelling the await stops the opening:
+        a quote request already sent is finished, and no connection is made after that.
         """
-        opened: list[QuoteStream] = []
-        abandoned = False
-
-        def start() -> QuoteStream:
-            stream = self._engine.stream(broker, symbols, channels=channels, venue=venue, buffer=buffer)
-            opened.append(stream)
-            if abandoned:
-                stream.close()
-            return stream
-
+        opening = Opening()
         try:
-            return AsyncQuoteStream(await self._read(start))
+            return AsyncQuoteStream(await self._read(partial(
+                self._engine._open_stream, opening, broker, symbols, channels, venue, buffer)))
         except asyncio.CancelledError:
-            abandoned = True
-            for stream in opened:
-                stream.close()
+            opening.cancel()
             raise
 
     async def fetch_listing_ticker(self, listing: Listing) -> Ticker:

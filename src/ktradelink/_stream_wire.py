@@ -7,10 +7,9 @@ follows its specification export. Both were read with a server on 2026-12-23.
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from ktradelink._account import _meritz_whole, _need_text, _text, _whole
+from ktradelink._account import _meritz_number, _meritz_whole, _need_text, _number, _text, _whole
 from ktradelink._bars import _clock, _kiwoom_price, _meritz_price, _meritz_volume, _moment, _ms
 from ktradelink._error_codes import kiwoom_refusal_codes, shown_detail
 from ktradelink._us_equity import _EXCHANGES
@@ -61,11 +60,16 @@ class StreamPlan:
 
 @dataclass(frozen=True, slots=True)
 class Answer:
-    """The reply to a sign-in or a subscription. ``detail`` has short codes only."""
+    """The reply to a sign-in or a subscription. ``detail`` has short codes only.
+
+    ``action`` is Meritz's ``tr_type``, ``"1"`` for a registration. ``key`` is the share, if named.
+    """
 
     name: object
     accepted: bool
     detail: str | None
+    action: object = None
+    key: object = None
 
 
 def subscriptions(broker: str, us: bool, channels: tuple[str, ...]) -> int:
@@ -95,22 +99,22 @@ def plan_stream(broker: str, environment: str, listings: tuple[tuple[str, str, s
     return StreamPlan(broker, "openapi.imeritz.com", 29443, "/websocket", tuple(topics))
 
 
-def requests(plan: StreamPlan, token: str) -> list[tuple[str, dict[str, object]]]:
-    """Messages in order, each with the name in its answer.
+def requests(plan: StreamPlan, token: str) -> list[tuple[str, str | None, dict[str, object]]]:
+    """Messages in order, each after the name and the share that its answer may have.
 
     Each one waits for its answer. When Meritz got several at once, it confirmed all
     of them under the last name and sent no data.
     """
     if plan.broker == "meritz":
-        return [(topic.kind, {"header": {"token": f"Bearer {token}", "tr_type": "1"},
-                              "body": {"tr_cd": topic.kind, "tr_key": topic.key}})
+        return [(topic.kind, topic.key, {"header": {"token": f"Bearer {token}", "tr_type": "1"},
+                                         "body": {"tr_cd": topic.kind, "tr_key": topic.key}})
                 for topic in plan.topics]
     items = dict.fromkeys((topic.key, topic.exchange) for topic in plan.topics)
     data = {"item": [key if exchange is None else {"jmcode": key, "stex_tp": exchange}
                      for key, exchange in items],
             "type": list(dict.fromkeys(topic.kind for topic in plan.topics))}
-    return [("LOGIN", {"trnm": "LOGIN", "token": token}),
-            ("REG", {"trnm": "REG", "grp_no": "1", "refresh": "1", "data": [data]})]
+    return [("LOGIN", None, {"trnm": "LOGIN", "token": token}),
+            ("REG", None, {"trnm": "REG", "grp_no": "1", "refresh": "1", "data": [data]})]
 
 
 def is_ping(root: object) -> bool:
@@ -132,21 +136,30 @@ def _find(plan: StreamPlan, kind: object, key: object, exchange: object = None) 
 
 
 def _levels(row: dict, price_name: str, size_name: str, first: tuple[int, int],
-            price_of, count_of) -> tuple[OrderBookLevel, ...]:
-    """Unused ranks are empty or zero, and only at the end, as in the ordinary books."""
+            number_of, price_of, count_of) -> tuple[OrderBookLevel, ...]:
+    """All ranks must be sent. Unused ones are empty or zero, and only at the end."""
     levels: list[OrderBookLevel] = []
     ended = False
     for rank in range(DEPTH):
         field, size = price_name.format(first[0] + rank), size_name.format(first[1] + rank)
-        quantity = count_of(row, size)
-        empty = row.get(field) in (None, "") or not Decimal(_need_text(row, field))
-        if empty and not quantity:
+        for name in (field, size):
+            if row.get(name) is None:
+                raise ValueError(f"{name}: MissingField")
+        price, quantity = number_of(row, field), count_of(row, size)
+        if not price and not quantity:
             ended = True
             continue
-        if ended or empty or quantity is None or quantity < 0:
+        if ended or not price or quantity is None or quantity < 0:
             raise ValueError(f"{field}: IncompleteLevel")
         levels.append(OrderBookLevel(price_of(row, field), quantity))
     return tuple(levels)
+
+
+def _total(row: dict, field: str, count_of) -> int | None:
+    total = count_of(row, field)
+    if total is not None and total < 0:
+        raise ValueError(f"{field}: NegativeVolume")
+    return total
 
 
 def _count(row: dict, field: str, count_of) -> int:
@@ -187,8 +200,8 @@ def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
                      if type(value := row.get(name)) is str and _UNSIGNED.fullmatch(value)}}
     if topic.channel == "order_book":
         return StreamBook(
-            *where, bids=_levels(row, "{}", "{}", (51, 71), _kiwoom_price, _whole),
-            asks=_levels(row, "{}", "{}", (41, 61), _kiwoom_price, _whole),
+            *where, bids=_levels(row, "{}", "{}", (51, 71), _number, _kiwoom_price, _whole),
+            asks=_levels(row, "{}", "{}", (41, 61), _number, _kiwoom_price, _whole),
             time=_clock(row, "21"), timestamp=None, received_at=now)
     if not us and _text(row, "9081") not in (None, "1", "KRX"):
         raise ValueError("9081: VenueMismatch")
@@ -198,12 +211,13 @@ def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
     if volume is None:
         raise ValueError("15: MissingField")
     moment = _ms(_moment(row, "22", "51020", _NEW_YORK)) if us else None
-    side = {"+": "buy", "-": "sell"}.get(_need_text(row, "15")[0])
+    mark = _need_text(row, "15")[0]
+    sign = mark if mark in "+-" else None
     return StreamTrade(
-        *where, price, abs(volume), _whole(row, "13"),
-        # The sign is documented for KRX trades only.
-        None if us else side, None,  # type: ignore[arg-type]
-        _clock(row, "51020" if us else "20"), moment, now)
+        *where, price, abs(volume), _total(row, "13", _whole),
+        # The meaning of the sign is documented for KRX trades only.
+        None if us else {"+": "buy", "-": "sell"}.get(mark),  # type: ignore[arg-type]
+        sign if us else None, _clock(row, "51020" if us else "20"), moment, now)
 
 
 def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[StreamTrade | StreamBook, ...]:
@@ -211,7 +225,7 @@ def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[Stream
     if "rsp_cd" in head:
         code = head["rsp_cd"]
         return Answer(head.get("tr_cd"), type(code) is str and code in ("00000", "0000"),
-                      shown_detail(f"rsp_cd: {code}"))
+                      shown_detail(f"rsp_cd: {code}"), head.get("tr_type"), head.get("tr_key"))
     topic = _find(plan, head.get("tr_cd"), head.get("tr_key"))
     row = _dict(root, "body")
     where = (topic.symbol, topic.venue, "meritz")
@@ -225,7 +239,7 @@ def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[Stream
         if _need_text(row, "hour_cls_code") != "0":
             return ()
         return (StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
-                            _meritz_whole(row, "acml_vol"), None, _text(row, "cntg_cls_code"),
+                            _total(row, "acml_vol", _meritz_whole), None, _text(row, "cntg_cls_code"),
                             _clock(row, "bsop_hour"), None, now),)
     if _need_text(row, "iscd") != topic.key:
         raise ValueError("iscd: UnexpectedSymbol")
@@ -235,7 +249,7 @@ def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[Stream
         return (StreamBook(*where, *_meritz_book(row, "shnu_aspr_rsqn{}", "seln_aspr_rsqn{}"),
                            time=time, timestamp=moment, received_at=now, delayed=delayed),)
     return (StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cnqn"),
-                        _meritz_whole(row, "acml_vol"), None, None, time, moment, now, delayed),)
+                        _total(row, "acml_vol", _meritz_whole), None, None, time, moment, now, delayed),)
 
 
 def _meritz_volume_of(row: dict, field: str) -> int:
@@ -244,8 +258,8 @@ def _meritz_volume_of(row: dict, field: str) -> int:
 
 def _meritz_book(row: dict, bid_size: str, ask_size: str,
                  ) -> tuple[tuple[OrderBookLevel, ...], tuple[OrderBookLevel, ...]]:
-    return (_levels(row, "bidp{}", bid_size, (1, 1), _meritz_price, _meritz_whole),
-            _levels(row, "askp{}", ask_size, (1, 1), _meritz_price, _meritz_whole))
+    return (_levels(row, "bidp{}", bid_size, (1, 1), _meritz_number, _meritz_price, _meritz_whole),
+            _levels(row, "askp{}", ask_size, (1, 1), _meritz_number, _meritz_price, _meritz_whole))
 
 
 def _both_clocks(row: dict) -> tuple[str, int]:

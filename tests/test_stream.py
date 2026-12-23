@@ -1,12 +1,14 @@
 """ADR 0051. Real-time quotes. Synthetic values. The only server is a local one."""
 
 import asyncio
+import gc
 import json
 import shutil
 import ssl
 import subprocess
 import threading
 import time
+import types
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
@@ -125,7 +127,7 @@ class FakeLink:
 
 def stream(broker="kiwoom", listings=KRX, channels=BOTH, *, buffer=100, token=lambda: TOKEN, environment=None):
     plan = plan_stream(broker, environment or ("paper" if broker == "kiwoom" else "live"), listings, channels)
-    return QuoteStream(plan, token, buffer=buffer, on_end=lambda _: None).start()
+    return QuoteStream(plan, token, buffer=buffer, on_end=lambda _: None)._start()
 
 
 def fails(call, *args, **kwargs):
@@ -151,12 +153,12 @@ def test_kiwoom_signs_in_and_registers_as_in_its_examples():
     plan = plan_stream("kiwoom", "paper", (*KRX, ("000660", "000660", "KRX")), BOTH)
     assert (plan.host, plan.port, plan.path) == ("mockapi.kiwoom.com", 10000, "/api/dostk/websocket")
     assert requests(plan, TOKEN) == [
-        ("LOGIN", {"trnm": "LOGIN", "token": TOKEN}),
-        ("REG", {"trnm": "REG", "grp_no": "1", "refresh": "1",
+        ("LOGIN", None, {"trnm": "LOGIN", "token": TOKEN}),
+        ("REG", None, {"trnm": "REG", "grp_no": "1", "refresh": "1",
                  "data": [{"item": ["005930", "000660"], "type": ["0B", "0D"]}]})]
     plan = plan_stream("kiwoom", "live", US, BOTH)
     assert (plan.host, plan.path) == ("api.kiwoom.com", "/api/us/websocket")
-    assert requests(plan, TOKEN)[1][1]["data"] == [
+    assert requests(plan, TOKEN)[1][2]["data"] == [
         {"item": [{"jmcode": "BRKb", "stex_tp": "NY"}], "type": ["FE", "FT"]}]
 
 
@@ -165,9 +167,9 @@ def test_meritz_registers_one_feed_at_a_time():
     assert (plan.host, plan.port, plan.path) == ("openapi.imeritz.com", 29443, "/websocket")
     kinds = ["ohhts_exst_cntd", "ohhts_exst_cntg", "ohhts_exst_cnta", "ohhts_exst_aspr"]
     assert requests(plan, TOKEN) == [
-        (kind, {"header": {"token": f"Bearer {TOKEN}", "tr_type": "1"},
+        (kind, "NY@BRKb", {"header": {"token": f"Bearer {TOKEN}", "tr_type": "1"},
                 "body": {"tr_cd": kind, "tr_key": "NY@BRKb"}}) for kind in kinds]
-    assert [name for name, _ in requests(plan_stream("meritz", "live", KRX, BOTH), TOKEN)] == [
+    assert [name for name, _, _ in requests(plan_stream("meritz", "live", KRX, BOTH), TOKEN)] == [
         "ohhts_stck_cntg", "ohhts_stck_aspr"]
     assert [subscriptions("meritz", us, BOTH) for us in (False, True)] == [2, 4]
 
@@ -202,7 +204,7 @@ def test_kiwoom_us_trade_keeps_the_callers_symbol_and_claims_no_side(monkeypatch
     Server(monkeypatch, [real("FE", K_US_TRADE, "BRKb", stexTp="NY"), real("FT", k_book(), "BRKb", stexTp="NY")])
     with stream(listings=US) as events:
         trade, book = events.read(2), events.read(2)
-    assert trade == StreamTrade("BRK.B", "NYSE", "kiwoom", Decimal("135.0700"), 25, 331, None, None, "03:20:00",
+    assert trade == StreamTrade("BRK.B", "NYSE", "kiwoom", Decimal("135.0700"), 25, 331, None, "+", "03:20:00",
                                 ms(2026, 12, 23, 8, 20), trade.received_at)
     assert (book.symbol, book.timestamp, trade.currency, book.currency) == ("BRK.B", None, "USD", "USD")
 
@@ -334,6 +336,29 @@ def test_a_book_out_of_order_is_refused(monkeypatch):
         assert fails(events.read, 2).reason == "stream_message_invalid"
 
 
+@pytest.mark.parametrize("broker,message,detail", [
+    ("kiwoom", real("0D", {"21": "172024"}), "51: MissingField"),
+    ("kiwoom", real("0D", {k: v for k, v in k_book().items() if k != "70"}), "70: MissingField"),
+    ("kiwoom", real("0D", {**k_book(), "50": None}), "50: MissingField"),
+    ("kiwoom", real("0D", {**k_book(), "50": "0e7", "70": "0"}), "50: InvalidNumber"),
+    ("kiwoom", real("0B", {**K_TRADE, "13": "-1"}), "13: NegativeVolume"),
+    ("meritz", m_data("ohhts_stck_aspr", {"shrn_iscd": "005930", "bsop_hour": "172303"}), "bidp1: MissingField"),
+    ("meritz", m_data("ohhts_stck_aspr", {**m_book(), "askp10": "0e7", "askp_rsqn10": "0"}), "askp10: InvalidNumber"),
+    ("meritz", m_data("ohhts_stck_cntg", {**M_TRADE, "acml_vol": "-1"}), "acml_vol: NegativeVolume")])
+def test_missing_or_impossible_values_are_not_an_empty_book(broker, message, detail, monkeypatch):
+    Server(monkeypatch, [message])
+    with stream(broker) as events:
+        assert fails(events.read, 2).detail == detail
+
+
+@pytest.mark.parametrize("volume,sign", [("+25", "+"), ("-25", "-"), ("25", None)])
+def test_the_unexplained_sign_of_a_us_volume_is_passed_on(volume, sign, monkeypatch):
+    Server(monkeypatch, [real("FE", {**K_US_TRADE, "15": volume}, "BRKb", stexTp="NY")])
+    with stream(listings=US) as events:
+        trade = events.read(2)
+    assert (trade.volume, trade.side, trade.side_code) == (25, None, sign)
+
+
 # --- pings
 
 
@@ -354,10 +379,12 @@ def test_a_ping_is_returned_unchanged_even_when_nobody_reads(ping, monkeypatch):
 @pytest.mark.parametrize("broker,script,cls,reason,detail", [
     ("kiwoom", [{"trnm": "LOGIN", "return_code": 8005, "return_msg": f"x {TOKEN} [8005:x]"}],
      kt.AuthenticationError, "stream_sign_in_refused", "return_code: 8005 [8005]"),
+    ("kiwoom", [("close", 1008)], kt.BrokerRejected, "stream_refused_by_broker", "close_code: 1008"),
     ("kiwoom", [OK["LOGIN"], {"trnm": "REG", "return_code": 1, "return_msg": TOKEN}],
      kt.BrokerRejected, "stream_refused_by_broker", "return_code: 1"),
     ("kiwoom", [OK["REG"]], kt.ResponseSchemaError, "stream_answer_unexpected", None),
-    ("kiwoom", [("close", 1000)], kt.TransportError, "stream_connection_lost", None),
+    ("kiwoom", [("close", 1000)], kt.BrokerUnavailable, "stream_closed_by_broker", None),
+    ("meritz", [("close", 1006)], kt.TransportError, "stream_connection_lost", None),
     ("meritz", [m_answer("ohhts_stck_cntg", "WSC00110")], kt.RateLimitExceeded, "stream_session_limit",
      "rsp_cd: WSC00110"),
     ("meritz", [m_answer("ohhts_stck_cntg", "EGW00202")], kt.BrokerRejected, "stream_refused_by_broker",
@@ -384,6 +411,76 @@ def test_a_lost_connection_shows_as_a_gap_and_is_made_again(code, monkeypatch):
         first, gap, second = (events.read(2) for _ in range(3))
     assert (first.volume, gap, second.volume) == (3, StreamGap("connection_lost"), 9)
     assert [link.sent for link in server.links] == [server.links[0].sent] * 2  # Only the same requests.
+
+
+def m_trade(volume):
+    return m_data("ohhts_stck_cntg", {**M_TRADE, "cntg_vol": str(volume)})
+
+
+@pytest.mark.parametrize("buffer", [100, 2, 1])
+@pytest.mark.parametrize("ending", [[("close", 1006)], []])
+def test_quotes_of_a_failed_attempt_are_followed_by_a_gap(ending, buffer, monkeypatch):
+    acks = [m_answer("ohhts_stck_cntg"), m_answer("ohhts_stck_aspr")]
+    server = Server(monkeypatch, [*acks, m_trade(1), ("close", 1006)], [acks[0], m_trade(2), *ending],
+                    [*acks, m_trade(3)], answer=False)
+    monkeypatch.setattr(_stream, "ANSWER_S", 0.1)
+    with stream("meritz", buffer=buffer) as events:
+        if buffer < 100:  # Read nothing until all of it has arrived.
+            deadline = time.monotonic() + 5
+            while not (len(server.links) == 3 and events._shown == 3) and time.monotonic() < deadline:
+                time.sleep(0.005)
+        seen, volume = [], 0
+        while volume != 3:
+            event = events.read(2)
+            volume = getattr(event, "volume", 0)
+            seen.append(volume or event)
+    gap = StreamGap("connection_lost")
+    assert seen == {100: [1, gap, 2, gap, 3], 2: [StreamGap("connection_lost", 2), gap, 3],
+                    1: [StreamGap("connection_lost", 2), 3]}[buffer]
+
+
+@pytest.mark.parametrize("code", [1002, 1003, 1007, 1008, 1009, 1010, 3000, 4001])
+@pytest.mark.parametrize("while_opening", [False, True])
+def test_a_refusing_close_code_is_final(code, while_opening, monkeypatch):
+    first = [OK["LOGIN"], OK["REG"], ("close", 1006 if while_opening else code)]
+    server = Server(monkeypatch, first, [("close", code)], [], answer=False)
+    with stream() as events:
+        if while_opening:
+            assert events.read(2) == StreamGap("connection_lost")
+        error = fails(events.read, 2)
+    assert (type(error), error.reason, error.detail) == (
+        kt.BrokerRejected, "stream_refused_by_broker", f"close_code: {code}")
+    assert len(server.links) == 1 + while_opening
+
+
+def test_a_wrong_certificate_is_final_when_reconnecting(monkeypatch):
+    server = Server(monkeypatch, [("close", 1006)], kt.TransportError("tls_handshake_failed", stage="stream"), [])
+    with stream() as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        assert fails(events.read, 2).reason == "tls_handshake_failed"
+    assert len(server.links) == 1 and len(server.scripts) == 1
+
+
+@pytest.mark.parametrize("change", [{"tr_type": "2"}, {"tr_key": "000660"}])
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_an_answer_about_something_else_is_no_subscription(change, reconnect, monkeypatch):
+    wrong = m_answer("ohhts_stck_cntg")
+    wrong["header"] |= change
+    good = [m_answer("ohhts_stck_cntg"), ("close", 1006)]
+    Server(monkeypatch, *([good] if reconnect else []), [wrong], [], answer=False)
+    if reconnect:
+        with stream("meritz", channels=("trades",)) as events:
+            assert events.read(2) == StreamGap("connection_lost")
+            assert fails(events.read, 2).reason == "stream_answer_unexpected"
+    else:
+        assert fails(stream, "meritz", channels=("trades",)).reason == "stream_answer_unexpected"
+
+
+def test_the_share_named_in_an_answer_may_be_the_right_one(monkeypatch):
+    answer = m_answer("ohhts_stck_cntg")
+    answer["header"]["tr_key"] = "005930"
+    Server(monkeypatch, [answer], answer=False)
+    stream("meritz", channels=("trades",)).close()
 
 
 def test_reconnecting_is_limited(monkeypatch):
@@ -495,6 +592,124 @@ def test_closing_ends_the_iteration_and_the_thread(monkeypatch):
         events.__reduce_ex__(4)
 
 
+def waiting_token(release, asked):
+    """The first call answers at once. Later ones wait, as for a slow token request."""
+    def token():
+        if asked:
+            asked.append(1)
+            release.wait(5)
+        else:
+            asked.append(1)
+        return TOKEN
+    return token
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.002)
+    assert condition()
+
+
+def test_close_does_not_claim_an_end_that_has_not_come(monkeypatch):
+    server = Server(monkeypatch, [("close", 1006)], [])
+    monkeypatch.setattr(_stream, "CLOSE_S", 0.05)
+    release, asked, ended = threading.Event(), [], []
+    events = QuoteStream(plan_stream("kiwoom", "paper", KRX, BOTH), waiting_token(release, asked), buffer=9,
+                         on_end=ended.append)._start()
+    wait_for(lambda: len(asked) == 2)
+    events.close()
+    assert not events.closed and not ended and events._thread.is_alive()
+    assert fails(events.read, 0).reason == "stream_closed"
+    release.set()
+    wait_for(lambda: events.closed)
+    assert ended == [events] and len(server.links) == 1  # No connection after the close.
+
+
+def test_the_place_is_kept_until_the_thread_has_ended(monkeypatch):
+    server = Server(monkeypatch, [("close", 1006)], [])
+    monkeypatch.setattr(_stream, "CLOSE_S", 0.05)
+    release, asked = threading.Event(), []
+    client, _ = open_client(monkeypatch)
+    token = waiting_token(release, asked)
+    monkeypatch.setattr(type(client), "_stream_token", lambda self: token())
+    events = client.stream(["005930"])
+    wait_for(lambda: len(asked) == 2)
+    events.close()
+    assert fails(client.stream, ["000660"]).reason == "stream_already_open"
+    client.close()
+    assert not events.closed and client._cleared
+    release.set()
+    wait_for(lambda: events.closed and not client._streams)
+    assert len(server.links) == 1
+
+
+def test_a_stream_starts_once(monkeypatch):
+    server = Server(monkeypatch, [real("0B", K_TRADE)], [])
+    with stream() as events:
+        thread = events._thread
+        assert fails(events._start).reason == "stream_already_open"
+        assert events.read(2).volume == 3 and events._thread is thread
+    assert len(server.links) == 1 and not thread.is_alive() and events.closed
+
+
+def test_a_stream_closed_before_its_start_never_connects(monkeypatch):
+    server, ended = Server(monkeypatch, []), []
+    events = QuoteStream(plan_stream("kiwoom", "paper", KRX, BOTH), lambda: TOKEN, buffer=9, on_end=ended.append)
+    events.close()
+    assert events.closed and fails(events._start).reason == "stream_closed"
+    assert ended == [events] and not server.links
+
+
+def test_no_free_thread_leaves_the_client_usable(monkeypatch):
+    server = Server(monkeypatch, [])
+    client, _ = open_client(monkeypatch)
+    with monkeypatch.context() as broken:
+        broken.setattr(threading.Thread, "start", lambda self: (_ for _ in ()).throw(RuntimeError("no thread")))
+        error = fails(client.stream, ["005930"])
+    assert (type(error), error.reason) == (kt.TransportError, "stream_failed")
+    assert not client._streams and not server.links
+    client.stream(["005930"]).close()
+    client.close()
+    assert client._cleared
+
+
+def test_starting_and_closing_at_the_same_time(monkeypatch):
+    for turn in range(60):
+        server, ended = Server(monkeypatch, []), []
+        events = QuoteStream(plan_stream("kiwoom", "paper", KRX, BOTH), lambda: TOKEN, buffer=9,
+                             on_end=ended.append)
+        closer = threading.Thread(target=lambda wait=turn % 6, it=events: (time.sleep(wait / 5000), it.close()))
+        closer.start()
+        try:
+            events._start()
+        except kt.ClientClosed:
+            pass
+        closer.join(5)
+        events.close()
+        assert events.closed and ended == [events] and len(server.links) <= 1
+        assert events._thread is None or not events._thread.is_alive()
+
+
+def test_a_finished_stream_holds_no_token(monkeypatch):
+    secret = "".join(["synthetic", "-held-", "token"])  # Not a constant of this module.
+    Server(monkeypatch, [OK["LOGIN"], OK["REG"], ("close", 1006)],
+           [{"trnm": "LOGIN", "return_code": 8005, "return_msg": "x"}], answer=False)
+    events = stream(token=[secret].__getitem__(0).__str__)
+    assert events.read(2) == StreamGap("connection_lost")
+    wait_for(lambda: events.closed)
+    seen, todo = set(), [events]
+    while todo:
+        thing = todo.pop()
+        if id(thing) in seen or isinstance(thing, (type, types.ModuleType, types.FunctionType)):
+            continue
+        seen.add(id(thing))
+        assert not (type(thing) is str and secret in thing), "the token is still held"
+        todo += gc.get_referents(thing)
+    assert len(seen) > 20
+    assert fails(events.read, 0).reason == "stream_sign_in_refused"
+
+
 @pytest.mark.parametrize("timeout", [-1, float("nan"), "1", True])
 def test_a_wrong_timeout_is_refused(timeout, monkeypatch):
     Server(monkeypatch, [])
@@ -507,7 +722,7 @@ def test_a_wrong_timeout_is_refused(timeout, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_rest(monkeypatch):
-    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: None)
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds, opening: None)
 
 
 def open_client(monkeypatch, broker="kiwoom"):
@@ -544,7 +759,7 @@ def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, loo
     if venue == "KRX":
         pytest.importorskip("_ktradelink_native")  # Decodes the KRX quote.
     policy, rests = _pacing._policy, []
-    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: rests.append(seconds))
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds, opening: rests.append(seconds))
     monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
     listed = {"BRKb", "KO"}
 
@@ -647,7 +862,7 @@ def test_other_brokers_and_a_closed_network_are_refused(monkeypatch):
 # --- asyncio
 
 
-def test_the_async_engine_streams_and_a_cancelled_opening_leaves_nothing(monkeypatch):
+def test_the_async_engine_streams(monkeypatch):
     server = Server(monkeypatch, [real("0B", K_TRADE), real("0B", {**K_TRADE, "15": "+9"})], [])
     monkeypatch.setattr(kt.BrokerClient, "fetch_ticker", lambda self, symbol, venue="KRX": None)
     monkeypatch.setattr(kt.BrokerClient, "_stream_token", lambda self: TOKEN)
@@ -668,17 +883,99 @@ def test_the_async_engine_streams_and_a_cancelled_opening_leaves_nothing(monkeyp
                 await events.read()
             assert [event async for event in events] == []
 
-            slow = threading.Event()
-            monkeypatch.setattr(kt.BrokerClient, "fetch_ticker", lambda self, symbol, venue="KRX": slow.wait(5))
+    asyncio.run(asyncio.wait_for(main(), 20))
+    assert len(server.links) == 1
+
+
+def async_engine(monkeypatch):
+    monkeypatch.setattr(kt.BrokerClient, "_stream_token", lambda self: TOKEN)
+    engine = AsyncBrokerEngine(environment="paper")
+
+    def add():
+        engine.add_broker("kiwoom", credentials=kt.Credentials("k", "s"), allow_network=True,
+                          accept_unverified=True)
+        return engine._engine._clients["kiwoom"]
+
+    return engine, add
+
+
+async def until(condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.002)
+
+
+def test_cancelling_during_the_share_check_makes_no_connection(monkeypatch):
+    """A connection would throw out another program that uses the Kiwoom account."""
+    server, asked, release = Server(monkeypatch, []), threading.Event(), threading.Event()
+    monkeypatch.setattr(kt.BrokerClient, "fetch_ticker",
+                        lambda self, symbol, venue="KRX": asked.set() or release.wait(5))
+
+    async def main():
+        engine, add = async_engine(monkeypatch)
+        async with engine:
+            client = add()
             opening = asyncio.ensure_future(engine.stream("kiwoom", ["005930"]))
-            await asyncio.sleep(0.05)
+            await until(asked.is_set)
             opening.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await opening
-            slow.set()
+            release.set()
+            await until(lambda: not client._streams)
+            await asyncio.sleep(0.05)
+            assert not server.links
 
     asyncio.run(asyncio.wait_for(main(), 20))
-    assert len(server.links) == 2 and server.links[1].closed.is_set()
+
+
+def test_cancelling_while_waiting_for_an_answer_closes_the_connection(monkeypatch):
+    server = Server(monkeypatch, [], answer=False)
+    monkeypatch.setattr(kt.BrokerClient, "fetch_ticker", lambda self, symbol, venue="KRX": None)
+
+    async def main():
+        engine, add = async_engine(monkeypatch)
+        async with engine:
+            client = add()
+            opening = asyncio.ensure_future(engine.stream("kiwoom", ["005930"]))
+            await until(lambda: server.links and server.links[0].sent)
+            opening.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await opening
+            await until(lambda: not client._streams)
+            assert server.links[0].closed.is_set() and len(server.links[0].sent) == 1
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_a_paused_event_loop_gets_one_wakeup_and_loses_nothing(monkeypatch):
+    Server(monkeypatch, [])
+    trade = StreamTrade("005930", "KRX", "kiwoom", Decimal(1), 1, 1, None, None, "09:00:00", None, 1)
+
+    async def main():
+        plain = await asyncio.to_thread(stream, buffer=3)
+        async with _stream.AsyncQuoteStream(plain) as events:
+            loop, queued = asyncio.get_running_loop(), []
+            real_call = loop.call_soon_threadsafe
+            monkeypatch.setattr(loop, "call_soon_threadsafe",
+                                lambda call, *args: queued.append(call) or real_call(call, *args))
+            waiting = [asyncio.ensure_future(events.read(5)) for _ in range(2)]
+            await asyncio.sleep(0.01)
+            for _ in range(10_000):  # This loop runs no callback meanwhile.
+                plain._push(trade)
+            assert len(queued) == 1
+            assert await asyncio.gather(*waiting) == [StreamGap("buffer_full", 9_997), trade]
+            assert [await events.read(0), await events.read(0), await events.read(0)] == [trade, trade, None]
+            last = asyncio.ensure_future(events.read())
+            await asyncio.sleep(0.01)
+            await asyncio.to_thread(plain._push, trade)
+            assert await last == trade
+            ending = asyncio.ensure_future(events.read())
+            await asyncio.sleep(0.01)
+            await asyncio.to_thread(plain.close)
+            with pytest.raises(kt.ClientClosed):
+                await ending
+
+    asyncio.run(asyncio.wait_for(main(), 20))
 
 
 def test_the_plain_stream_also_works_where_a_loop_is_running(monkeypatch):
@@ -754,7 +1051,7 @@ def test_a_real_connection_over_tls(local, certificate, monkeypatch, caplog):
     plan = plan_stream("kiwoom", "paper", KRX, BOTH)
     plan = type(plan)("kiwoom", "localhost", port, plan.path, plan.topics)
     with caplog.at_level("DEBUG"):
-        with QuoteStream(plan, lambda: TOKEN, buffer=10, on_end=lambda _: None).start() as events:
+        with QuoteStream(plan, lambda: TOKEN, buffer=10, on_end=lambda _: None)._start() as events:
             assert events.read(5).volume == 3
             assert fails(events.read, 5).reason == "stream_closed_by_broker"
     assert seen == [("/api/dostk/websocket", "LOGIN"), '{"trnm":"PING"}']
@@ -775,7 +1072,7 @@ def test_closing_interrupts_a_quiet_real_connection(local, certificate, monkeypa
 
     plan = plan_stream("kiwoom", "paper", KRX, BOTH)
     plan = type(plan)("kiwoom", "localhost", local(handler), plan.path, plan.topics)
-    events = QuoteStream(plan, lambda: TOKEN, buffer=10, on_end=lambda _: None).start()
+    events = QuoteStream(plan, lambda: TOKEN, buffer=10, on_end=lambda _: None)._start()
     assert events.read(0.05) is None
     started = time.monotonic()
     events.close()
@@ -803,8 +1100,66 @@ def test_a_redirect_or_wrong_path_is_not_followed(status, local, certificate, mo
 
     port = local(lambda ws: None, process_request=refuse)
     error = fails(connect_once, port, "/websocket")
-    assert error.reason == "stream_connect_failed" and asked == ["/websocket"]
-    assert status == 302 or error.detail == "status: 404"
+    assert error.reason == "stream_refused_by_broker" and asked == ["/websocket"]
+    assert error.detail == f"status: {status}"
+
+
+def refusing(local, status, asked):
+    """The first connection works and is dropped. The later ones get ``status``."""
+    def handler(ws):
+        for answer in OK.values():
+            ws.recv()
+            ws.send(json.dumps(answer))
+        ws.close(1012)
+
+    def answer(ws, request):
+        asked.append(status)
+        return None if len(asked) == 1 else ws.respond(status, "no")
+
+    return local(handler, process_request=answer)
+
+
+def local_stream(port):
+    plan = plan_stream("kiwoom", "paper", KRX, BOTH)
+    return QuoteStream(type(plan)("kiwoom", "localhost", port, plan.path, plan.topics), lambda: TOKEN, buffer=9,
+                       on_end=lambda _: None)._start()
+
+
+@pytest.mark.parametrize("status,cls,reason,times", [
+    (401, kt.AuthenticationError, "stream_sign_in_refused", 2), (403, kt.AuthenticationError, "stream_sign_in_refused", 2),
+    (404, kt.BrokerRejected, "stream_refused_by_broker", 2), (429, kt.RateLimitExceeded, "http_rate_limited", 2),
+    (503, kt.TransportError, "stream_reconnect_failed", 4)])
+def test_only_a_server_error_is_followed_by_another_attempt(
+        status, cls, reason, times, local, certificate, monkeypatch):
+    trust(monkeypatch, certificate)
+    monkeypatch.setattr(_stream, "BACKOFF_S", (0.0, 0.0, 0.0))
+    asked = []
+    with local_stream(refusing(local, status, asked)) as events:
+        assert events.read(5) == StreamGap("connection_lost")
+        error = fails(events.read, 5)
+    assert (type(error), error.reason, len(asked)) == (cls, reason, times)
+    assert status == 503 or error.detail == f"status: {status}"
+
+
+@pytest.mark.parametrize("message,detail", [("x" * (2**20 + 1), "message: TooLarge"), (b"\xff\xfe", "message: InvalidFrame")])
+def test_a_message_that_breaks_the_rules_is_final(message, detail, local, certificate, monkeypatch):
+    trust(monkeypatch, certificate)
+    monkeypatch.setattr(_stream, "BACKOFF_S", (0.0, 0.0, 0.0))
+    opened = []
+
+    def handler(ws):
+        opened.append(1)
+        for answer in OK.values():
+            ws.recv()
+            ws.send(json.dumps(answer))
+        ws.send(message)
+        for _ in ws:
+            pass
+
+    with local_stream(local(handler)) as events:
+        error = fails(events.read, 5)
+    assert (type(error), error.reason, error.detail) == (kt.ResponseSchemaError, "stream_message_invalid", detail)
+    assert len(opened) == 1
 
 
 def test_nothing_listening(unused_port=1):
