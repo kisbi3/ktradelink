@@ -1,4 +1,4 @@
-"""KRX daily bars with the trades after the regular session (ADR 0052).
+"""Korean daily bars with the trades after the regular session (ADR 0052).
 
 Kiwoom ka10081 and Meritz ohhts_1002_003r with ``exch_use_yn=N`` gave the same
 bars. They are labeled ``extended`` and never pass for the regular session.
@@ -26,6 +26,13 @@ from ktradelink.models import Candle
 from ktradelink.models.candle import _session_anchor
 
 _DATE = re.compile("[0-9]{8}")
+# How each broker names the market: a suffix of the code at Kiwoom, a parameter at Meritz.
+DAILY_VENUES = {
+    "KRX": {"kiwoom": "", "meritz": "J"},
+    "NXT": {"kiwoom": "_NX", "meritz": "NJ"},
+    "BROKER_COMPOSITE": {"kiwoom": "_AL", "meritz": "TJ"},
+}
+COMPOSITE_SCOPE = "KRX and NXT daily bars combined by the broker"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +51,17 @@ class ExtendedDailyPlan:
     query: tuple[tuple[str, str], ...]
     public_headers: tuple[tuple[str, str], ...]
     json_body: str | None
-    venue: str = "KRX"
+    venue: str
     session: str = "extended"
+
+    @property
+    def sent_symbol(self) -> str:
+        """The code as Kiwoom receives it and repeats it in its answer."""
+        return self.symbol + (DAILY_VENUES[self.venue]["kiwoom"] if self.broker == "kiwoom" else "")
+
+    @property
+    def scope(self) -> str | None:
+        return COMPOSITE_SCOPE if self.venue == "BROKER_COMPOSITE" else None
 
 
 def plan_extended_daily(
@@ -53,8 +69,8 @@ def plan_extended_daily(
     since_ms: int | None, until_ms: int | None, limit: int | None,
 ) -> ExtendedDailyPlan | None:
     """Return None when a valid interval contains no label requiring a bar."""
-    if (type(broker) is not str or broker not in ("kiwoom", "meritz") or venue != "KRX"
-            or type(environment) is not str):
+    if (type(broker) is not str or broker not in ("kiwoom", "meritz") or type(venue) is not str
+            or venue not in DAILY_VENUES or type(environment) is not str):
         raise QuotePlanUnavailable("Extended daily route unavailable")
     origin = _origin(broker, environment)
     code = _checked_symbol(broker, symbol)
@@ -73,13 +89,14 @@ def plan_extended_daily(
         # Without exch_use_yn, prices are those of the regular session and the volume is not.
         return ExtendedDailyPlan(
             *common, "GET", "/market/v1/candles/days",
-            (("mrkt_div_code", "J"), ("exch_use_yn", "N"), ("iscd", code), ("mod_stpr_cls_code", "0"),
-             ("from", start), ("to", end)), (), None)
+            (("mrkt_div_code", DAILY_VENUES[venue]["meritz"]), ("exch_use_yn", "N"), ("iscd", code), ("mod_stpr_cls_code", "0"),
+             ("from", start), ("to", end)), (), None, venue)
     return ExtendedDailyPlan(
         *common, "POST", "/api/dostk/chart", (),
         (("content-type", "application/json;charset=UTF-8"), ("api-id", "ka10081"),
          ("cont-yn", "N"), ("next-key", "")),
-        json.dumps({"stk_cd": code, "base_dt": end, "upd_stkpc_tp": "1"}, separators=(",", ":")))
+        json.dumps({"stk_cd": code + DAILY_VENUES[venue]["kiwoom"], "base_dt": end, "upd_stkpc_tp": "1"},
+                   separators=(",", ":")), venue)
 
 
 def _price(broker: str, row: dict, field: str) -> Decimal:
@@ -117,7 +134,7 @@ def _bar(plan: ExtendedDailyPlan, row: dict) -> Candle:
         plan.symbol, plan.venue, plan.broker, "1d", anchor, label,
         open=_price(broker, row, start), high=_price(broker, row, high), low=_price(broker, row, low),
         close=_price(broker, row, close), volume=volume,
-        adjustment="adjusted", session=plan.session,
+        adjustment="adjusted", session=plan.session, scope_description=plan.scope,
     )
 
 

@@ -50,6 +50,7 @@ from ktradelink._daily_history import (
 )
 from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes, refusal_detail
 from ktradelink._extended_daily import (
+    DAILY_VENUES,
     ExtendedDailyPlan,
     decode_extended_daily,
     extended_continuation,
@@ -306,7 +307,8 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
 
     Anything not listed is unsupported. Toss books are composite only.
     One row per method and environment describes Korean venues. US tickers,
-    order books, daily, minute and tick bars (ADR 0042, 0043, 0047, 0050) have no row.
+    order books, daily, minute and tick bars (ADR 0042, 0043, 0047, 0050) have no row,
+    nor have the daily bars of NXT and of both Korean markets combined (ADR 0052).
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -919,11 +921,14 @@ class BrokerClient:
         limit: int | None = None, *, until: int | None = None, venue: str = "KRX",
         adjustment: str, session: str = "regular", params: Mapping[str, object] | None = None,
     ) -> tuple[Candle, ...]:
-        """Experimental Kiwoom or Meritz adjusted KRX daily candles, oldest first.
+        """Experimental Kiwoom or Meritz adjusted Korean daily candles, oldest first.
 
         ``session="extended"`` includes trades after the regular session and works
         the same at both, at Meritz for at most one year per call. The default
         ``session="regular"`` leaves them out and exists only at Kiwoom.
+        With ``session="extended"``, ``venue`` is ``"KRX"``, ``"NXT"`` or
+        ``"BROKER_COMPOSITE"``, which is both markets combined by the broker.
+        A share can lack days on NXT, so missing NXT days are not an error.
         Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
         A label is Seoul midnight. The last label is the adjustment base date.
         Skip known KRX closures in 2020–2027. A window containing no
@@ -942,7 +947,9 @@ class BrokerClient:
             return cast(tuple[Candle, ...], self._us_quote(
                 "fetch_ohlcv", symbol, venue, params, limit=limit, since_ms=since, until_ms=until))
         end = self._deadline()
-        _check_read_request(self._broker, symbol, venue, params)
+        chosen = (self._broker in _DAILY_SESSIONS and type(session) is str and session == "extended"
+                  and type(venue) is str and venue in DAILY_VENUES)
+        _check_read_request(self._broker, symbol, "KRX" if chosen else venue, params)
         if any(type(value) is not str for value in (timeframe, adjustment, session)):
             raise InvalidParameter("invalid_daily_options")
         if (session not in _DAILY_SESSIONS.get(self._broker, ())
@@ -1690,7 +1697,7 @@ class BrokerClient:
                 type(plan) is UsPlan and (
                     self._broker == "kis" or plan.quote_method in (
                         "fetch_ohlcv", *UNITS, FIND_VENUE))
-            ) else plan.symbol,
+            ) else plan.sent_symbol if type(plan) is ExtendedDailyPlan else plan.symbol,
             order_book=type(plan) is OrderBookRequestPlan or (
                 type(plan) is UsPlan and self._broker == "toss"
                 and plan.quote_method in ("fetch_order_book", "fetch_ohlcv")),
@@ -1780,7 +1787,7 @@ class BrokerClient:
             return select_daily(plan, cast(tuple[Candle, ...], result),
                                 continuation=response.daily_continuation)
         if type(plan) is ExtendedDailyPlan:
-            return select_daily(plan, cast(tuple[Candle, ...], result), session=plan.session,
+            return select_daily(plan, cast(tuple[Candle, ...], result), session=plan.session, scope=plan.scope,
                                 continuation=response.daily_continuation if self._broker == "kiwoom"
                                 else extended_continuation(text))
         if type(plan) is MarketPlan:

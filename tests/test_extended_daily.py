@@ -1,4 +1,4 @@
-"""ADR 0052. One call for the KRX bars with later trades. Synthetic values, every connection is a mock."""
+"""ADR 0052. One call for the daily bars with later trades. Synthetic values, every connection is a mock."""
 
 import json
 from dataclasses import replace
@@ -36,12 +36,12 @@ def ask(monkeypatch):
     """Read once at Kiwoom and return the result or the error, and the request."""
     monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: NOW)
 
-    def ask(payload, *, environment="paper", api_id="ka10081", flag="N", key="", **change):
+    def ask(payload, *, symbol="005930", environment="paper", api_id="ka10081", flag="N", key="", **change):
         sent = connection(payload, api_id=api_id, flag=flag, key=key)
         queue = [token(), sent]
         monkeypatch.setattr("http.client.HTTPSConnection", lambda *args, **options: queue.pop(0))
         try:
-            found = kiwoom(environment=environment).fetch_ohlcv("005930", **FRI_TO_MON | change)
+            found = kiwoom(environment=environment).fetch_ohlcv(symbol, **FRI_TO_MON | change)
         except kt.KTradeLinkError as error:
             found = error
         assert not queue
@@ -116,7 +116,7 @@ def test_older_rows_a_limit_and_long_ranges(ask):
 
 @pytest.mark.parametrize("change", [
     {"path": "/api/dostk/ordr"}, {"json_body": "{}"}, {"public_headers": ()}, {"origin": "https://api.kiwoom.com"},
-    {"session": "regular"}])
+    {"session": "regular"}, {"venue": "NXT"}, {"venue": "BROKER_COMPOSITE"}])
 def test_a_changed_plan_is_not_sent(change):
     provider, identity, _ = setup("kiwoom", "paper")
     cache = InMemoryTokenCache()
@@ -126,3 +126,82 @@ def test_a_changed_plan_is_not_sent(change):
     assert wire.build_quote_request(plan, identity, provider, cache, now_ms=2).source == plan
     with pytest.raises(wire.TransportError):
         wire.build_quote_request(replace(plan, **change), identity, provider, cache, now_ms=2)
+
+
+VENUES = {"KRX": ("", "J", None), "NXT": ("_NX", "NJ", None),
+          "BROKER_COMPOSITE": ("_AL", "TJ", "KRX and NXT daily bars combined by the broker")}
+
+
+@pytest.mark.parametrize("venue", VENUES)
+def test_each_market_is_asked_for_and_named_the_same_way(venue, ask, monkeypatch):
+    suffix, code, scope = VENUES[venue]
+    ours, call = ask(page(MONDAY, FRIDAY, stk_cd="005930" + suffix), venue=venue)
+    assert json.loads(call.kwargs["body"])["stk_cd"] == "005930" + suffix
+    _, (sent,) = replies(monkeypatch, answer([BAR, {**BAR, "date": "20261218", "acml_vol": 0}]))
+    theirs = meritz().fetch_ohlcv("005930", venue=venue, **FRI_TO_MON)
+    path = sent.request.call_args.args[1]
+    assert f"mrkt_div_code={code}&exch_use_yn=N&iscd=005930&" in path
+    for bar in (*ours, *theirs):
+        assert (bar.symbol, bar.venue, bar.scope_description, bar.currency) == ("005930", venue, scope, "KRW")
+    assert [(bar.session_date, bar.close, bar.volume) for bar in ours] == [
+        (bar.session_date, bar.close, bar.volume) for bar in theirs]
+
+
+@pytest.mark.parametrize("asked", VENUES)
+@pytest.mark.parametrize("answered", VENUES)
+def test_an_answer_for_another_market_is_refused(asked, answered, ask):
+    found, _ = ask(page(MONDAY, FRIDAY, stk_cd="005930" + VENUES[answered][0]), venue=asked)
+    if asked == answered:
+        assert len(found) == 2
+    else:
+        assert found.reason == "quote_symbol_unverified"
+
+
+@pytest.mark.parametrize("rows,options,days", [
+    ((MONDAY,), {}, ["2026-12-21"]),  # The share did not trade there on Friday.
+    ((FRIDAY,), {}, ["2026-12-18"]),
+    ((), {}, []),
+    ((MONDAY, FRIDAY), {"limit": 1}, ["2026-12-18"]),
+    ((MONDAY, FRIDAY), {"flag": "Y", "key": "A1"}, ["2026-12-18", "2026-12-21"]),
+    ((MONDAY, row("20261217")), {"flag": "Y", "key": "A1"}, ["2026-12-21"]),
+    ((MONDAY,), {"flag": "Y", "key": "A1"}, "daily_more_pages_indicated"),
+    ((), {"flag": "Y", "key": "A1"}, "daily_more_pages_indicated"),
+    ((MONDAY,), {"flag": "Y"}, "daily_continuation_invalid"),
+    ((MONDAY, row("20261220")), {}, "daily_bar_on_closure"),
+    ((row("20261222"), MONDAY), {}, "daily_page_dates_invalid"),
+    ((MONDAY, MONDAY), {}, "daily_page_dates_invalid"),
+])
+def test_missing_days_are_allowed_on_nxt_but_not_an_unfinished_page(rows, options, days, ask):
+    found, _ = ask(page(*rows, stk_cd="005930_NX"), venue="NXT", **options)
+    assert ([bar.session_date for bar in found] if type(found) is tuple else found.reason) == days
+
+
+def test_missing_days_on_nxt_at_meritz(monkeypatch):
+    replies(monkeypatch, answer([BAR]))
+    found = meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)
+    assert [bar.session_date for bar in found] == ["2026-12-21"]
+    replies(monkeypatch, answer([BAR], tr_cont="1"))
+    with pytest.raises(kt.IncompleteMarketData, match="daily_more_pages_indicated"):
+        meritz().fetch_ohlcv("005930", venue="NXT", **FRI_TO_MON)
+
+
+def test_combined_bars_need_every_day(ask):
+    error, _ = ask(page(MONDAY, stk_cd="005930_AL"), venue="BROKER_COMPOSITE")
+    assert error.reason == "daily_coverage_unproven"
+
+
+@pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE"])
+def test_other_requests_stay_krx_only(venue, monkeypatch):
+    replies(monkeypatch)
+    query = {name: value for name, value in FRI_TO_MON.items() if name != "session"}
+    for make in (kiwoom, meritz):
+        with pytest.raises(kt.UnsupportedCapability, match="venue_not_supported"):
+            make().fetch_ohlcv("005930", venue=venue, **query)
+        for call in ("fetch_ticker", "fetch_order_book", "fetch_minute_ohlcv"):
+            with pytest.raises(kt.UnsupportedCapability):
+                getattr(make(), call)("005930", venue=venue)
+        for symbol in ("005930_NX", "005930_AL"):
+            with pytest.raises(kt.KTradeLinkError):
+                make().fetch_ohlcv(symbol, venue=venue, **FRI_TO_MON)
+    with pytest.raises(kt.InvalidVenue):
+        kiwoom().fetch_ohlcv("005930", venue="SOR", **FRI_TO_MON)

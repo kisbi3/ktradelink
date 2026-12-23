@@ -103,7 +103,7 @@ def test_daily_range_is_checked_before_anything_is_sent(monkeypatch):
     whole = plan_extended_daily("meritz", "005930", venue="KRX", environment="live",
                                 since_ms=ms(12, 21, 2025), until_ms=ms(12, 22), limit=None)
     assert dict(whole.query)["from"] == "20251221" and dict(whole.query)["to"] == "20261221"
-    for bad in (dict(broker="kis"), dict(venue="NXT"), dict(environment="paper")):
+    for bad in (dict(broker="kis"), dict(venue="SOR"), dict(venue=None), dict(environment="paper")):
         options = dict(broker="meritz", symbol="005930", venue="KRX", environment="live",
                        since_ms=0, until_ms=1, limit=None)
         with pytest.raises(ValueError):
