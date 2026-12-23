@@ -62,13 +62,14 @@ class StreamPlan:
 class Answer:
     """The reply to a sign-in or a subscription. ``detail`` has short codes only.
 
-    ``action`` is Meritz's ``tr_type``, ``"1"`` for a registration. ``key`` is the share, if named.
+    ``action`` is Meritz's ``tr_type``, ``"1"`` for a registration. Kiwoom has another ``name`` for
+    each action instead. ``key`` is the share, if named.
     """
 
     name: object
     accepted: bool
     detail: str | None
-    action: object = None
+    action: object = "1"
     key: object = None
 
 
@@ -162,6 +163,14 @@ def _total(row: dict, field: str, count_of) -> int | None:
     return total
 
 
+def _mark(row: dict, field: str) -> str | None:
+    """A code of one character. Its value may be unknown, but longer text is not passed on."""
+    mark = _text(row, field)
+    if mark is not None and (len(mark) != 1 or not mark.isprintable()):
+        raise ValueError(f"{field}: InvalidValue")
+    return mark
+
+
 def _count(row: dict, field: str, count_of) -> int:
     count = count_of(row, field)
     if count is None:
@@ -174,11 +183,15 @@ def _count(row: dict, field: str, count_of) -> int:
 def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int,
                 ) -> Answer | tuple[StreamTrade | StreamBook, ...]:
     name = root.get("trnm")
-    if name != "REAL":
-        if "return_code" not in root:
-            return ()
+    if "return_code" in root:
         code = root["return_code"]
-        return Answer(name, type(code) in (int, str) and code in (0, "0"), kiwoom_refusal_codes(text))
+        accepted = type(code) in (int, str) and code in (0, "0")
+        if name != "REAL" or not accepted:
+            return Answer(name, accepted, kiwoom_refusal_codes(text))
+    elif name in ("LOGIN", "REG", "REMOVE"):
+        raise ValueError("return_code: MissingField")
+    if name != "REAL":
+        return ()
     rows = root.get("data")
     if type(rows) is not list:
         raise ValueError("data: InvalidEnvelope")
@@ -239,7 +252,7 @@ def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[Stream
         if _need_text(row, "hour_cls_code") != "0":
             return ()
         return (StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
-                            _total(row, "acml_vol", _meritz_whole), None, _text(row, "cntg_cls_code"),
+                            _total(row, "acml_vol", _meritz_whole), None, _mark(row, "cntg_cls_code"),
                             _clock(row, "bsop_hour"), None, now),)
     if _need_text(row, "iscd") != topic.key:
         raise ValueError("iscd: UnexpectedSymbol")

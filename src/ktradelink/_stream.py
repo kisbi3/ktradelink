@@ -17,6 +17,8 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Never, Self, SupportsIndex
 
 from ktradelink._stream_wire import (
@@ -62,6 +64,7 @@ _PASSING_CODES = (1000, 1001, 1005, 1006, 1011, 1012, 1013, 1014)
 _BROKEN_CODES = {1002: "InvalidFrame", 1003: "InvalidFrame", 1007: "InvalidText", 1009: "TooLarge"}
 
 
+_STATUS = re.compile(rb"HTTP/1\.[01] ([1-5][0-9]{2})[ \r]")
 # Class, reason, delivery, stage and detail. An exception itself would keep the token alive.
 _Failure = tuple[type[KTradeLinkError], str, DeliveryState, str | None, str | None]
 
@@ -76,6 +79,26 @@ class _Lost(Exception):
     def __init__(self, code: int | None = None, broken: str | None = None):
         self.code, self.broken = code, broken
         super().__init__("connection lost")
+
+
+# Raises when the stream that the running requests are for is not wanted any more.
+_WANTED: ContextVar[Callable[[], None] | None] = ContextVar("ktradelink_stream_wanted", default=None)
+
+
+@contextmanager
+def while_wanted(check: Callable[[], None]) -> Iterator[None]:
+    """Let ``check_wanted()`` stop the requests made inside, each before it is sent."""
+    before = _WANTED.set(check)
+    try:
+        yield
+    finally:
+        _WANTED.reset(before)
+
+
+def check_wanted() -> None:
+    check = _WANTED.get()
+    if check is not None:
+        check()
 
 
 class Opening:
@@ -170,15 +193,18 @@ class Link:
 async def open_link(host: str, port: int, path: str) -> Link:
     """Connect once, without a proxy from the environment and without following a redirect."""
     try:
-        from websockets.asyncio.client import connect
-        from websockets.exceptions import (
-            ConnectionClosed,
-            InvalidHandshake,
-            InvalidMessage,
-            InvalidStatus,
-        )
+        from websockets.asyncio.client import ClientConnection, connect
+        from websockets.exceptions import ConnectionClosed, InvalidHandshake
     except ImportError:
         raise UnsupportedCapability("websockets_not_installed", stage="stream") from None
+
+    start = bytearray()  # Of the server's answer. The library drops the status of an incomplete one.
+
+    class Watched(ClientConnection):
+        def data_received(self, data: bytes) -> None:
+            if len(start) < 16:
+                start.extend(data[:16 - len(start)])
+            super().data_received(data)
 
     class Once(connect):
         def process_redirect(self, exc: Exception) -> Exception:
@@ -189,25 +215,25 @@ async def open_link(host: str, port: int, path: str) -> Link:
         connection = await Once(
             f"wss://{host}:{port}{path}", ssl=_tls(), server_hostname=host, proxy=None,
             compression=None, ping_interval=None, open_timeout=CONNECT_S, close_timeout=2,
-            max_size=2**20, logger=_SILENT)
+            max_size=2**20, logger=_SILENT, create_connection=Watched)
         _keep_alive(connection.transport.get_extra_info("socket"))
         return Link(connection, ConnectionClosed)
-    except InvalidStatus as error:
-        failure = _refused_handshake(int(error.response.status_code))
-    except InvalidMessage as error:
-        # The line went away during the handshake, or this is not HTTP.
-        failure = (TransportError("stream_connect_failed", stage="stream")
-                   if isinstance(error.__cause__, (EOFError, OSError, type(None))) else _bad_handshake())
-    except InvalidHandshake:
-        failure = _bad_handshake()
     except ssl.SSLCertVerificationError:
         failure = TransportError("tls_handshake_failed", stage="stream")
-    except Exception:
-        failure = TransportError("stream_connect_failed", stage="stream")
+    except Exception as error:
+        # An answer that arrived completely but is no valid handshake.
+        failure = _failed_handshake(bytes(start), invalid=isinstance(error, InvalidHandshake)
+                                    and not isinstance(error.__cause__, (EOFError, OSError)))
     raise failure
 
 
-def _bad_handshake() -> KTradeLinkError:
+def _failed_handshake(start: bytes, *, invalid: bool) -> KTradeLinkError:
+    """Judged by the first bytes of the answer, however the connection ended after them."""
+    status = _STATUS.match(start)
+    if status is not None and status[1] != b"101":
+        return _refused_handshake(int(status[1]))
+    if not start or (status is not None and not invalid):
+        return TransportError("stream_connect_failed", stage="stream")  # The line was lost.
     return ResponseSchemaError("stream_message_invalid", stage="stream", detail="handshake: InvalidEnvelope",
                                delivery=DeliveryState.RESPONSE_RECEIVED)
 
@@ -351,6 +377,8 @@ class QuoteStream:
 
     def request_stop(self) -> None:
         """Ask the connection to end and drop unread events. Does not wait."""
+        if self._pid != os.getpid():
+            return
         with self._ready:
             self._stop.set()
             self._buffer.clear()
@@ -372,7 +400,7 @@ class QuoteStream:
         Waits up to five seconds for the thread. ``closed`` then says whether it has ended.
         """
         if self._pid != os.getpid():
-            return  # The thread and the connection belong to the parent process.
+            return  # The thread, its locks and the connection belong to the parent process.
         self.request_stop()
         with self._ready:
             thread = self._thread
@@ -449,9 +477,14 @@ class QuoteStream:
         if self._stop.is_set():
             raise asyncio.CancelledError
 
+    def _check_open(self) -> None:
+        if self._stop.is_set():
+            raise ClientClosed("stream_closed", stage="stream")
+
     async def _open(self) -> Link:
         assert self._token is not None
-        token = self._token()  # May send one token request. No connection is open yet.
+        with while_wanted(self._check_open):
+            token = self._token()  # May send one token request. No connection is open yet.
         self._check_stop()
         link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
         for name, key, message in requests(self._plan, token):
@@ -503,8 +536,8 @@ class QuoteStream:
                 if type(result) is Answer:
                     if not result.accepted:
                         raise self._refusal(result)
-                    if result.action not in (None, "1"):
-                        raise self._unexpected()  # Something was unsubscribed, which is never asked.
+                    if result.action != "1":
+                        raise self._unexpected()  # Nothing else than a registration is ever asked.
                     return result
                 assert type(result) is tuple
                 if result:
@@ -590,7 +623,8 @@ class QuoteStream:
         """Read until the connection ends."""
         try:
             while True:
-                await self._take(link, await link.receive())
+                if await self._take(link, await link.receive()) is not None:
+                    raise self._unexpected()  # Nothing was asked. It may be a removal.
         except _Lost as lost:
             return _Lost(lost.code, lost.broken)
 

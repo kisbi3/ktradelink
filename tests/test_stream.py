@@ -462,7 +462,7 @@ def test_a_wrong_certificate_is_final_when_reconnecting(monkeypatch):
     assert len(server.links) == 1 and len(server.scripts) == 1
 
 
-@pytest.mark.parametrize("change", [{"tr_type": "2"}, {"tr_key": "000660"}])
+@pytest.mark.parametrize("change", [{"tr_type": "2"}, {"tr_key": "000660"}, {"tr_type": None}, {"tr_type": 1}])
 @pytest.mark.parametrize("reconnect", [False, True])
 def test_an_answer_about_something_else_is_no_subscription(change, reconnect, monkeypatch):
     wrong = m_answer("ohhts_stck_cntg")
@@ -475,6 +475,60 @@ def test_an_answer_about_something_else_is_no_subscription(change, reconnect, mo
             assert fails(events.read, 2).reason == "stream_answer_unexpected"
     else:
         assert fails(stream, "meritz", channels=("trades",)).reason == "stream_answer_unexpected"
+
+
+def test_a_registration_answer_must_name_its_action(monkeypatch):
+    answer = m_answer("ohhts_stck_cntg")
+    del answer["header"]["tr_type"]
+    Server(monkeypatch, [answer], [], answer=False)
+    assert fails(stream, "meritz", channels=("trades",)).reason == "stream_answer_unexpected"
+
+
+KEYED = m_answer("ohhts_stck_cntg")
+KEYED["header"]["tr_key"] = "000660"
+
+
+@pytest.mark.parametrize("broker,message,reason,detail", [
+    ("meritz", m_answer("ohhts_stck_cntg"), "stream_answer_unexpected", None),
+    ("meritz", KEYED, "stream_answer_unexpected", None),
+    ("kiwoom", {"trnm": "REMOVE", "return_code": 0, "return_msg": ""}, "stream_answer_unexpected", None),
+    ("kiwoom", OK["REG"], "stream_answer_unexpected", None),
+    ("kiwoom", {"trnm": "REMOVE"}, "stream_message_invalid", "return_code: MissingField"),
+    ("kiwoom", {**real("0B", K_TRADE), "return_code": 1}, "stream_refused_by_broker", "return_code: 1")])
+def test_an_answer_that_nothing_asked_for_ends_the_stream(broker, message, reason, detail, monkeypatch):
+    trade = real("0B", K_TRADE) if broker == "kiwoom" else m_data("ohhts_stck_cntg", M_TRADE)
+    server = Server(monkeypatch, [message, trade], [])
+    with stream(broker) as events:
+        error = fails(events.read, 2)
+    assert (error.reason, error.detail) == (reason, detail) and len(server.links) == 1
+
+
+@pytest.mark.parametrize("answer", ["LOGIN", "REG"])
+def test_a_kiwoom_answer_without_its_code_is_final(answer, monkeypatch):
+    good = [OK["LOGIN"], OK["REG"], ("close", 1006)]
+    bad = [OK["LOGIN"]] * (answer == "REG") + [{"trnm": answer}]
+    server = Server(monkeypatch, good, bad, [], answer=False)
+    with stream() as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        assert fails(events.read, 2).detail == "return_code: MissingField"
+    assert len(server.links) == 2
+
+
+def test_quotes_with_a_good_code_are_shown(monkeypatch):
+    Server(monkeypatch, [{**real("0B", K_TRADE), "return_code": 0}])
+    with stream() as events:
+        assert events.read(2).volume == 3
+
+
+@pytest.mark.parametrize("code,shown", [("2", "2"), ("7", "7"), ("", None), (TOKEN, "error"), ("12", "error")])
+def test_only_one_character_of_a_side_code_is_passed_on(code, shown, monkeypatch):
+    Server(monkeypatch, [m_data("ohhts_stck_cntg", {**M_TRADE, "cntg_cls_code": code})])
+    with stream("meritz") as events:
+        if shown != "error":
+            assert events.read(2).side_code == shown
+            return
+        error = fails(events.read, 2)
+    assert error.detail == "cntg_cls_code: InvalidValue" and TOKEN not in repr(error)
 
 
 def test_the_share_named_in_an_answer_may_be_the_right_one(monkeypatch):
@@ -723,7 +777,7 @@ def test_a_wrong_timeout_is_refused(timeout, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_rest(monkeypatch):
-    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds, opening: None)
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: None)
 
 
 def open_client(monkeypatch, broker="kiwoom"):
@@ -752,21 +806,9 @@ def test_the_client_checks_each_share_then_subscribes(monkeypatch):
             {"item": [{"jmcode": "BRKb", "stex_tp": "NY"}, {"jmcode": "KO", "stex_tp": "NY"}], "type": ["FE"]}]
 
 
-@pytest.mark.parametrize("venue,symbols,lookups", [
-    ("US", ["BRK.B", "KO"], ["usa10098"] * 3), ("NYSE", ["BRKb", "KO"], ["usa20100"] * 2),
-    ("KRX", ["005930", "000660"], ["ka10001"] * 2)])
-def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, lookups, https, monkeypatch):
-    """KRX and US requests have separate spacing. Waiting for the wrong one refused the second share."""
-    if venue == "KRX":
-        pytest.importorskip("_ktradelink_native")  # Decodes the KRX quote.
-    policy, rests = _pacing._policy, []
-    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds, opening: rests.append(seconds))
-    monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
-    listed = {"BRKb", "KO"}
-
-    def answer(request):
-        api, sent = request[1], request[2]
-        code = sent["stk_cd"]
+def answers(https, listed=("BRKb", "KO"), before=lambda api: None):
+    """A fake HTTPS side of Kiwoom. Returns the list that the names of all requests go to."""
+    def answer(api, code):
         if api == "usa10098":
             rows = [{"stk_cd": code, "stex_tp": "NY"}] if code in listed else []
             return us.reply({"return_code": 0, "return_msg": "", "list": rows}, api)
@@ -780,15 +822,30 @@ def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, loo
         conn = MagicMock()
 
         def request(method, path, body=None, headers=None):
-            sent = {name.lower(): value for name, value in headers.items()}
-            asked.append(sent.get("api-id", "token"))
-            reply = us.token() if asked[-1] == "token" else answer((path, asked[-1], json.loads(body)))
+            api = {name.lower(): value for name, value in headers.items()}.get("api-id", "token")
+            asked.append(api)
+            before(api)
+            reply = us.token() if api == "token" else answer(api, json.loads(body)["stk_cd"])
             conn.getresponse.return_value = reply.getresponse.return_value
 
         conn.request.side_effect = request
         return conn
 
     https.side_effect = connect
+    return asked
+
+
+@pytest.mark.parametrize("venue,symbols,lookups", [
+    ("US", ["BRK.B", "KO"], ["usa10098"] * 3), ("NYSE", ["BRKb", "KO"], ["usa20100"] * 2),
+    ("KRX", ["005930", "000660"], ["ka10001"] * 2)])
+def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, lookups, https, monkeypatch):
+    """KRX and US requests have separate spacing. Waiting for the wrong one refused the second share."""
+    if venue == "KRX":
+        pytest.importorskip("_ktradelink_native")  # Decodes the KRX quote.
+    policy, rests = _pacing._policy, []
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: rests.append(seconds))
+    monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
+    asked = answers(https)
     server = Server(monkeypatch, [])
     with us.client(rate_limit=True) as client:
         client.stream(symbols, venue=venue).close()
@@ -840,6 +897,23 @@ def test_a_wrong_selection_is_refused_before_anything_is_sent(symbols, options, 
     with client:
         assert fails(client.stream, symbols, **options).reason == reason
     assert not asked and not server.links
+
+
+def test_changing_the_list_later_changes_nothing(monkeypatch):
+    server = Server(monkeypatch, [])
+    client, asked = open_client(monkeypatch, "meritz")
+    symbols = ["005930"]
+    checked = type(client).fetch_ticker
+
+    def fetch(self, symbol, **options):
+        if len(symbols) == 1:
+            symbols.extend(f"{number:06}" for number in range(10, 20))
+        return checked(self, symbol, **options)
+
+    monkeypatch.setattr(type(client), "fetch_ticker", fetch)
+    client.stream(symbols).close()
+    client.close()
+    assert len(symbols) == 11 and len(server.links[0].sent) == 2
 
 
 def test_meritz_counts_three_feeds_for_us_trades(monkeypatch):
@@ -925,6 +999,98 @@ def test_cancelling_during_the_share_check_makes_no_connection(monkeypatch):
             await until(lambda: not client._streams)
             await asyncio.sleep(0.05)
             assert not server.links
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+@pytest.mark.parametrize("held,symbol,venue,sent", [
+    ("usa10098", "BRK.B", "US", ["token", "usa10098"]), ("token", "KO", "NYSE", ["token"]),
+    ("pacing", "KO", "US", [])])
+def test_cancelling_stops_every_request_not_yet_sent(held, symbol, venue, sent, https, monkeypatch):
+    server, reached, release = Server(monkeypatch, []), threading.Event(), threading.Event()
+
+    def hold(api):
+        if api == held:
+            reached.set()
+            release.wait(5)
+
+    asked = answers(https, before=hold)
+
+    async def main():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            engine.add_broker("kiwoom", credentials=kt.Credentials("k", "s"), allow_network=True,
+                              accept_unverified=True)
+            client = engine._engine._clients["kiwoom"]
+            if held == "pacing":  # The exchange is known, and the stream's own thread needs a token.
+                client._us_listings["KO"] = (time.monotonic_ns() + 10**15, "KO", "NYSE")
+                allows = type(client._transport).allows
+
+                def slow(self, *args, **options):
+                    if threading.current_thread().name != "ktradelink-stream" or release.is_set():
+                        return allows(self, *args, **options)
+                    reached.set()
+                    return False
+
+                monkeypatch.setattr(type(client._transport), "allows", slow)
+            opening = asyncio.ensure_future(engine.stream("kiwoom", [symbol], venue=venue))
+            await until(reached.is_set)
+            opening.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await opening
+            release.set()
+            await until(lambda: not client._streams and not engine._pending)
+            assert asked == sent and not server.links
+            monkeypatch.setattr(_pacing, "_policy", lambda *args: ("free", 0))
+            await engine.fetch_ticker("kiwoom", "KO", venue="NYSE")  # Later requests are not stopped.
+            assert asked[-1] == "usa20100"
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_the_event_loop_goes_on_while_the_engine_closes(monkeypatch):
+    server = Server(monkeypatch, [("close", 1006)], [])
+    release, asked = threading.Event(), []
+    monkeypatch.setattr(kt.BrokerClient, "fetch_ticker", lambda self, symbol, venue="KRX": None)
+
+    async def main():
+        engine, add = async_engine(monkeypatch)
+        token = waiting_token(release, asked)
+        monkeypatch.setattr(kt.BrokerClient, "_stream_token", lambda self: token())
+        async with engine:
+            client = add()
+            events = await engine.stream("kiwoom", ["005930"])
+            await until(lambda: len(asked) == 2)
+            started = time.monotonic()
+            asyncio.get_running_loop().call_later(0.05, release.set)
+            await engine.aclose()
+            assert release.is_set() and time.monotonic() - started < 2
+            assert events.closed and client._cleared and len(server.links) == 1
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_closing_the_engine_reports_a_cancellation_and_does_not_wait_forever(monkeypatch):
+    Server(monkeypatch, [("close", 1006)], [])
+    monkeypatch.setattr("ktradelink.async_engine.CLOSE_S", 0.1)
+    release, asked = threading.Event(), []
+    monkeypatch.setattr(kt.BrokerClient, "fetch_ticker", lambda self, symbol, venue="KRX": None)
+
+    async def main():
+        engine, add = async_engine(monkeypatch)
+        token = waiting_token(release, asked)
+        monkeypatch.setattr(kt.BrokerClient, "_stream_token", lambda self: token())
+        async with engine:
+            add()
+            events = await engine.stream("kiwoom", ["005930"])
+            await until(lambda: len(asked) == 2)
+            closing = asyncio.ensure_future(engine.aclose())
+            await asyncio.sleep(0.02)
+            closing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+            assert not events.closed and engine.closed
+            release.set()
+            await until(lambda: events.closed)
 
     asyncio.run(asyncio.wait_for(main(), 20))
 
@@ -1144,6 +1310,71 @@ def test_only_a_server_error_is_followed_by_another_attempt(
         error = fails(events.read, 5)
     assert (type(error), error.reason, len(asked)) == (cls, reason, times)
     assert status == 503 or error.detail == f"status: {status}"
+
+
+@pytest.fixture
+def raw(certificate, monkeypatch):
+    """A TLS server that sends fixed bytes to each connection and then closes it."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(*certificate)
+    listener, seen, done, threads = socket.create_server(("127.0.0.1", 0)), [], threading.Event(), []
+    listener.settimeout(0.1)  # Closing it does not wake a thread that waits in accept().
+    look_up = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *args, **options: look_up(
+        "127.0.0.1" if host == "localhost" else host, *args, **options))
+
+    def start(answer, wait):
+        def serve():
+            while not done.is_set():
+                try:
+                    plain, _ = listener.accept()
+                    with context.wrap_socket(plain, server_side=True) as peer:
+                        seen.append(peer.recv(4096))
+                        peer.sendall(answer)
+                        done.wait(wait)
+                except OSError:
+                    pass
+
+        threads.append(threading.Thread(target=serve, daemon=True))
+        threads[0].start()
+        return listener.getsockname()[1]
+
+    yield start, seen
+    done.set()
+    threads[0].join(5)
+    listener.close()
+    assert not threads[0].is_alive()
+
+
+def cut(status):
+    return f"HTTP/1.1 {status} no\r\nContent-Length: 32\r\n\r\nabc".encode()
+
+
+@pytest.mark.parametrize("answer,wait,reason,detail,times", [
+    (cut(401), 0, "stream_sign_in_refused", "status: 401", 1), (cut(403), 0, "stream_sign_in_refused", "status: 403", 1),
+    (cut(429), 0, "http_rate_limited", "status: 429", 1), (cut(429), 1, "http_rate_limited", "status: 429", 1),
+    (b"HTTP/1.1 404 no\r\nbroken", 0, "stream_refused_by_broker", "status: 404", 1),
+    (cut(503), 0, "stream_reconnect_failed", None, 3), (b"", 0, "stream_reconnect_failed", None, 3),
+    (b"HTTP/1.1 101 ok\r\nUpgr", 0, "stream_reconnect_failed", None, 3),
+    (b"HTTP/1.1 101 ok\r\nbroken\r\n\r\n", 0, "stream_message_invalid", "handshake: InvalidEnvelope", 1),
+    (b"HTTP/1.1 101 ok\r\n\r\n", 0, "stream_message_invalid", "handshake: InvalidEnvelope", 1),
+    (b"HTTP/1", 0, "stream_message_invalid", "handshake: InvalidEnvelope", 1),
+    (b"220 mail ready\r\n", 0, "stream_message_invalid", "handshake: InvalidEnvelope", 1)])
+def test_an_incomplete_refusal_is_still_a_refusal(answer, wait, reason, detail, times, raw, certificate, monkeypatch):
+    pytest.importorskip("websockets")
+    start, seen = raw
+    port, connect = start(answer, wait), _stream.open_link
+    trust(monkeypatch, certificate)
+    monkeypatch.setattr(_stream, "CONNECT_S", 0.5 if wait else 5.0)
+    Server(monkeypatch, [("close", 1011)])
+    first = [_stream.open_link]
+    monkeypatch.setattr(_stream, "open_link", lambda host, _, path: (
+        first.pop()(host, _, path) if first else connect("localhost", port, path)))
+    with stream() as events:
+        assert events.read(5) == StreamGap("connection_lost")
+        error = fails(events.read, 5)
+    assert (error.reason, error.detail, len(seen)) == (reason, detail, times)
+    assert not any(TOKEN.encode() in request for request in seen)
 
 
 @pytest.mark.parametrize("message,detail", [("x" * (2**20 + 1), "message: TooLarge"), (b"\xff\xfe", "message: InvalidFrame")])

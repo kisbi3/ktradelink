@@ -92,7 +92,7 @@ from ktradelink._request_plan import (
     decode_offline_quote_response,
     plan_ticker_request,
 )
-from ktradelink._stream import Opening, QuoteStream
+from ktradelink._stream import Opening, QuoteStream, check_wanted, while_wanted
 from ktradelink._stream_wire import (
     CHANNELS,
     MAX_STREAMS,
@@ -759,8 +759,29 @@ class BrokerClient:
 
         This removes references only; Python cannot erase strings from memory.
         A token already issued stays valid at the broker until it expires.
+        Waits up to five seconds for the thread of each open stream.
         """
+        streams = self._stop_streams()
+        try:
+            for stream in streams:
+                stream.close()  # ``stream.closed`` tells whether it has ended.
+        finally:
+            self._close_now()
+
+    def _stop_streams(self) -> list[QuoteStream]:
+        """Refuse new work and ask the open streams to end. Does not wait."""
         self._provider.retire()
+        if self._token_owner_pid != getpid():
+            return []
+        with self._state_lock:
+            streams = [stream for stream in self._streams if stream is not None]
+        for stream in streams:
+            stream.request_stop()
+        return streams
+
+    def _close_now(self) -> None:
+        """The part of ``close()`` that does not wait."""
+        self._stop_streams()
         if self._token_owner_pid != getpid():
             # A fork can copy locks held by vanished threads. Detach this
             # child's private copies without entering any inherited locks.
@@ -769,17 +790,6 @@ class BrokerClient:
                 self._provider.retire()
                 self._cleared = True
             return
-        with self._state_lock:
-            streams = [stream for stream in self._streams if stream is not None]
-        for stream in streams:
-            stream.request_stop()
-        try:
-            for stream in streams:
-                stream.close()  # Waits up to five seconds. ``stream.closed`` tells the rest.
-        finally:
-            self._clear_stores()
-
-    def _clear_stores(self) -> None:
         with self._state_lock:
             if self._cleared or self._clearing:
                 return
@@ -1097,6 +1107,7 @@ class BrokerClient:
         stop = monotonic_ns() + 2_000_000_000
         while not self._transport.allows(plan, "quote") and monotonic_ns() < stop:
             self._require_open()
+            check_wanted()
             self._check_deadline(end, stage, DeliveryState.NOT_SENT)
             sleep(0.01)
 
@@ -1128,10 +1139,12 @@ class BrokerClient:
 
     def _open_stream(self, opening: Opening, symbols: list[str] | tuple[str, ...],
                      channels: tuple[str, ...], venue: str, buffer: int) -> QuoteStream:
+        if type(symbols) is list:
+            symbols = tuple(symbols)  # The caller may change the list while requests are sent.
         us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
         if not us and (type(venue) is not str or venue != "KRX"):
             raise InvalidVenue("venue_not_supported")
-        if (type(symbols) not in (list, tuple) or not symbols
+        if (type(symbols) is not tuple or not symbols
                 or any(type(symbol) is not str for symbol in symbols)
                 or len(set(symbols)) != len(symbols)
                 or type(channels) is not tuple or not channels
@@ -1156,11 +1169,13 @@ class BrokerClient:
         stream = None
         try:
             found = []
-            for index, symbol in enumerate(symbols):
-                if index and self._broker == "kiwoom":
-                    self._rest(1.2, opening)  # The paper server refused six checks at the usual spacing.
-                found.append(self._stream_listing(symbol, venue, opening))
-            opening.check()
+            with while_wanted(opening.check):
+                for index, symbol in enumerate(symbols):
+                    if index and self._broker == "kiwoom":
+                        self._rest(1.2)  # The paper server refused six checks at the usual spacing.
+                    check_wanted()
+                    found.append(self._stream_listing(symbol, venue))
+                check_wanted()
             listings = tuple(found)
             if len({listing[1:] for listing in listings}) != len(listings):
                 raise InvalidParameter("invalid_stream_options")  # Two spellings of one share.
@@ -1178,26 +1193,24 @@ class BrokerClient:
             self._require_open()
         return stream
 
-    def _rest(self, seconds: float, opening: Opening) -> None:
+    def _rest(self, seconds: float) -> None:
         stop = monotonic_ns() + int(seconds * 1_000_000_000)
         while monotonic_ns() < stop:
             self._require_open()
-            opening.check()
+            check_wanted()
             sleep(0.01)
 
-    def _stream_listing(self, symbol: str, venue: str, opening: Opening) -> tuple[str, str, str]:
+    def _stream_listing(self, symbol: str, venue: str) -> tuple[str, str, str]:
         """The caller's symbol, the broker's symbol and the exchange, once the broker knows the share."""
         # KRX, US quotes and US lookups can have separate spacing.
         if venue == ANY_US:
             sent, exchange = us_lookups(self._broker, symbol)[0]
             self._wait_turn(cast(UsPlan, plan_us(
                 self._broker, self._environment, FIND_VENUE, sent, exchange)), None)
-            opening.check()
             sent, exchange, _ = self._us_listing(symbol, self._deadline())
             return symbol, sent, exchange
         self._wait_turn(self._any_quote_plan() if venue == "KRX" else cast(UsPlan, plan_us(
             self._broker, self._environment, "fetch_ticker", symbol, venue)), None)
-        opening.check()
         self.fetch_ticker(symbol, venue=venue)
         return symbol, symbol, venue
 
@@ -1550,6 +1563,7 @@ class BrokerClient:
             if not prior_ack:
                 raise AuthenticationError("db_prior_token_uncertain", stage="token")
             self._db_no_prior_ack = False
+        check_wanted()
         try:
             response = self._transport.send(request, deadline_ns=end)
         except _transport.TransportError as error:
@@ -1610,6 +1624,7 @@ class BrokerClient:
             failure = _from_transport(error, "quote")
         if failure is not None:
             raise failure.exception()
+        check_wanted()
         receipt = ResponseReceipt()
         try:
             response = self._transport.send(request, deadline_ns=end, receipt=receipt)

@@ -62,7 +62,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
    the stream ends with an error. The same subscriptions are sent again; nothing else ever is.
 3. **Only a loss that may pass by itself is followed by an attempt:** a dropped line, no answer, an HTTP 5xx, or one of the closing codes 1001,
    1005, 1006, 1011 to 1014. Everything else ends the stream at once: any refusal, other HTTP statuses, other closing codes, a certificate that
-   is not trusted, a failed token request, and a message that breaks the protocol or exceeds 1 MiB.
+   is not trusted, a failed token request, and a message that breaks the protocol or exceeds 1 MiB. An HTTP status counts as soon as it has
+   arrived, even when the rest of the answer is cut off. A beginning that is not HTTP ends the stream too.
 4. **No fight over the one connection.** Kiwoom's 1000 means that another connection took over, so the stream ends. Reconnecting would throw
    that one out, and it would do the same. What Meritz means by 1000 is not known. There it counts as a lost line.
 5. **Silence is shown, not judged.** Meritz says that quiet periods are normal. `last_received_at` tells how old the last message is.
@@ -70,16 +71,17 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
    `StreamGap` says how many. A lost connection stays visible even then.
 7. **An unreadable message ends the stream** with an error. That includes a book with a missing rank, which is not an empty one. Unknown
    message kinds are counted and never shown as data.
-8. **An answer must fit its request.** Meritz answers a registration with `tr_type` 1. An answer with another one, or for another share, is
-   refused, and also the message that something was unsubscribed.
+8. **An answer must fit its request.** Meritz's must have `tr_type` 1 and may name the share. Kiwoom's must have a `return_code`. Another
+   action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream.
 9. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
 10. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
-    text, and a finished stream keeps no exception, whose frames would hold the token. Redirects, proxies from the environment and
+    text, a side code longer than one character is refused, and a finished stream keeps no exception, whose frames would hold the token. Redirects, proxies from the environment and
     compression are off. TLS is verified as for other requests.
 11. **One Kiwoom stream per client.** A second one is refused before connecting. The place is free again only when the first one's thread
     has ended.
-12. **A cancelled opening connects to nothing.** A quote request already sent is finished. `close()` waits up to five seconds. If a token
-    request takes longer, `closed` stays `False` until the thread has ended, and no connection follows.
+12. **A cancelled opening sends nothing more.** A request already sent is finished. No other request, token request or connection
+    follows. `close()` waits up to five seconds. If a token request takes longer, `closed` stays `False` until the thread has ended.
+    `AsyncBrokerEngine.aclose()` waits the same way without holding up the event loop.
 
 ## Dependency
 
