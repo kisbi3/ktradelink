@@ -50,9 +50,9 @@ from ktradelink._error_codes import (
     meritz_refusal_code,
     refusal_detail,
 )
+from ktradelink._extended_daily import ExtendedDailyPlan, plan_extended_daily
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
-from ktradelink._meritz_daily import ExtendedDailyPlan, plan_extended_daily
 from ktradelink._order import OrderPlan, plan_order
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._pacing import SharedRequestBudget, WritePacer
@@ -1159,7 +1159,8 @@ class HttpsTransport:
                             # DB spells the header with an underscore. Its key format is unpublished.
                             if (response.getheader("cont_yn") or "").upper() == "Y":
                                 daily_continuation = DailyContinuation.MORE
-                        elif type(request.source) in (RegularDailyPlan, AccountPlan, MarketPlan, UsPlan):
+                        elif type(request.source) in (RegularDailyPlan, ExtendedDailyPlan, AccountPlan,
+                                                      MarketPlan, UsPlan):
                             daily_continuation = continuation_hint(
                                 response.getheader("cont-yn"), response.getheader("next-key"),
                                 spaces=type(request.source) is UsPlan

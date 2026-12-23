@@ -49,18 +49,18 @@ from ktradelink._daily_history import (
     select_daily,
 )
 from ktradelink._error_codes import KIWOOM_REFUSALS, kiwoom_refusal_codes, refusal_detail
+from ktradelink._extended_daily import (
+    ExtendedDailyPlan,
+    decode_extended_daily,
+    extended_continuation,
+    plan_extended_daily,
+)
 from ktradelink._https_transport import (
     HttpsTransport,
     build_quote_request,
     build_token_request,
 )
 from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_markets
-from ktradelink._meritz_daily import (
-    ExtendedDailyPlan,
-    decode_extended_daily,
-    extended_continuation,
-    plan_extended_daily,
-)
 from ktradelink._order import (
     MAX_AMOUNT,
     OrderLimits,
@@ -221,8 +221,8 @@ _FETCH_ORDER_BOOK = {
     "meritz": QuoteStatus("rsp_cd", "0000"),
 }
 _FETCH_OHLCV = {"kiwoom": QuoteStatus("return_code", 0), "meritz": QuoteStatus("rsp_cd", "0000")}
-# Each broker has one session. The caller must name the one it gets.
-_DAILY_SESSION = {"kiwoom": "regular", "meritz": "extended"}
+# Both have the bars with later trades. Only Kiwoom has those of the regular session.
+_DAILY_SESSIONS = {"kiwoom": ("regular", "extended"), "meritz": ("extended",)}
 _ACCOUNT = {"kiwoom": QuoteStatus("return_code", 0)}
 _ACCOUNT_READS = {
     **_ACCOUNT,
@@ -921,9 +921,9 @@ class BrokerClient:
     ) -> tuple[Candle, ...]:
         """Experimental Kiwoom or Meritz adjusted KRX daily candles, oldest first.
 
-        Kiwoom gives ``session="regular"``. Meritz gives only
-        ``session="extended"``, which includes trades after the regular
-        session, for at most one year per call.
+        ``session="extended"`` includes trades after the regular session and works
+        the same at both, at Meritz for at most one year per call. The default
+        ``session="regular"`` leaves them out and exists only at Kiwoom.
         Supply both UTC millisecond bounds [since, until) and adjustment="adjusted".
         A label is Seoul midnight. The last label is the adjustment base date.
         Skip known KRX closures in 2020–2027. A window containing no
@@ -945,9 +945,8 @@ class BrokerClient:
         _check_read_request(self._broker, symbol, venue, params)
         if any(type(value) is not str for value in (timeframe, adjustment, session)):
             raise InvalidParameter("invalid_daily_options")
-        if self._broker not in _FETCH_OHLCV or (timeframe, adjustment, session) != (
-            "1d", "adjusted", _DAILY_SESSION[self._broker]
-        ):
+        if (session not in _DAILY_SESSIONS.get(self._broker, ())
+                or (timeframe, adjustment) != ("1d", "adjusted")):
             raise UnsupportedCapability("daily_route_not_enabled")
         try:
             plan: RegularDailyPlan | ExtendedDailyPlan | None
@@ -1782,7 +1781,8 @@ class BrokerClient:
                                 continuation=response.daily_continuation)
         if type(plan) is ExtendedDailyPlan:
             return select_daily(plan, cast(tuple[Candle, ...], result), session=plan.session,
-                                continuation=extended_continuation(text))
+                                continuation=response.daily_continuation if self._broker == "kiwoom"
+                                else extended_continuation(text))
         if type(plan) is MarketPlan:
             return cast(tuple[Market, ...], result)
         if type(plan) is UsPlan and plan.quote_method == "fetch_ohlcv":

@@ -28,7 +28,7 @@ from ktradelink._account import (
 )
 from ktradelink._bars import UNITS, check_bars, decode_bars
 from ktradelink._daily_history import DailyContinuation, daily_bounds
-from ktradelink._meritz_daily import extended_continuation
+from ktradelink._extended_daily import extended_continuation
 from ktradelink._request_plan import QuotePlanUnavailable, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState, IncompleteMarketData, ResponseSchemaError

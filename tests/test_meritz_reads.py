@@ -10,7 +10,7 @@ import pytest
 import ktradelink as kt
 from ktradelink import _https_transport as wire
 from ktradelink._account import plan_account
-from ktradelink._meritz_daily import plan_extended_daily
+from ktradelink._extended_daily import plan_extended_daily
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine
@@ -75,7 +75,7 @@ def test_daily_bars_are_labeled_extended_and_oldest_first(monkeypatch, code):
     assert (last.broker, last.venue, last.session, last.adjustment, last.timestamp) == (
         "meritz", "KRX", "extended", "adjusted", ms(12, 21))
     assert sent.request.call_args.args == (
-        "GET", "/market/v1/candles/days?mrkt_div_code=J&iscd=005930&mod_stpr_cls_code=0"
+        "GET", "/market/v1/candles/days?mrkt_div_code=J&exch_use_yn=N&iscd=005930&mod_stpr_cls_code=0"
         "&from=20261218&to=20261221")
     assert sent.request.call_args.kwargs["headers"] == {
         "authorization": "Bearer " + TOKEN["access_token"], "mac_address": DEVICE, **dict(NAMED)}
@@ -90,8 +90,6 @@ def test_the_session_must_be_named_and_never_mixes(monkeypatch):
             "daily_route_not_enabled")
     default = {key: value for key, value in FRI_TO_MON.items() if key != "session"}
     assert type(fails(session.fetch_ohlcv, "005930", **default)) is kt.UnsupportedCapability
-    kiwoom = kt.connect("kiwoom", environment="paper", credentials=kt.Credentials("K", "S"))
-    assert fails(kiwoom.fetch_ohlcv, "005930", **FRI_TO_MON).reason == "daily_route_not_enabled"
     factory.assert_not_called()
 
 
@@ -105,7 +103,7 @@ def test_daily_range_is_checked_before_anything_is_sent(monkeypatch):
     whole = plan_extended_daily("meritz", "005930", venue="KRX", environment="live",
                                 since_ms=ms(12, 21, 2025), until_ms=ms(12, 22), limit=None)
     assert dict(whole.query)["from"] == "20251221" and dict(whole.query)["to"] == "20261221"
-    for bad in (dict(broker="kiwoom"), dict(venue="NXT"), dict(environment="paper")):
+    for bad in (dict(broker="kis"), dict(venue="NXT"), dict(environment="paper")):
         options = dict(broker="meritz", symbol="005930", venue="KRX", environment="live",
                        since_ms=0, until_ms=1, limit=None)
         with pytest.raises(ValueError):

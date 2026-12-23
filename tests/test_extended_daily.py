@@ -1,0 +1,128 @@
+"""ADR 0052. One call for the KRX bars with later trades. Synthetic values, every connection is a mock."""
+
+import json
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+import ktradelink as kt
+from ktradelink import _https_transport as wire
+from ktradelink._credential_runtime import InMemoryTokenCache
+from ktradelink._extended_daily import plan_extended_daily
+from tests.test_https_transport import setup
+from tests.test_meritz_reads import BAR, FRI_TO_MON, answer, ms, replies
+from tests.test_meritz_reads import client as meritz
+from tests.test_public_fetch_ohlcv import client as kiwoom
+from tests.test_public_fetch_ohlcv import connection, token
+
+NOW = 1798038000000  # 2026-12-24 in Seoul, before the synthetic token expires.
+
+
+def row(day, **change):
+    return {"dt": day, "open_pric": "+1010", "high_pric": "+1030", "low_pric": "-990", "cur_prc": "1000",
+            "trde_qty": "5000000000", **change}
+
+
+MONDAY, FRIDAY = row("20261221"), row("20261218", trde_qty="0")
+
+
+def page(*rows, **root):
+    return {"return_code": 0, "stk_cd": "005930", "stk_dt_pole_chart_qry": list(rows), **root}
+
+
+@pytest.fixture
+def ask(monkeypatch):
+    """Read once at Kiwoom and return the result or the error, and the request."""
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: NOW)
+
+    def ask(payload, *, environment="paper", api_id="ka10081", flag="N", key="", **change):
+        sent = connection(payload, api_id=api_id, flag=flag, key=key)
+        queue = [token(), sent]
+        monkeypatch.setattr("http.client.HTTPSConnection", lambda *args, **options: queue.pop(0))
+        try:
+            found = kiwoom(environment=environment).fetch_ohlcv("005930", **FRI_TO_MON | change)
+        except kt.KTradeLinkError as error:
+            found = error
+        assert not queue
+        return found, sent.request.call_args
+
+    return ask
+
+
+@pytest.mark.parametrize("environment", ["paper", "live"])
+def test_kiwoom_asks_for_its_general_daily_chart(environment, ask):
+    (first, last), call = ask(page(MONDAY, FRIDAY), environment=environment)
+    assert (first.session_date, first.volume) == ("2026-12-18", 0)
+    assert (last.open, last.high, last.low, last.close) == tuple(map(Decimal, (1010, 1030, 990, 1000)))
+    assert (last.volume, last.broker, last.venue, last.session, last.adjustment, last.timestamp) == (
+        5_000_000_000, "kiwoom", "KRX", "extended", "adjusted", ms(12, 21))
+    assert call.args == ("POST", "/api/dostk/chart")
+    assert json.loads(call.kwargs["body"]) == {
+        "stk_cd": "005930", "base_dt": "20261221", "upd_stkpc_tp": "1"}
+    assert call.kwargs["headers"]["api-id"] == "ka10081"
+
+
+def test_the_same_call_gives_the_same_bars_at_both_brokers(ask, monkeypatch):
+    ours, _ = ask(page(MONDAY, FRIDAY))
+    replies(monkeypatch, answer([BAR, {**BAR, "date": "20261218", "acml_vol": 0}]))
+    theirs = meritz().fetch_ohlcv("005930", **FRI_TO_MON)
+    fields = ("symbol", "venue", "timeframe", "timestamp", "session_date", "open", "high", "low", "close",
+              "volume", "adjustment", "session", "currency")
+    assert [[getattr(bar, name) for name in fields] for bar in ours] == [
+        [getattr(bar, name) for name in fields] for bar in theirs]
+
+
+def test_the_default_stays_the_regular_session(monkeypatch):
+    sent = connection({"return_code": 0, "stk_cd": "005930", "result_list": []})
+    queue = [token(), sent]
+    monkeypatch.setattr("ktradelink._public_client._daily_decoder_preflight", lambda: True)
+    monkeypatch.setattr("ktradelink._https_transport._wall_clock_ms", lambda: NOW)
+    monkeypatch.setattr("http.client.HTTPSConnection", lambda *args, **options: queue.pop(0))
+    query = {name: value for name, value in FRI_TO_MON.items() if name != "session"}
+    with pytest.raises(kt.KTradeLinkError):
+        kiwoom().fetch_ohlcv("005930", **query)
+    assert sent.request.call_args.kwargs["headers"]["api-id"] == "ka11081"
+
+
+@pytest.mark.parametrize("payload,options,reason,detail", [
+    (page(MONDAY), {}, "daily_coverage_unproven", None),
+    (page(MONDAY), {"flag": "Y", "key": "A1"}, "daily_more_pages_indicated", None),
+    (page(MONDAY, FRIDAY), {"flag": "Y"}, "daily_continuation_invalid", None),
+    (page(MONDAY, MONDAY, FRIDAY), {}, "daily_page_dates_invalid", None),
+    (page(row("20261222"), MONDAY, FRIDAY), {}, "daily_page_dates_invalid", None),
+    (page(MONDAY, row("20261220"), FRIDAY), {}, "daily_bar_on_closure", None),
+    (page(MONDAY, FRIDAY), {"api_id": "ka11081"}, "quote_api_id_mismatch", None),
+    (page(MONDAY, FRIDAY, stk_cd="005930_AL"), {}, "quote_symbol_unverified", None),
+    ({"return_code": 0, "stk_cd": "005930", "result_list": [MONDAY]}, {}, "quote_rejected_by_decoder",
+     "stk_dt_pole_chart_qry: MissingField"),
+    (page(row("20261232")), {}, "quote_rejected_by_decoder", "dt: InvalidTimestamp"),
+    (page(row("20261221", cur_prc="")), {}, "quote_rejected_by_decoder", "cur_prc: MissingField"),
+    (page(row("20261221", low_pric="1.x")), {}, "quote_rejected_by_decoder", "low_pric: InvalidNumber"),
+    (page(row("20261221", trde_qty="")), {}, "quote_rejected_by_decoder", "trde_qty: MissingField"),
+])
+def test_a_doubtful_kiwoom_page_is_refused(payload, options, reason, detail, ask):
+    error, _ = ask(payload, **options)
+    assert isinstance(error, kt.KTradeLinkError), error
+    assert (error.reason, error.detail) == (reason, detail)
+
+
+def test_older_rows_a_limit_and_long_ranges(ask):
+    found, _ = ask(page(MONDAY, FRIDAY, row("20261217")), limit=1, flag="Y", key="A1")
+    assert [bar.session_date for bar in found] == ["2026-12-18"]
+    error, call = ask(page(MONDAY, FRIDAY), since=ms(12, 1, 2024))  # Only Meritz has a one-year limit.
+    assert error.reason == "daily_coverage_unproven" and call is not None
+
+
+@pytest.mark.parametrize("change", [
+    {"path": "/api/dostk/ordr"}, {"json_body": "{}"}, {"public_headers": ()}, {"origin": "https://api.kiwoom.com"},
+    {"session": "regular"}])
+def test_a_changed_plan_is_not_sent(change):
+    provider, identity, _ = setup("kiwoom", "paper")
+    cache = InMemoryTokenCache()
+    cache.put(provider, provider.load(identity), access_token="TEST", expires_at_ms=200, now_ms=1)
+    plan = plan_extended_daily("kiwoom", "005930", venue="KRX", environment="paper", since_ms=ms(12, 18),
+                               until_ms=ms(12, 22), limit=None)
+    assert wire.build_quote_request(plan, identity, provider, cache, now_ms=2).source == plan
+    with pytest.raises(wire.TransportError):
+        wire.build_quote_request(replace(plan, **change), identity, provider, cache, now_ms=2)
