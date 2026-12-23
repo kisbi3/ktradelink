@@ -1614,6 +1614,7 @@ def test_nothing_is_written_after_a_cancellation(broker, step, at, frames, local
     worker.join(5)
     assert not worker.is_alive() and events.closed and errors[0].reason == "stream_closed"
     if frames is None:
+        time.sleep(0.2)  # A request that did leave would have reached the server by now.
         assert not asked and not seen
     else:
         assert ended.wait(5) and len(seen) == frames and codes == [1000]
