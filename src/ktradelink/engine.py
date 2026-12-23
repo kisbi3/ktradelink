@@ -22,6 +22,8 @@ from ktradelink._public_client import (
     _check_symbol,
     _check_venue,
 )
+from ktradelink._stream import QuoteStream
+from ktradelink._stream_wire import CHANNELS
 from ktradelink.catalog import Listing
 from ktradelink.diagnostics import Diagnostic, diagnose
 from ktradelink.models import (
@@ -253,6 +255,14 @@ class BrokerEngine:
     def fetch_ticker(self, broker: str, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:
         return self._client(broker, "fetch_ticker").fetch_ticker(symbol, venue=venue, params=params)
+
+    def stream(self, broker: str, symbols: list[str] | tuple[str, ...], *,
+               channels: tuple[str, ...] = CHANNELS, venue: str = "KRX",
+               buffer: int = 10_000) -> QuoteStream:
+        """Trades and order books as they happen. See ``BrokerClient.stream()``."""
+        return self._client(broker, "fetch_ticker").stream(
+            symbols, channels=channels, venue=venue, buffer=buffer,
+        )
 
     def fetch_order_book(self, broker: str, symbol: str, *, venue: str = "KRX",
                          limit: int | None = None,

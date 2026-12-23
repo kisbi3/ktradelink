@@ -1,5 +1,7 @@
 # 실시간 시세 구독 상태 점검
 
+> 실제 시세를 받으려면 [`broker.stream()`](guide.ko.md#19-실시간-체결과-호가)을 쓰세요. 이 문서는 연결 없이 구독 순서만 연습하는 별도 도구를 설명합니다.
+
 `ktradelink.streaming.SubscriptionState`는 구독할 종목과 확인된 구독을
 분리해 관리합니다. 한 실행 흐름에서 연결 준비, 변경 확인, 끊김을 순서대로
 기록합니다. 네트워크 연결이나 인증, 패킷 생성, 시세 수신 기능은 없습니다.
@@ -134,6 +136,6 @@ state.close()
 [같은 0B 예제](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/examples/국내주식/실시간시세/subscribe_domestic_stock_trade_async.py)는
 `/api/dostk/websocket`을 사용합니다.
 [구독 패킷 예제](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/realtime/packets.py)도
-변경 시 기존 목록을 유지하거나 교체하는 옵션을 구분합니다. 경로 차이와
-실제 승인 응답의 의미가 확인될 때까지 두 주소 모두 사용하지 않습니다.
+변경 시 기존 목록을 유지하거나 교체하는 옵션을 구분합니다. 2026-12-23에
+`/api/dostk/websocket`으로 [모의 서버 연결을 확인](../brokers/real-time-quotes-2026-12-23.md)했고, 다른 주소는 써 보지 않았습니다.
 `SubscriptionChange` 하나가 증권사 패킷 하나와 대응한다고 가정하지 않습니다.

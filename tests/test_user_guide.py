@@ -185,7 +185,18 @@ def test_order_example_stops_at_another_symbol(run):
 
 
 def test_guide_has_only_the_tested_examples():
-    assert len(BLOCKS) == 15
+    assert len(BLOCKS) == 16
+
+
+def test_real_time_example(run, monkeypatch):
+    from tests.test_stream import K_TRADE, Server, k_book, real
+    server = Server(monkeypatch, [real("0B", K_TRADE), real("0D", k_book()), ("close", 1006)],
+                    [real("0B", {**K_TRADE, "15": "+9"}) for _ in range(17)])
+    lines, calls, _ = run(15)
+    assert lines[:3] == ["체결 005930 17:20:24 181300 3", "호가 005930 100 101", "빠진 구간 connection_lost 0"]
+    assert lines[3:] == ["체결 005930 17:20:24 181300 9"] * 17
+    assert calls == [TOKEN, ("ka10001", "005930"), ("ka10001", "000660")]
+    assert all(link.closed.is_set() for link in server.links[1:])
 
 
 def test_live_balance_example_uses_only_the_live_folder_and_server(run):

@@ -32,7 +32,8 @@ Details moved from the front page on 2026-12-22.
 > [US account reads](../decisions/0046-meritz-us-account-reads.md) and
 > [order lookups and US minute bars](../decisions/0047-meritz-order-lookups-and-us-minutes.md). KRX and US
 > orders at Kiwoom have been checked with one share on the paper server. Meritz orders are tested with mocked HTTPS
-> only. No live order has been sent. No streaming operations exist.
+> only. No live order has been sent.
+> [`stream`](../decisions/0051-real-time-quotes.md) receives real-time trades and books at Kiwoom and Meritz.
 > Before any paper access, rebuild the extension for native contract 7.
 > Run the [offline checks](../usage/paper-smoke.md) or the
 > [six-broker simulator](../usage/simulator.md) without keys.
@@ -62,10 +63,10 @@ planned but not promised for a particular release.
 ## Scope
 
 **Near term:** Python package foundation, unified domestic-equity market-data
-specification, KIS and Kiwoom adapters with tests.
+specification, KIS and Kiwoom adapters with tests, real-time trades and order books.
 
-**Later:** live accounts, paper-trading-verified order workflows, WebSocket event
-streams, additional brokers, and other asset classes.
+**Later:** live accounts, paper-trading-verified order workflows, real-time
+order notices, additional brokers, and other asset classes.
 
 **Not in scope for the core library:** strategy hosting, portfolio management
 UI, backtesting engine, centralized brokerage credentials, or custody.

@@ -1,7 +1,7 @@
 # ADR 0051 — Real-time trades and order books
 
-**Proposed 2026-12-23** for [#17](https://github.com/kisbi3/ktradelink/issues/17). The maintainer asked for this design. **Nothing here is
-implemented, and no WebSocket has been opened.** It builds on the
+**Accepted 2026-12-23** for [#17](https://github.com/kisbi3/ktradelink/issues/17). The maintainer approved the design and short
+market-data connections. The [server record](../brokers/real-time-quotes-2026-12-23.md) says what was seen. It builds on the
 [2026-11-05 evidence and its gates](../brokers/websocket-evidence-2026-11-05.md#10-implementation-gates) and on
 [ADR 0030](0030-bounded-async-and-stream-state.md).
 
@@ -32,7 +32,7 @@ What the plugin's authors measured matters here:
   happens between the KRX and the US address.
 - A Kiwoom connection once stayed open and silent for 49 minutes. An open socket does not prove fresh data.
 
-## Proposed use
+## Use
 
 ```text
 with kt.open_broker("kiwoom", "paper", account="1234") as broker:
@@ -45,22 +45,24 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - `event` is a `StreamTrade`, a `StreamBook` or a `StreamGap`. `stream.read(timeout=5)` returns `None` when nothing came.
 - `AsyncBrokerEngine` gets the same as an async iterator.
 - `StreamTrade` has the price, the volume of this trade, the cumulative volume, the reported clock time and `received_at`, the
-  time at which this computer got it. `side` is set only where the publisher documents it. `delayed` shows Meritz's
-  own flag for US quotes.
-- **`timestamp` is set only when the broker sends a date.** KRX messages have none at either broker, so it is `None` there.
+  time at which this computer got it. `delayed` shows Meritz's own flag for US quotes.
+- **`side` is set only for KRX trades at Kiwoom**, from the documented sign of the volume. Meritz documents a code too, but
+  every compared trade contradicted it. It is passed on unnamed as `side_code`.
+- **`timestamp` is set only when the broker sends a date.** KRX messages have none at either broker, and Kiwoom's US books
+  have none either, so it is `None` there.
 - A stream needs the same network consent as other quotes, and no account or order opt-in.
 
 ## Safety rules
 
 1. **A lost connection is always visible.** The stream yields `StreamGap` before any later data. Missing trades are not filled
    in, and nothing is taken from another source.
-2. **Reconnecting is limited.** Three attempts, after 2, 4 and 8 seconds. The count starts again after a minute of data. Then the
-   stream ends with an error. The same subscriptions are sent again; nothing else ever is.
+2. **Reconnecting is limited.** Three attempts, after 2, 4 and 8 seconds. The count starts again when a connection lasted a minute. Then
+   the stream ends with an error. The same subscriptions are sent again; nothing else ever is.
 3. **No fight over the one connection.** When Kiwoom closes with 1000, or Meritz reports too many sessions (`WSC00110`), the
-   stream ends at once. Reconnecting would throw out another program, which would do the same.
+   stream ends at once. So does any other refusal. Reconnecting would throw out another program, which would do the same.
 4. **Silence is shown, not judged.** Meritz says that quiet periods are normal. `last_received_at` tells how old the last message is.
 5. **A slow program loses data visibly.** Messages wait in a queue of fixed size. When it is full, the oldest are dropped and a
-   `StreamGap` says how many.
+   `StreamGap` says how many. A lost connection stays visible even then.
 6. **An unreadable message ends the stream** with an error. Unknown message kinds are counted and never shown as data.
 7. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
 8. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
@@ -72,18 +74,27 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 [`websockets`](https://pypi.org/project/websockets/) (BSD-3-Clause, no dependencies of its own, Python 3.11 or newer). Kiwoom's own client uses
 it. Writing the protocol again would be riskier. It becomes a normal dependency, so that nothing extra must be installed.
 
-## To find out on the servers first
+## What the servers settled
 
-Each needs the maintainer's permission. The rules above are checked against the answers before the methods are written.
+1. **Path.** `/api/dostk/websocket` and `/api/us/websocket` work. The [portal page](https://openapi.kiwoom.com/guide/apiGuideContents/14/0B)'s
+   `/api/websocket` was not tried.
+2. **Kiwoom's messages** are as in its client: an answer to `LOGIN`, one to `REG`, and a `PING` about every ten seconds that goes back
+   unchanged.
+3. **US trade times at Kiwoom.** `22` and `51020` are the New York date and time, in whole minutes.
+4. **Meritz needs one registration at a time.** Six at once were all confirmed under the last name and no data came. The stream
+   sends the next one after the answer to the one before.
+5. **Meritz** needed no `mac_address`, sent no ping, and shows after-market KRX trades in the ordinary feed. A row whose
+   `hour_cls_code` is not `"0"` announces an expected price and is counted in `ignored`.
+6. **US quotes at Meritz** were marked as not delayed.
 
-1. Kiwoom's path. The specification and the client say `/api/dostk/websocket`; the
-   [portal page](https://openapi.kiwoom.com/guide/apiGuideContents/14/0B) says `/api/websocket`. The first is tried. The second is not tried by
-   itself.
-2. Whether Kiwoom's `LOGIN`, `PING` and acknowledgements look as in its client, and how often `PING` comes.
-3. The meaning of `20`, `22` and `51020` in Kiwoom's US trades, whose names are only time, trade date and local trade time.
-4. Whether Meritz needs `mac_address` here, sends anything while quiet, and shows after-market KRX trades.
-5. Whether US quotes at Meritz are marked as delayed.
-6. How both servers end a connection.
+Still unknown: how Meritz ends a connection, how long either server keeps one, and what either does at the opening and the close.
+
+## Limits of this library
+
+- At most 100 Kiwoom subscriptions, because no number is published. Meritz: 20, of which a US share takes three for trades, because
+  each session has its own feed.
+- One Kiwoom stream and two Meritz streams per client. Other clients and programs cannot be seen.
+- `stream()` returns after the server accepted every subscription, so a refusal is raised there and not later.
 
 ## Not in the first version
 

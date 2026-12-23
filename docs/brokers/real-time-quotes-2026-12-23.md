@@ -1,0 +1,42 @@
+# Real-time trades and order books at Kiwoom and Meritz · 2026-12-23
+
+Authorized market-data connections for [ADR 0051](../decisions/0051-real-time-quotes.md) from one Windows machine: Kiwoom's paper
+server and Meritz's live server. No account or order feed was used. Keys, tokens, prices and raw messages are not recorded.
+
+| Time (KST) | Code | Purpose |
+| --- | --- | --- |
+| 17:20 | local script | First contact with both servers |
+| 17:23 | local script | Meritz again, one registration at a time |
+| 17:26 | local script, 45 seconds, 2 symbols | Trades of both brokers side by side |
+| 17:32 | local script, 100 seconds, 10 symbols | The same with more trades |
+
+KRX was in its after-market and New York was closed, except for the Korean daytime session.
+
+## Kiwoom
+
+- `wss://mockapi.kiwoom.com:10000/api/dostk/websocket` and `/api/us/websocket`, the addresses of the
+  [published examples](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/tree/9234fda16a6631588e210a608cabf66186dc40ef/examples), accepted `LOGIN` and `REG` with `return_code` 0.
+- `PING` came about every ten seconds and was sent back unchanged. The server closed nothing.
+- `0B` and `0D` have a time and no date. `9081` was `KRX`, where the specification's example has `1`.
+- `FE` has a New York date in `22` and whole minutes in `20` and `51020`. `FT` has a time only.
+- After-market KRX trades came through `0B`.
+
+## Meritz
+
+- `wss://openapi.imeritz.com:29443/websocket` answered each registration with `rsp_cd` 00000. No `mac_address` was needed and no ping came.
+- **Six registrations sent at once were all confirmed under the name of the last one, and no data followed.** Sent one by one, all worked.
+- After-market KRX trades came through `ohhts_stck_cntg`. `ohhts_ovtp_cntg` was confirmed and stayed silent.
+- US daytime trades and books had New York and Korean date and time to the second, and `dely_yn` 0.
+
+## Side of a Meritz trade
+
+The [specification](https://openapi.imeritz.com/api-spec/download/json) generated on 2026-12-23 17:27:06 describes `cntg_cls_code` as `1` buy and `2` sell. Kiwoom's
+sign of the volume says the opposite for the same trades, matched by symbol, second, price and volume:
+
+| Run | Matched | Kiwoom `+` (buy) and Meritz `2` | Kiwoom `-` (sell) and Meritz `1` | As documented |
+| --- | ---: | ---: | ---: | ---: |
+| 17:26 | 15 | 5 | 10 | 0 |
+| 17:32 | 85 | 57 | 28 | 0 |
+
+In the second run all 62 trades with `+` were at Kiwoom's best ask, and 30 of the 31 with `-` at its best bid. That supports
+Kiwoom's sign. All of this is after-market. Until regular hours are compared, the library names no side for Meritz.

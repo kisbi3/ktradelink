@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Office/Business :: Financial :: Investment",
 ]
-dependencies = ["tzdata>=2024.1"]
+dependencies = ["tzdata>=2024.1", "websockets>=15,<18"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.8,<0.18", "mypy>=1.15,<3", "build>=1.2,<2"]
