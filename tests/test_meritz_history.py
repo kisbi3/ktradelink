@@ -70,7 +70,7 @@ def test_krx_orders_and_fills_of_today(monkeypatch):
         ("GET", "/trading/v1/orders/history",
          {"oder_date": "20261222", "cntg_cls_code": "2", "iscd": "005930", **common}),
         ("GET", "/trading/v1/orders/history", {"oder_date": "20261223", "cntg_cls_code": "1", **common})]
-    assert "1234567" not in repr((order, fill)) and "가상전자" not in repr((order, fill))
+    assert all(repr(row) == object.__repr__(row) for row in (order, fill))  # Type and address only.
 
 
 def test_us_orders_and_fills(monkeypatch):

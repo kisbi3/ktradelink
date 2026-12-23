@@ -366,7 +366,7 @@ def test_reads_use_the_published_request(method, https):
     assert sent(conn) == (("POST", "/api/us/acnt"), api_id, body)
     values = result if isinstance(result, tuple) else (result,)
     assert [value.currency for value in values] == ["USD"]
-    assert "가상회사" not in repr(result) and "1000.57" not in repr(result)
+    assert all(repr(value) == object.__repr__(value) for value in values)  # Type and address only.
 
 
 def test_reads_keep_the_reported_values(https):

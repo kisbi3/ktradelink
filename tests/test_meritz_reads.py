@@ -159,8 +159,7 @@ def test_balance_and_positions_keep_reported_values(monkeypatch):
         Decimal(900), Decimal(2700), Decimal(-310), Decimal("-10.33"))
     assert [(p.broker_symbol, p.symbol, p.quantity) for p in held] == [
         ("A005930", "005930", 3), ("A005930", "005930", 2), ("KR0000000000", None, 3)]
-    for private in ("17534", "85341", "가상전자", "005930"):
-        assert private not in repr((cash, held))
+    assert all(repr(row) == object.__repr__(row) for row in (cash, *held))  # Type and address only.
     assert [c.request.call_args.args for c in sent] == [
         ("GET", "/accounts/v1/me/deposit"),
         ("GET", "/accounts/v1/me/holdings?nthn_rmnd_incu_yn=N")]

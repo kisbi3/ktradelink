@@ -43,8 +43,7 @@ def test_dollars_and_shares_are_kept_as_reported(monkeypatch):
     assert type(positions[0].quantity) is int
     assert [(p.quantity, p.sellable_quantity) for p in positions[1:]] == [
         (Decimal("0.1234567891"), Decimal("0.5"))]
-    for private in ("17534", "85341", "가상전자", "ZZZQ"):
-        assert private not in repr((cash, positions))
+    assert all(repr(row) == object.__repr__(row) for row in (cash, *positions))  # Type and address only.
     assert [c.request.call_args.args for c in sent] == [
         ("GET", "/trading/v1/overseas/orders/estimate?intg_marg_iqry_yn=N"),
         ("GET", "/accounts/v1/me/overseas/holdings")]
