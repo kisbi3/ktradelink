@@ -515,6 +515,8 @@ def test_the_client_checks_each_share_then_subscribes(monkeypatch):
     ("KRX", ["005930", "000660"], ["ka10001"] * 2)])
 def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, lookups, https, monkeypatch):
     """KRX and US requests have separate spacing. Waiting for the wrong one refused the second share."""
+    if venue == "KRX":
+        pytest.importorskip("_ktradelink_native")  # Decodes the KRX quote.
     policy = _pacing._policy
     monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
     listed = {"BRKb", "KO"}
