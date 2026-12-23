@@ -1,7 +1,7 @@
 # ADR 0052 — One daily bar with later trades for Kiwoom and Meritz
 
 Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). The maintainer asked for a comparison of every
-market choice and then for this change. Extends [ADR 0022](0022-bounded-regular-daily.md) and
+market choice, then for this change, and then for the choice of the market. Extends [ADR 0022](0022-bounded-regular-daily.md) and
 [ADR 0038](0038-meritz-daily-and-account-reads.md). [Evidence](../brokers/daily-sessions-2026-12-23.md).
 
 ## Problem
@@ -24,8 +24,28 @@ market choice and then for this change. Extends [ADR 0022](0022-bounded-regular-
 - **The default stays.** Changing it would silently change the values that Kiwoom users get.
 - **The rules of ADR 0022 apply to both:** one request, one page, every required date or an error. The one-year limit is Meritz's only.
   Kiwoom's answer must name the requested symbol and carry the right `api-id`. Its price signs are dropped (ADR 0031).
-- KRX only. The NXT and combined charts exist at both brokers and are not offered.
 - Decoding is in Python, like the other bars. The native contract stays 7.
+
+## Markets
+
+With `session="extended"`, `venue` chooses the market at both brokers:
+
+| `venue` | Kiwoom `stk_cd` | Meritz `mrkt_div_code` |
+| --- | --- | --- |
+| `"KRX"` (default) | the code | `J` |
+| `"NXT"` | the code with `_NX` | `NJ` |
+| `"BROKER_COMPOSITE"` | the code with `_AL` | `TJ` |
+
+- **`BROKER_COMPOSITE` is the existing name for one value over both markets**, as in Toss order books. These bars carry a
+  `scope_description`. The library does not add KRX and NXT itself.
+- Kiwoom repeats the suffix in its answer, so an answer for another market is refused. Meritz names neither the share nor the market.
+- **A missing NXT day is not an error.** A share can be absent from NXT or lack days there, and no calendar tells. An empty result is
+  therefore possible. Kiwoom then sends one row of empty strings. Meritz refuses such a share with `IGW50002`, which also means other
+  wrong input, so it stays `BrokerRejected`. Only a page that says it continues and does not reach back to the first requested day raises `IncompleteMarketData`.
+  KRX and combined bars still need every required day.
+- `session="regular"` and all other quote methods stay KRX only.
+- **Meritz's short KRX volume is returned as received.** The maintainer decided to document it and to do nothing else. The combined
+  bars have the full volume of both markets.
 
 ## Changed values
 
@@ -33,6 +53,5 @@ market choice and then for this change. Extends [ADR 0022](0022-bounded-regular-
 
 ## Unverified
 
-Which trades Meritz's KRX volume lacked on 15 of 78 days of one share, whether a broker changes a bar later, and every day before the
-compared ranges. Each
-broker adjusts past prices in its own way, so bars before a distribution or a split can differ a little.
+Which trades Meritz's KRX volume lacked on up to 15 of 78 days, whether a broker changes a bar later, and every day before the
+compared ranges. Each broker adjusts past prices in its own way, so bars before a distribution or a split can differ a little.

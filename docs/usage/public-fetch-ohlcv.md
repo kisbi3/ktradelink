@@ -104,6 +104,14 @@ closure, `limit` and coverage rules above apply, with these differences at Merit
 - The response names no symbol, so the SDK cannot check it.
 - `limit` caps the result only. The request always covers the whole interval.
 
+With `session="extended"`, `venue` selects the market at both brokers:
+
+- `"KRX"` is the default.
+- `"NXT"` has the bars of NXT. A share can lack days there or be absent, so **missing days are not an error**.
+  For an absent share Kiwoom gives `()` and Meritz raises `BrokerRejected` with `IGW50002`.
+- `"BROKER_COMPOSITE"` has both markets combined by the broker, with a `scope_description`.
+
+With `session="regular"`, any market but KRX raises `UnsupportedCapability`.
 See [ADR 0052](../decisions/0052-one-extended-daily-bar.md).
 
 ## Reading page errors

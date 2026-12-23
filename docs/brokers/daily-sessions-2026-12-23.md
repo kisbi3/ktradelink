@@ -51,10 +51,33 @@ SDK `cc4181c7e52dbf9b769ac15d671d4aef7b626a10` with the path and query of one re
 
 - Kiwoom live gave the 244 bars of paper. For 005930, 36 of 38 days had another close than the regular session.
 - **0000D0 differs by the adjustment.** The unadjusted bars around 2026-11-26 are equal at both brokers. The adjusted prices differ by up to
-  4 won, and Kiwoom adjusts the volume too while Meritz does not. The cause of the adjustment was not looked up. It may be a distribution of this ETF.
+  4 won, and Kiwoom adjusted the volume there while Meritz did not. The cause of the adjustment was not looked up. It may be a distribution of this ETF.
 - **The volume of 005930 is short in Meritz's KRX bars.** 78 days from 2026-09-01, read at 21:03 KST with each market. Both brokers had the
   same NXT and the same combined volume on every day. At Kiwoom KRX and NXT add up to the combined volume every day. At Meritz they do
   not on 15 days, and its KRX volume is short by exactly the difference between the brokers: every trading day from 2026-09-16 to 2026-10-08
   and the current day.
 - A public chart had Kiwoom's volume on the 14 past days and Meritz's on the current day, so a part of the current day's volume
   probably arrives later. The missing part was never larger than the trades after the regular session. What it consists of is unknown.
+- **No publisher text explains it.** Meritz's specification of 2026-12-23 defines `acml_vol` only as all shares traded since the open.
+  The timing may matter: KRX [started its after-market on 2026-09-14](https://www.samsungpop.com/ux/kor/customer/notice/notice/noticeViewContent.do?MenuSeqNo=24420),
+  16:00 to 20:00, two days before the first short day. That does not explain 069500, because
+  [ETFs are not traded there](https://newstomato.com/ReadNews.aspx?no=1313123). Both pages were found on 2026-12-23.
+
+## The market choice, 21:29 and 21:31 KST
+
+`venue="KRX"`, `"NXT"` and `"BROKER_COMPOSITE"` at Kiwoom paper and Meritz live, SDK `9dec9097374fc157755531e11bc49ce5ad55d373` and
+`bca986e557056eb8f6a8faf608c9f9aa0133e2d7`. 78 days from 2026-09-01, for 005930 also 244 days. Both brokers had the same dates everywhere.
+
+| Instrument | Adjusted prices that differ | Unadjusted, combined | Unadjusted, KRX |
+| --- | --- | --- | --- |
+| 005930 | none, in all three markets | not read | not read |
+| 247540 | 2 days, up to 2026-09-02 | **all equal** | volume on 3 days from 2026-09-18 to 2026-10-06 |
+| 069500 | 38 days, up to 2026-10-28 | **all equal** | volume on 15 days from 2026-09-16 |
+| 005935 | none | adjusted bars all equal | volume on 15 days from 2026-09-16 |
+
+- **Only the adjustment and Meritz's KRX volume differ.** Unadjusted prices were equal on every day. The unadjusted requests replaced
+  one field of the library's request, which offers adjusted bars only.
+- For 005930, NXT and combined bars were equal in every value on 244 days.
+- **005935 and 069500 have no NXT bars.** Kiwoom answered with a success code and one row of empty strings, now read as no bar. Meritz
+  refused with `IGW50002`, although its specification says that it sends an empty list. It uses the same code for other wrong
+  input, so the library reports the refusal.
