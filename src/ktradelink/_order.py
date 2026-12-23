@@ -7,7 +7,7 @@ Plans and receipts only. The public client owns the send and its outcome.
 import json
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Literal, cast
 
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
@@ -60,12 +60,18 @@ def dollars(price: object) -> str | None:
         price = Decimal(price)
     if type(price) is not Decimal or not price.is_finite() or price <= 0:
         return None
-    try:
-        if price != price.quantize(Decimal("0.0001")):
-            return None
-    except InvalidOperation:
+    # Read the digits themselves. Decimal arithmetic would depend on the caller's
+    # precision and traps.
+    _, numbers, exponent = price.as_tuple()
+    digits = "".join(map(str, numbers)).rstrip("0")
+    places = cast(int, exponent) + len(numbers) - len(digits)
+    if not -4 <= places <= 12 or len(digits) > 12:
         return None
-    text = format(price.normalize(), "f")
+    if places >= 0:
+        text = digits + "0" * places
+    else:
+        digits = digits.rjust(1 - places, "0")
+        text = f"{digits[:places]}.{digits[places:]}"
     return text if len(text) <= 12 else None
 
 

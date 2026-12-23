@@ -25,6 +25,7 @@ for US stocks, first on Kiwoom, which has a paper server, and then on Meritz.
   - The answer is kept for 24 hours in that client only. A symbol found nowhere raises `InvalidSymbol`
     (`us_symbol_not_found`) and is not kept.
   - These are different questions, not retries. A refusal, a limit or a transport failure stops the call.
+    So does a Kiwoom lookup that announces another page, because that page could name another exchange.
   - The requests of one such call wait for the local pace, within the deadline. Separate calls are still refused
     with `local_rate_limit`.
 - **One spelling with `venue="US"`:** `BRK.B` for a class share, `ABR-D` for a preferred share and `AAC.UN` for

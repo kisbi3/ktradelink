@@ -40,7 +40,12 @@ outcomes, no retry, and a request that the transport rebuilds and compares. Thes
 - **Exchange lookup.** `venue="US"` uses the lookup and cache of [ADR 0042](0042-us-quotes.md). It is a read that comes
   before the order. If it fails, the error has stage `order` and delivery `NOT_SENT`. A token failure keeps
   stage `token`. A named exchange skips the lookup, and the code is then sent as given.
-- **Receipts** keep the caller's symbol and name the exchange that was sent.
+  A lookup answer that announces another page, or whose page headers contradict each other, stops the order too,
+  because another page could name another exchange.
+- **Receipts** keep the caller's symbol and name the exchange that was sent. That pair is not always an order: `BRK.B`
+  with `NYSE` is sent as given, while Kiwoom knows `BRKb`. To amend or cancel, use `venue="US"` again, or the
+  exchange with the broker's own code from the open orders.
+- **Cash** is a list with one row per currency. An answer with more pages is refused, as for the other US lists.
 - **Reads take `venue="US"` only and no symbol.** Rows carry the broker's own code, such as `BRKb`, and `currency="USD"`.
   A row in another currency rejects the whole list. The balance is the single USD row, and the other currencies are not returned.
   Without a USD row the error detail is `result_list: NoDollarRow`. The publisher does not say that this means zero.

@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, Inexact, Rounded, localcontext
 
 import pytest
 
@@ -10,10 +10,11 @@ import ktradelink as kt
 from ktradelink import _https_transport as transport
 from ktradelink import _public_client
 from ktradelink._account import plan_account
-from ktradelink._order import plan_order
+from ktradelink._order import dollars, plan_order
 from ktradelink._pacing import WritePacer
 from ktradelink._request_plan import QuotePlanUnavailable
 from ktradelink.async_engine import AsyncBrokerEngine
+from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import Balance, Fill, OpenOrder, OrderReceipt, Position
 from tests.test_kiwoom_bundle import KEY, OK, SECRET, client, failure, reply, sent
@@ -116,6 +117,54 @@ def test_a_failed_lookup_means_that_no_order_was_sent(answers, cls, reason, http
     assert https.call_count == 2
 
 
+@pytest.mark.parametrize("header,cls,reason", [
+    ({"flag": "Y", "key": "A 1"}, kt.IncompleteMarketData, "us_lookup_more_pages_indicated"),
+    ({"flag": "N", "key": "A1"}, kt.ResponseSchemaError, "us_lookup_continuation_invalid"),
+])
+@pytest.mark.parametrize("action", ORDERS)
+def test_an_incomplete_lookup_never_leads_to_an_order(action, header, cls, reason, https):
+    page = reply({**OK, "list": [{"stk_cd": "NVDA", "stex_tp": "ND"}]}, "usa10098", **header)
+    https.side_effect = [token(), page, listed(), order := reply(ACCEPTED, ORDERS[action][3])]
+    session = client()
+    error = failure(send, session, action, "US")
+    assert (type(error), error.reason) == (cls, reason)
+    assert (error.stage, error.delivery) == ("order", kt.DeliveryState.NOT_SENT)
+    order.request.assert_not_called()
+    assert send(session, action, "US").venue == "NASDAQ"  # Asked again, so nothing was kept.
+
+
+def test_a_long_series_symbol_that_is_not_listed_sends_no_order(https):
+    options = {"credentials": kt.Credentials(KEY, SECRET), "allow_network": True,
+               "accept_unverified": True, "allow_account": True, "allow_orders": True}
+    order = ("kiwoom", "ABCDEFGHIJ-B", "buy", 1)
+
+    async def run():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            engine.add_broker("kiwoom", **options)
+            await engine.create_order(*order, **LIMIT, venue="US")
+
+    https.side_effect = [token(), listed(None)]
+    with BrokerEngine(environment="paper") as engine:
+        engine.add_broker("kiwoom", **options)
+        first = failure(engine.create_order, *order, **LIMIT, venue="US")
+    https.side_effect = [token(), listed(None)]
+    for error in (first, failure(lambda: asyncio.run(run()))):
+        assert (type(error), error.reason, error.stage, error.delivery) == (
+            kt.InvalidSymbol, "us_symbol_not_found", "order", kt.DeliveryState.NOT_SENT)
+    assert https.call_count == 4
+
+
+def test_waiting_for_the_order_slot_after_a_lookup_is_the_order_stage(https):
+    https.side_effect = [token(), reply(ACCEPTED, "ust20000"), listed("AMD"), late := reply(ACCEPTED, "ust20001")]
+    session = client(rate_limit=True, deadline_ms=300)
+    send(session, "buy")
+    error = failure(session.create_order, "AMD", "sell", 1, **LIMIT, venue="US")
+    assert (error.reason, error.stage, error.delivery) == (
+        "deadline_exceeded", "order", kt.DeliveryState.NOT_SENT)
+    assert https.call_count == 3
+    late.request.assert_not_called()
+
+
 @pytest.mark.parametrize("data,options", [
     ({}, {"status": 500}), ({}, {"status": 401}), ({}, {"status": 429}), (OK, {}),
     ({"return_code": 20, "ord_no": NO}, {}), ({}, {"timeout": True}),
@@ -182,6 +231,40 @@ def test_the_price_is_never_rounded(price, text, https):
     https.side_effect = [token(), conn := reply(ACCEPTED, "ust20000")]
     send(client(), "buy", price=price)
     assert sent(conn)[2]["ord_uv"] == text
+
+
+@pytest.mark.parametrize("price,text", [
+    (Decimal("1.00000"), "1"), (Decimal("12345.6789"), "12345.6789"), (Decimal("0.00010"), "0.0001"),
+    (Decimal("1E+2"), "100"), (Decimal("1." + "0" * 5000), "1"), (Decimal("1.23456"), None),
+    (Decimal("0.00001"), None), (Decimal("1E-400"), None), (Decimal("1E+999999"), None),
+    (Decimal("9" * 5000), None), (Decimal("1234567890123"), None), (Decimal("-1"), None),
+    (Decimal("0.0000"), None), (Decimal("NaN"), None), (Decimal("sNaN"), None),
+    (Decimal("Infinity"), None), (1.5, None), (True, None)])
+def test_the_price_check_ignores_the_callers_decimal_settings(price, text):
+    with localcontext() as context:
+        context.prec = 3
+        for signal in context.traps:
+            context.traps[signal] = True
+        assert dollars(price) == text
+        assert not any(context.flags.values())
+
+
+def test_a_trapping_caller_gets_the_usual_refusal(https):
+    with localcontext() as context:
+        context.traps[Inexact] = context.traps[Rounded] = True
+        error = failure(send, client(), "buy", price=Decimal("1.23456"))
+    assert (type(error), error.reason) == (kt.InvalidParameter, "positive_dollar_price_required")
+    https.assert_not_called()
+
+
+@pytest.mark.parametrize("call,reason", [
+    (lambda s: send(s, "buy", price=0), "positive_dollar_price_required"),
+    (lambda s: send(s, "buy", order_type="market", price=None), "us_orders_are_limit_only"),
+    (lambda s: s.cancel_order(NO, "NVDA", 1, venue="US"), "us_order_change_takes_no_share_count"),
+    (lambda s: s.fetch_fills("NVDA", venue="US"), "us_account_read_takes_no_symbol"),
+])
+def test_diagnose_keeps_the_us_reasons(call, reason):
+    assert diagnose(failure(call, client())).code == reason
 
 
 @pytest.mark.parametrize("action", ORDERS)
@@ -293,11 +376,12 @@ def test_an_unclear_list_fails_as_a_whole(method, data, detail, https):
     assert failure(getattr(client(), method), venue="US").detail == detail
 
 
-@pytest.mark.parametrize("method", list(READS)[1:])
-def test_more_pages_never_return_part_of_the_list(method, https):
-    https.side_effect = [token(), reply({**OK, "result_list": [READS[method][2]]}, READS[method][0],
-                                        flag="Y", key="A 1")]
-    assert type(failure(getattr(client(), method), venue="US")) is kt.IncompleteAccountData
+@pytest.mark.parametrize("header,cls", [({"flag": "Y", "key": "A 1"}, kt.IncompleteAccountData),
+                                        ({"flag": "N", "key": "A1"}, kt.ResponseSchemaError)])
+@pytest.mark.parametrize("method", READS)
+def test_more_pages_never_return_part_of_the_list(method, header, cls, https):
+    https.side_effect = [token(), reply({**OK, "result_list": [READS[method][2]]}, READS[method][0], **header)]
+    assert type(failure(getattr(client(), method), venue="US")) is cls
 
 
 @pytest.mark.parametrize("method", ["fetch_open_orders", "fetch_fills"])

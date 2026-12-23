@@ -69,7 +69,7 @@ from ktradelink._transport_status import (
 )
 from ktradelink._us_equity import UsPlan, plan_us
 from ktradelink._wire_json import parse_wire_json
-from ktradelink.errors import DeliveryState
+from ktradelink.errors import DeliveryState, RateLimitExceeded
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
                 MinutePlan, OrderPlan, ExtendedDailyPlan, UsPlan)
@@ -593,6 +593,12 @@ def _gateway_failure(response: http.client.HTTPResponse, request: WireRequest,
         detail, decision = refusal_detail(broker, root), http_refusal(broker, root)
     except Exception:
         return failure, None
+    # A throttle or a denied access stays one, whatever general code comes with it.
+    if decision is not None and (
+            failure is TransportFailure.RATE_LIMITED and decision.error_cls is not RateLimitExceeded
+            or failure is TransportFailure.FORBIDDEN
+            and decision.reason == TransportFailure.REFUSED.value):
+        return failure, detail
     # An issuing route has no token to reject, and HTTP 401 on a quote always rejects it.
     if decision is None or (decision.drop_token if request.purpose == "token"
                             else failure.rejects_token and not decision.drop_token):

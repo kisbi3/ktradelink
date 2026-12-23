@@ -69,7 +69,23 @@ def test_an_unclear_kiwoom_lookup_stops_before_the_quote(rows, detail, https):
     assert kiwoom.failure(kiwoom.client().fetch_ticker, "NVDA", venue="US").detail == detail
 
 
-@pytest.mark.parametrize("symbol,requests", [("ZZZZQ", 1), ("ZZZ.B", 2), ("ABR-D", 2), ("AAC.UN", 1), ("BRKb", 1)])
+@pytest.mark.parametrize("header,cls,reason", [
+    ({"flag": "Y", "key": "A 1"}, kt.IncompleteMarketData, "us_lookup_more_pages_indicated"),
+    ({"flag": "N", "key": "A1"}, kt.ResponseSchemaError, "us_lookup_continuation_invalid"),
+    ({"flag": "Y"}, kt.ResponseSchemaError, "us_lookup_continuation_invalid"),
+])
+@pytest.mark.parametrize("rows", [[{"stk_cd": "BRK.B", "stex_tp": "NY"}], []])
+def test_an_incomplete_kiwoom_lookup_is_neither_a_match_nor_a_miss(rows, header, cls, reason, https):
+    page = kiwoom.reply({"return_code": 0, "return_msg": "", "list": rows}, "usa10098", **header)
+    https.side_effect = [kiwoom.token(), page, lookup(("BRK.B", "NY")), kiwoom_quote("BRK.B", "NY")]
+    client = kiwoom.client()
+    error = kiwoom.failure(client.fetch_ticker, "BRK.B", venue="US")
+    assert (type(error), error.reason, https.call_count) == (cls, reason, 2)
+    assert client.fetch_ticker("BRK.B", venue="US").venue == "NYSE"  # Nothing was kept.
+    assert https.call_count == 4
+
+
+@pytest.mark.parametrize("symbol,requests", [("ABCDEFGHIJ-B", 1), ("ZZZZQ", 1), ("ZZZ.B", 2), ("ABR-D", 2), ("AAC.UN", 1), ("BRKb", 1)])
 def test_an_unlisted_kiwoom_symbol(symbol, requests, https):
     https.side_effect = [kiwoom.token(), *(lookup() for _ in range(requests))]
     error = kiwoom.failure(kiwoom.client().fetch_ticker, symbol, venue="US")

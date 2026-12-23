@@ -29,6 +29,10 @@ def answer(out):
     return reply({"Out": out, "rsp_cd": "00000", "rsp_msg": "x"})
 
 
+def unknown(code):
+    return reply({"rsp_cd": code, "rsp_msg": "x"})
+
+
 def book(depth=5, **changes):
     data = {}
     for rank in range(1, 6):
@@ -126,7 +130,8 @@ def test_daily_problems(days, change, reason, https):
     assert failure(daily, client(https, bars(*days, **change))).reason == reason
 
 
-@pytest.mark.parametrize("miss", [lambda: answer(BLANK), lambda: answer({**QUOTE, "Prpr": ""}), refused])
+@pytest.mark.parametrize("miss", [lambda: answer(BLANK), lambda: answer({**QUOTE, "Prpr": ""}),
+                                  lambda: unknown("1887"), lambda: unknown("3053")])
 @pytest.mark.parametrize("misses,code,venue", [(0, "FN", "NASDAQ"), (1, "FY", "NYSE"), (2, "FA", "AMEX")])
 def test_us_asks_each_exchange_in_turn(miss, misses, code, venue, https):
     replies = [*(miss() for _ in range(misses)), answer(QUOTE), quote := answer(book())]
@@ -150,14 +155,19 @@ def test_us_remembers_the_exchange_for_a_day(monkeypatch, https):
 
 @pytest.mark.parametrize("answers,cls,reason", [
     ([lambda: answer(BLANK)] * 3, kt.InvalidSymbol, "us_symbol_not_found"),
-    ([lambda: answer(BLANK), refused, lambda: answer(BLANK)], kt.BrokerRejected, "quote_status_not_success"),
-    ([refused] * 3, kt.BrokerRejected, "quote_status_not_success"),
+    ([lambda: unknown("3053")] * 3, kt.InvalidSymbol, "us_symbol_not_found"),
+    ([lambda: answer(BLANK), refused], kt.BrokerRejected, "quote_status_not_success"),
+    ([refused], kt.BrokerRejected, "quote_status_not_success"),
+    ([lambda: unknown("2679")], kt.BrokerRejected, "quote_status_not_success"),
+    *(([lambda bad=bad: answer({**QUOTE, "Prpr": bad})], kt.ResponseSchemaError, "quote_rejected_by_decoder")
+      for bad in ("garbage", "-2", True)),
+    ([lambda: answer({"Oprc": "1"})], kt.ResponseSchemaError, "quote_rejected_by_decoder"),
     ([lambda: answer([])] * 3, kt.InvalidSymbol, "us_symbol_not_found"),
     ([lambda: answer("x")], kt.ResponseSchemaError, "quote_rejected_by_decoder"),
 ])
 def test_an_unlisted_or_unclear_symbol(answers, cls, reason, https):
     error = failure(client(https, *(make() for make in answers)).fetch_ticker, "NVDA", venue="US")
-    assert (type(error), error.reason) == (cls, reason)
+    assert (type(error), error.reason, https.call_count) == (cls, reason, 1 + len(answers))
 
 
 @pytest.mark.parametrize("symbol", SEPARATED)
@@ -175,11 +185,29 @@ def test_published_pace():
         ("us_quote", 500), ("us_quote", 500), ("us_chart", 250)]
 
 
-def test_an_unknown_symbol_refused_as_a_server_error_moves_on(https):
-    miss = connection(500, body({"rsp_cd": "IGW40013", "rsp_msg": "x"}))
-    assert client(https, miss, answer(QUOTE), answer(QUOTE)).fetch_ticker("NVDA", venue="US").venue == "NYSE"
-    broken = connection(500, body({"rsp_cd": "IGW50005", "rsp_msg": "x"}))
-    assert failure(client(https, broken).fetch_ticker, "NVDA", venue="US").reason == "http_server_error"
+@pytest.mark.parametrize("status,code,cls,reason", [
+    (429, "IGW40013", kt.RateLimitExceeded, "http_rate_limited"),
+    (429, "IGW00123", kt.RateLimitExceeded, "http_rate_limited"),
+    (429, "IGW00201", kt.RateLimitExceeded, "broker_rate_limit_exceeded"),
+    (403, "IGW40013", kt.PermissionDenied, "http_forbidden"),
+    (403, "IGW40342", kt.PermissionDenied, "broker_permission_denied"),
+    (500, "IGW40013", kt.BrokerRejected, "broker_request_rejected"),
+    (500, "IGW50005", kt.BrokerUnavailable, "http_server_error"),
+    (500, "3053", kt.BrokerUnavailable, "http_server_error"),
+    (200, None, kt.BrokerRejected, "broker_answered_with_web_page"),
+])
+def test_a_terminal_answer_ends_the_search_and_is_not_kept(status, code, cls, reason, https):
+    bad = connection(status, b"<html>" if code is None else body({"rsp_cd": code, "rsp_msg": "x"}))
+    session = client(https, bad, answer(QUOTE), answer(QUOTE))
+    error = failure(session.fetch_ticker, "NVDA", venue="US")
+    assert (type(error), error.reason, https.call_count) == (cls, reason, 2)
+    assert session.fetch_ticker("NVDA", venue="US").venue == "NASDAQ"  # Asked again from the start.
+    assert https.call_count == 4
+
+
+def test_an_unknown_symbol_at_a_named_exchange_is_a_refusal(https):
+    assert failure(client(https, unknown("3053")).fetch_ticker, "NVDA", venue="NYSE").reason == \
+        "quote_status_not_success"
 
 
 @pytest.mark.parametrize("flag,more", [("Y", True), ("N", False), ("", False)])

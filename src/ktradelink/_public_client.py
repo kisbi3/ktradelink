@@ -106,6 +106,7 @@ from ktradelink._us_equity import (
     us_lookups,
     us_spelling_known,
 )
+from ktradelink._us_sources import unknown_symbol
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import (
     AuthenticationError,
@@ -1016,38 +1017,31 @@ class BrokerClient:
     def _find_us_listing(self, asked: str, end: int | None) -> tuple[str, str]:
         """The broker's own symbol and exchange. Kept for 24 hours.
 
-        KIS, LS and DB do not document their answer for a wrong exchange. A refusal
-        there moves on to the next exchange, and is raised if none has the symbol.
+        Only an answer without this symbol leads to the next request. A refusal, a
+        limit or an answer that is not understood ends the search.
         """
-        refusal: BrokerRejected | None = None
         for index, (symbol, venue) in enumerate(us_lookups(self._broker, asked)):
             plan = cast(UsPlan, plan_us(self._broker, self._environment, FIND_VENUE, symbol, venue))
             if index:
                 self._wait_turn(plan, end)
             self._ensure_token(plan, end)
-            try:
-                found = cast(str, self._fetch_quote(plan, end))
-            except BrokerRejected as error:
-                if self._broker not in ("kis", "ls", "db"):
-                    raise
-                refusal, found = refusal or error, ""
+            found = cast(str, self._fetch_quote(plan, end))
             if found:
                 with self._state_lock:
                     if not self.closed:
                         self._us_listings[asked] = (
                             monotonic_ns() + 86_400_000_000_000, symbol, found)
                 return symbol, found
-        if refusal is not None:
-            raise refusal
         raise InvalidSymbol("us_symbol_not_found", stage="quote",
                             delivery=DeliveryState.RESPONSE_RECEIVED)
 
     def _wait_turn(self, plan: UsPlan | OrderPlan, end: int | None) -> None:
         """Space the requests of one call. A slot still taken is refused by the next check."""
+        stage = "order" if type(plan) is OrderPlan else "quote"
         stop = monotonic_ns() + 2_000_000_000
         while not self._transport.allows(plan, "quote") and monotonic_ns() < stop:
             self._require_open()
-            self._check_deadline(end, "quote", DeliveryState.NOT_SENT)
+            self._check_deadline(end, stage, DeliveryState.NOT_SENT)
             sleep(0.01)
 
     def _account_plan(self, method: str, symbol: object = None,
@@ -1465,6 +1459,9 @@ class BrokerClient:
             if type(plan) is OrderPlan and names_an_order(text):
                 raise ResponseSchemaError("order_answer_contradictory", delivery=received,
                                           stage="quote")
+            if (type(plan) is UsPlan and plan.quote_method == FIND_VENUE
+                    and unknown_symbol(self._broker, parse_wire_json(text))):
+                return cast(_Result, "")
             raise status_result.error_cls(
                 status_result.reason, delivery=received, stage="quote",
                 detail=(kiwoom_refusal_codes(text)
@@ -1473,7 +1470,8 @@ class BrokerClient:
                         if status_result.error_cls is not ResponseSchemaError else None),
             )
         if type(plan) is AccountPlan and (
-                self._broker == "meritz" or plan.account_method != "fetch_balance"):
+                self._broker == "meritz" or plan.account_method != "fetch_balance"
+                or plan.venue != "KRX"):  # US cash is a list with one row per currency.
             more = (meritz_account_continuation(text) if self._broker == "meritz"
                     else response.daily_continuation)
             if more is DailyContinuation.MORE:
@@ -1486,6 +1484,14 @@ class BrokerClient:
                 and response.daily_continuation is not DailyContinuation.NONE):
             raise IncompleteMarketData("market_more_pages_indicated", delivery=received,
                                        stage="quote")
+        if type(plan) is UsPlan and self._broker == "kiwoom" and plan.quote_method == FIND_VENUE:
+            # Another page could name another exchange, also when this one is empty.
+            if response.daily_continuation is DailyContinuation.MORE:
+                raise IncompleteMarketData("us_lookup_more_pages_indicated", delivery=received,
+                                           stage="quote")
+            if response.daily_continuation is not DailyContinuation.NONE:
+                raise ResponseSchemaError("us_lookup_continuation_invalid", delivery=received,
+                                          stage="quote")
         result: _Result | None = None
         detail = None
         try:

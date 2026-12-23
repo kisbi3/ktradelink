@@ -5,7 +5,9 @@ US request of this package yet, so a live server may differ.
 """
 
 import json
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from ktradelink._account import _need_text, _rows
@@ -108,8 +110,9 @@ def unwrap(broker: str, quote_method: str, symbol: str, venue: str, root: dict) 
     code, daily = EXCHANGES[broker][venue], quote_method == "fetch_ohlcv"
     if broker == "kis":
         head = _block(root, "output1" if daily or quote_method == "fetch_order_book" else "output")
-        # The real-time key ends with exchange and symbol, as in the samples' DNASAAPL.
-        if not _need_text(head, "rsym").endswith(code + symbol):
+        # One letter, a three-letter exchange and the symbol, as in the samples' DNASAAPL
+        # and RBAQAAPL. A suffix is not enough: DNYSNASA is NASA on NYSE, not A on NAS.
+        if _need_text(head, "rsym") not in (f"D{code}{symbol}", f"R{code}{symbol}"):
             raise ValueError("rsym: SymbolMismatch")
         if daily:
             return {"rows": _rows(root, "output2")}
@@ -132,7 +135,17 @@ def unwrap(broker: str, quote_method: str, symbol: str, venue: str, root: dict) 
     return head | {"rows": _rows(head, "candles")} if daily else head
 
 
-def found(broker: str, symbol: str, venue: str, root: dict) -> str:
+def unknown_symbol(broker: str, root: object) -> bool:
+    """Whether a refusal names a published code for a symbol that does not exist.
+
+    Only DB publishes such codes: 1887 "상장 종목번호를 확인하여 입력하십시오." and 3053
+    "해당 종목번호가 없습니다.". Any other refusal ends the search.
+    """
+    return broker == "db" and type(root) is dict and root.get("rsp_cd") in ("1887", "3053")
+
+
+def found(broker: str, symbol: str, venue: str, root: dict,
+          amount: Callable[[dict, str], Decimal | None]) -> str:
     """The exchange that lists the symbol, or "" when this answer names none."""
     if broker == "toss":
         rows = _rows(root, "result")
@@ -146,16 +159,22 @@ def found(broker: str, symbol: str, venue: str, root: dict) -> str:
         if not names:
             raise ValueError("market: UnclearExchange")
         return names[0]
-    # No document says how an unknown symbol or a wrong exchange is answered. Blanks
-    # and zeros count as "not here". Anything else must pass the usual checks.
+    # No document says how an unknown symbol or a wrong exchange is answered. A missing
+    # block and a blank or zero price count as "not here". Any other value must be a
+    # price in the broker's number format, or the answer is not understood.
     # LS repeats the symbol it was asked for, so only a price shows a listing there. A KIS
     # sample tests for a success status with "조회할 자료가 없습니다" but shows no block for it.
     name, price = {"kis": ("output", "last"), "ls": ("g3104OutBlock", "pcls"),
                    "db": ("Out", "Prpr")}[broker]
     if root.get(name) in (None, "", [], {}):
         return ""
-    value = _block(root, name).get(price)
-    if not value or type(value) is str and not value.strip("0. "):
+    block = _block(root, name)
+    if price not in block:
+        raise ValueError(f"{price}: MissingField")
+    value = amount(block, price)
+    if not value:
         return ""
+    if value < 0:
+        raise ValueError(f"{price}: InvalidPrice")
     unwrap(broker, "find_us_venue", symbol, venue, root)
     return venue

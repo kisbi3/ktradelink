@@ -135,7 +135,7 @@ def test_daily_problems(data, reason, monkeypatch):
     assert failure(daily, client("kis")).reason == reason
 
 
-@pytest.mark.parametrize("miss", [BLANK, one(last="0.0000"), REFUSED])
+@pytest.mark.parametrize("miss", [BLANK, one(last="0.0000"), one(last="0")])
 @pytest.mark.parametrize("misses,code,venue", [(0, "NAS", "NASDAQ"), (1, "NYS", "NYSE"), (2, "AMS", "AMEX")])
 def test_us_asks_each_exchange_and_remembers_for_a_day(misses, code, venue, miss, monkeypatch):
     hit, clock = listed(code), _public_client.monotonic_ns
@@ -154,15 +154,60 @@ def test_us_asks_each_exchange_and_remembers_for_a_day(misses, code, venue, miss
     ([BLANK] * 3, kt.InvalidSymbol, "us_symbol_not_found"),
     # A publisher sample tests for this message next to a success code.
     ([{"rt_cd": "0", "msg1": "조회할 자료가 없습니다"}, one() | {"output": []}, one() | {"output": None}], kt.InvalidSymbol, "us_symbol_not_found"),
-    ([REFUSED] * 3, kt.BrokerRejected, "quote_status_not_success"),
-    ([BLANK, REFUSED, BLANK], kt.BrokerRejected, "quote_status_not_success"),
+    # Any refusal ends the search. No KIS code for a wrong exchange is published.
+    ([REFUSED], kt.BrokerRejected, "quote_status_not_success"),
+    ([BLANK, REFUSED], kt.BrokerRejected, "quote_status_not_success"),
     ([one(rsym="DNASAMD")], kt.ResponseSchemaError, "quote_rejected_by_decoder"),
+    *(([one(last=bad)], kt.ResponseSchemaError, "quote_rejected_by_decoder")
+      for bad in ("garbage", "-2", True, " ", [], "1e3")),
+    ([{"rt_cd": "0", "output": {"rsym": "DNASNVDA"}}], kt.ResponseSchemaError, "quote_rejected_by_decoder"),
     ([{**REFUSED, "msg_cd": "EGW00201"}], kt.RateLimitExceeded, "broker_rate_limit_exceeded"),
 ])
 def test_lookup_problems(payloads, cls, reason, monkeypatch):
     factory, _ = replies(monkeypatch, *payloads)
     error = failure(client("kis").fetch_ticker, "NVDA", venue="US")
     assert (type(error), error.reason, factory.call_count) == (cls, reason, 1 + len(payloads))
+
+
+def test_the_whole_key_names_the_symbol(monkeypatch):
+    """DNYSNASA is NASA on NYSE. It ends in NASA, but it is not A on NASDAQ."""
+    other = {"rsym": "DNYSNASA"}
+    for data, call in ((one(**other), "fetch_ticker"), (book({**DETAIL, **other}), "fetch_order_book")):
+        replies(monkeypatch, data)
+        assert failure(getattr(client("kis"), call), "A", venue="NASDAQ").detail == "rsym: SymbolMismatch"
+        factory, _ = replies(monkeypatch, one(**other))
+        assert failure(getattr(client("kis"), call), "A", venue="US").detail == "rsym: SymbolMismatch"
+        assert factory.call_count == 2
+    replies(monkeypatch, bars("20261215", rsym="DNYSNASA"))
+    error = failure(client("kis").fetch_ohlcv, "A", "1d", ms("20261216"), until=ms("20261223"),
+                    venue="NASDAQ", adjustment="adjusted", session="extended")
+    assert error.detail == "rsym: SymbolMismatch"
+
+
+@pytest.mark.parametrize("key,known", [("DNASNVDA", True), ("RNASNVDA", True), ("NASNVDA", False),
+                                       ("XDNASNVDA", False), ("DNASNVDA ", False), ("dNASNVDA", False)])
+def test_only_the_published_key_letters_are_known(key, known, monkeypatch):
+    replies(monkeypatch, one(rsym=key))
+    if known:
+        assert client("kis").fetch_ticker("NVDA", venue="NASDAQ").symbol == "NVDA"
+    else:
+        assert failure(client("kis").fetch_ticker, "NVDA", venue="NASDAQ").detail == "rsym: SymbolMismatch"
+
+
+@pytest.mark.parametrize("bad,reason", [
+    (lambda: connection(429, body({"rt_cd": "1", "msg_cd": "EGW00123"})), "http_rate_limited"),
+    (lambda: connection(403, b""), "http_forbidden"),
+    (lambda: connection(200, b"<html>busy</html>"), "broker_answered_with_web_page"),
+])
+def test_a_terminal_answer_ends_the_search_and_is_not_kept(bad, reason, monkeypatch):
+    hit = listed("NAS")
+    factory = serve(monkeypatch, connection(data=token_body("kis")), bad(),
+                    *(connection(data=body(p)) for p in (hit, hit)))
+    session = client("kis")
+    assert failure(session.fetch_ticker, "NVDA", venue="US").reason == reason
+    assert factory.call_count == 2
+    assert session.fetch_ticker("NVDA", venue="US").venue == "NASDAQ"  # Asked again from the start.
+    assert factory.call_count == 4
 
 
 def test_a_class_share_is_sent_with_a_slash_and_keeps_its_name(monkeypatch):

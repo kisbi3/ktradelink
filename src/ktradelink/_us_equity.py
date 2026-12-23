@@ -130,6 +130,8 @@ def us_lookups(broker: str, symbol: str) -> tuple[tuple[str, str], ...]:
         return ((symbol, ANY_US),)
     root, share, preferred = found.groups()
     other = root + (f"_p{preferred.lower()}" if share is None else share.lower())
+    if not is_us_symbol(other):  # ``_p`` can make a long symbol longer than any code.
+        return ((symbol, ANY_US),)
     return ((symbol, ANY_US), (other, ANY_US))
 
 
@@ -378,7 +380,8 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
         raise ValueError("root: InvalidEnvelope")
     if plan.broker in _us_sources.EXCHANGES:
         if plan.quote_method == FIND_VENUE:
-            return _us_sources.found(plan.broker, plan.symbol, plan.venue, root)
+            return _us_sources.found(plan.broker, plan.symbol, plan.venue, root,
+                                     lambda row, field: _amount(plan, row, field))
         root = _us_sources.unwrap(plan.broker, plan.quote_method, plan.symbol, plan.venue, root)
     elif plan.quote_method == FIND_VENUE:
         return _venue(plan, root)

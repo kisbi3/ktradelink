@@ -29,10 +29,12 @@ here has met a server.** Fields and sources are in the [evidence record](../brok
   gets the venue `"US"`: the lookup has an exchange field, but the values for these two are not published. LS repeats
   the symbol it was asked for, so only a price there counts as a listing. A named NYSE or AMEX keeps the caller's label.
 - **`"US"` as a result** is new in `Ticker`, `OrderBook` and `Candle`: a US exchange the broker did not name.
-- No document says how a wrong exchange is answered. A missing block or a blank or zero price means "not here", and a
-  refusal, also one DB sends as an HTTP error with a request code ([ADR 0044](0044-first-connection-gaps.md)),
-  moves on to the next exchange. If none has the symbol, the first refusal is raised. A limit, a
-  token problem or a transport failure stops the call at once.
+- No document says how a wrong exchange is answered. A missing block or a blank or zero price means "not here" and
+  leads to the next exchange. So do DB's published codes `1887` and `3053` for an unknown stock number, sent with
+  HTTP 200. **Everything else ends the search at once**: any other refusal, a limit, a denied access, a web page, a
+  token problem, a transport failure, and a price that is negative or not a number. Nothing is remembered then.
+- KIS or LS may turn out to refuse a wrong exchange. `venue="US"` then stops at NASDAQ with that refusal, whose code
+  `detail` shows, and a named exchange still works. The code can be added once it has been seen.
 
 ### Spelling
 
@@ -44,7 +46,8 @@ here has met a server.** Fields and sources are in the [evidence record](../brok
 
 ### Checks on the answer
 
-- KIS must return a real-time key that ends with the exchange and the symbol. LS must echo both. The Toss ticker
+- KIS must return a real-time key that is `D` or `R`, the exchange and the symbol, and nothing else. A suffix is not
+  enough: `DNYSNASA` is `NASA` on NYSE and also ends like `A` on NASDAQ. LS must echo both. The Toss ticker
   must echo the symbol. **DB echoes nothing**, and a Toss book or bar names no symbol, so only the request binds them.
 - A named currency must be `USD`. DB and the KIS paper ticker name none.
 - **Daily bars must reach back to the first requested day.** Fourteen more days are requested. A page that starts

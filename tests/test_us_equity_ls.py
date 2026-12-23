@@ -139,7 +139,7 @@ def test_daily_problems(days, change, reason, https):
     assert failure(daily, client(https, bars(*days, **change))).reason == reason
 
 
-@pytest.mark.parametrize("first", [lambda: answer("g3104", BLANK), refused])
+@pytest.mark.parametrize("first", [lambda: answer("g3104", BLANK), lambda: answer("g3104", {**INFO, "pcls": 0.0})])
 def test_us_moves_on_to_the_shared_code(first, https):
     miss, find = first(), answer("g3104", INFO | {"exchcd": "81"})
     quote = answer("g3101", QUOTE | {"exchcd": "81"})
@@ -162,13 +162,15 @@ def test_us_remembers_the_exchange_for_a_day(monkeypatch, https):
 
 @pytest.mark.parametrize("answers,cls,reason", [
     ([lambda: answer("g3104", BLANK)] * 2, kt.InvalidSymbol, "us_symbol_not_found"),
-    ([refused, lambda: answer("g3104", BLANK)], kt.BrokerRejected, "quote_status_not_success"),
-    ([refused] * 2, kt.BrokerRejected, "quote_status_not_success"),
+    ([refused], kt.BrokerRejected, "quote_status_not_success"),
+    ([lambda: answer("g3104", BLANK), refused], kt.BrokerRejected, "quote_status_not_success"),
+    *(([lambda bad=bad: answer("g3104", {**INFO, "pcls": bad})], kt.ResponseSchemaError,
+       "quote_rejected_by_decoder") for bad in ("garbage", "-2", True, -2.0)),
     ([lambda: answer("g3104", INFO | {"symbol": "AMD"})], kt.ResponseSchemaError, "quote_rejected_by_decoder"),
 ])
 def test_an_unlisted_or_unclear_symbol(answers, cls, reason, https):
     error = failure(client(https, *(make() for make in answers)).fetch_ticker, "NVDA", venue="US")
-    assert (type(error), error.reason) == (cls, reason)
+    assert (type(error), error.reason, https.call_count) == (cls, reason, 1 + len(answers))
 
 
 def test_an_echo_with_zero_prices_is_not_a_listing(https):

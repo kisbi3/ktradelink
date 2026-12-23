@@ -32,11 +32,12 @@ problems before a key exists. **Nothing here has met one of their servers.**
 | DB | `IGW00121`, `IGW00122`, `IGW00123` on a quote | Token rejected or expired, and dropped |
 | DB | `IGW00201` | `broker_rate_limit_exceeded` |
 | DB | `IGW00303`, `IGW40342` | `broker_ip_mismatch`, `broker_permission_denied` |
-| DB | Other `IGW40xxx` | `broker_request_rejected` |
+| DB | Other `IGW40xxx`, except with HTTP 403 or 429 | `broker_request_rejected` |
 | KIS | `EGW00201`, `EGW00123`, `MCA00124` | As for HTTP 200 in [ADR 0017](0017-broker-body-error-mapping.md) |
 | Toss | `invalid_client`, `access_denied` | `broker_credentials_rejected`, `broker_ip_mismatch` |
 | Toss | `expired-token`, `invalid-token`, `token-revoked`, `rate-limit-exceeded`, `stock-not-found` | By name |
 
+  HTTP 429 stays a rate limit and HTTP 403 a denied access, whatever general request code comes with them.
   LS publishes no code for a throttle or a rejected token, so its codes are shown and never interpreted. HTTP 401 on a
   quote always drops the token. **Nothing is retried.**
 - **Web page.** An HTTP 200 answer that starts with `<` is `broker_answered_with_web_page` at every broker. The exception is an
