@@ -178,6 +178,8 @@ class BrokerEngine:
         db_production_key_acknowledged: bool = False,
         db_no_prior_token_acknowledged: bool = False, allow_account: bool = False,
         allow_orders: bool = False, allow_live_orders: bool = False,
+        max_order_quantity: int | None = None, max_order_value: int | Decimal | None = None,
+        max_order_value_usd: int | Decimal | None = None,
     ) -> None:
         """Register one client without sending. Duplicate registrations are rejected."""
         self._check_process()
@@ -196,6 +198,8 @@ class BrokerEngine:
                 db_no_prior_token_acknowledged=db_no_prior_token_acknowledged,
                 allow_account=allow_account, allow_orders=allow_orders,
                 allow_live_orders=allow_live_orders,
+                max_order_quantity=max_order_quantity, max_order_value=max_order_value,
+                max_order_value_usd=max_order_value_usd,
             )
             if (client.broker != broker or client.environment != self.environment
                     or client.network_enabled is not allow_network):
@@ -279,7 +283,7 @@ class BrokerEngine:
         self, broker: str, symbol: str, minutes: int = 1, *, until_date: str | None = None,
         limit: int | None = None, venue: str = "KRX",
     ) -> tuple[MinuteCandle, ...]:
-        return self._client(broker, "fetch_minute_ohlcv").fetch_minute_ohlcv(
+        return self._quote_client(broker, "fetch_minute_ohlcv", venue).fetch_minute_ohlcv(
             symbol, minutes, until_date=until_date, limit=limit, venue=venue,
         )
 

@@ -75,7 +75,7 @@ def test_db_and_toss_live_capabilities_are_documented_candidate():
                 if c.method == "fetch_ticker"}
         assert caps["live"].state == "documented_candidate"
         assert caps["paper"].state == "unsupported"
-    meritz = {c.environment: c for c in ktradelink.capabilities("meritz")}
+    meritz = {c.environment: c for c in ktradelink.capabilities("meritz") if c.method == "load_markets"}
     assert meritz["live"].state == "unsupported"
     assert meritz["paper"].state == "unsupported"
 

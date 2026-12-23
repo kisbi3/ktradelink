@@ -117,8 +117,10 @@ class Candle:
 class MinuteCandle:
     """One minute-based bar exactly as reported. No gap is filled or removed.
 
-    ``timestamp`` is the bar's label as UTC milliseconds. One observed paper
-    read showed start times. Bars outside the regular session can be
+    ``timestamp`` is the start of the bar as UTC milliseconds. Kiwoom labels
+    the start, as one observed paper read showed. Meritz labels the end, so
+    ``minutes`` are taken off. ``adjustment`` is ``"unspecified"`` where the
+    publisher does not say whether prices are adjusted. Bars outside the regular session can be
     included, minutes can be missing and the newest bar can be unfinished.
     """
 

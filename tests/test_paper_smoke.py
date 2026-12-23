@@ -177,7 +177,7 @@ def test_approved_shape_uses_one_paced_quote_and_closes(runner, broker, args, of
         allow_network=True, accept_unverified=True, rate_limit=True, deadline_ms=10_000, request_budget=None,
         db_production_key_acknowledged=False, db_no_prior_token_acknowledged=False,
         allow_account=False, allow_orders=False,
-        allow_live_orders=False,
+        allow_live_orders=False, max_order_quantity=None, max_order_value=None, max_order_value_usd=None,
     )
     client.fetch_ticker.assert_called_once_with("005930", venue="KRX", params=None)
     client.close.assert_called_once_with()

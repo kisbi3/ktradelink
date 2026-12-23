@@ -316,7 +316,7 @@ def test_orders_need_their_own_opt_in(action, https):
 
 
 @pytest.mark.parametrize("broker,environment", [
-    ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("toss", "live"), ("meritz", "live")])
+    ("kis", "paper"), ("kis", "live"), ("ls", "live"), ("db", "live"), ("toss", "live"), ("meritz", "paper")])
 def test_other_brokers_cannot_enable_orders(broker, environment, https):
     for account in (True, False):
         with pytest.raises(kt.UnsupportedCapability):

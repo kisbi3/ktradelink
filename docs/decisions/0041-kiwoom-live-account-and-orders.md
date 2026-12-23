@@ -26,12 +26,13 @@ kt00018, ka10075, ka10076 and kt10000 to kt10003.
   share counts and order types, and an unclear answer raises `OrderOutcomeUnknown`.
 - The transport rebuilds the request for its own environment. A paper plan cannot reach the live
   origin, and a live plan cannot reach the paper origin.
-- Meritz and all other brokers still have no order route.
+- Meritz and all other brokers still have no order route. [ADR 0048](0048-meritz-limit-orders.md) later adds one for Meritz.
 
 ## Limits
 
 - The SDK does not limit order value, share count, loss or the number of orders. It does not check
   the price against the market. The caller has to.
+  [ADR 0049](0049-order-limits.md) later adds optional caps on one order.
 - An account without cash can still sell what it holds.
 - Reasons named `broker_paper_...` come from messages seen for paper accounts. Other refusals are
   `order_refused_by_broker` with the broker's short codes in `detail`.

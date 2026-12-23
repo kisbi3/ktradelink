@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +147,8 @@ def open_broker(
     broker: str, environment: str, *, account: str = "",
     key_dir: str | os.PathLike[str] | None = None, meritz_client_name: str | None = None,
     allow_account: bool = False, allow_orders: bool = False, allow_live_orders: bool = False,
+    max_order_quantity: int | None = None, max_order_value: int | Decimal | None = None,
+    max_order_value_usd: int | Decimal | None = None,
     deadline_ms: int = 10_000, **options: Any,
 ) -> BrokerClient:
     """Declare a broker once, then call its methods without naming it again.
@@ -157,6 +160,8 @@ def open_broker(
     for this client. Nothing is sent until a method is called. ``environment``
     is never guessed. Account reads and orders still need
     ``allow_account`` and ``allow_orders``. Live orders also need ``allow_live_orders``.
+    ``max_order_quantity``, ``max_order_value`` (won) and ``max_order_value_usd``
+    cap one order, see ``connect()``.
 
     Keys come from ``load_credentials()``. Local pacing is on. Broker-specific
     ``options`` are passed to ``connect()``, which stays available for callers
@@ -168,5 +173,7 @@ def open_broker(
         broker, environment=environment, credentials=credentials, allow_network=True,
         accept_unverified=True, rate_limit=True, deadline_ms=deadline_ms,
         allow_account=allow_account, allow_orders=allow_orders,
-        allow_live_orders=allow_live_orders, **options,
+        allow_live_orders=allow_live_orders,
+        max_order_quantity=max_order_quantity, max_order_value=max_order_value,
+        max_order_value_usd=max_order_value_usd, **options,
     )

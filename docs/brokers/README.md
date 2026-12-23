@@ -41,4 +41,6 @@ or introduce an order transport. The opt-in Kiwoom paper balance reads are
 described in [ADR 0034](../decisions/0034-kiwoom-paper-account-reads.md), the paper orders in
 [ADR 0035](../decisions/0035-kiwoom-paper-orders.md) and US paper orders in
 [ADR 0045](../decisions/0045-kiwoom-us-paper-orders.md). Meritz account reads are in
-[ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md) and [ADR 0046](../decisions/0046-meritz-us-account-reads.md).
+[ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md) and [ADR 0046](../decisions/0046-meritz-us-account-reads.md),
+its order lookups and US minute bars in [ADR 0047](../decisions/0047-meritz-order-lookups-and-us-minutes.md)
+and its live limit orders, never sent so far, in [ADR 0048](../decisions/0048-meritz-limit-orders.md).

@@ -96,7 +96,7 @@ def test_meritz_live_only_with_this_computers_address(home, device):
     assert kt.load_credentials("meritz", "live")._pair.meritz_mac_address == DEVICE
     with kt.open_broker("meritz", "live", allow_account=True, meritz_client_name="my-app/1.0") as broker:
         assert broker.environment == "live"
-    with pytest.raises(kt.UnsupportedCapability, match="order_route_not_enabled"):
+    with pytest.raises(kt.InvalidParameter, match="live_orders_not_acknowledged"):
         kt.open_broker("meritz", "live", allow_account=True, allow_orders=True)
     with pytest.raises(kt.UnsupportedCapability, match="broker_or_environment_not_enabled"):
         kt.open_broker("meritz", "paper")

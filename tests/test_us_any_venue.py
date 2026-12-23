@@ -1,6 +1,5 @@
 """ADR 0042: ``venue="US"`` finds the exchange. Synthetic values, mocked connections."""
 
-import time
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -109,6 +108,8 @@ def test_meritz_asks_each_exchange_in_turn(misses, code, venue, monkeypatch):
     ([BLANK] * 3, "us_symbol_not_found"),
     ([answer({**DATA, "iscd": "AMD"})], "quote_rejected_by_decoder"),
     ([answer({**DATA, "iscd": ""})], "quote_rejected_by_decoder"),  # a price without a name
+    *(([answer({**DATA, "prpr": bad})], "quote_rejected_by_decoder")  # a name without a usable price
+      for bad in ("", "0.0000", "-2", "garbage", None, True)),
     ([answer([])], "quote_rejected_by_decoder"),
     ([{"rsp_cd": "9999", "rsp_msg": "x"}], "quote_status_not_success"),
 ])
@@ -132,11 +133,15 @@ def test_a_class_share_keeps_its_name_in_bars(https):
 
 def test_a_paced_client_waits_inside_one_call_only(monkeypatch, https):
     monkeypatch.setattr("ktradelink._pacing._policy", lambda *args: (args[2], 40))
+    now = [10**12]  # A clock that only the client's own waiting moves.
+    for module in ("_pacing", "_public_client"):
+        monkeypatch.setattr(f"ktradelink.{module}.monotonic_ns", lambda: now[0])
+    monkeypatch.setattr("ktradelink._public_client.sleep",
+                        lambda seconds: now.__setitem__(0, now[0] + round(seconds * 10**9)))
     https.side_effect = [kiwoom.token(), lookup(("NVDA", "ND")), kiwoom_quote("NVDA", "ND")]
     client = kiwoom.client(rate_limit=True)
-    begin = time.monotonic()
     client.fetch_ticker("NVDA", venue="US")
-    assert time.monotonic() - begin >= 0.04
+    assert now[0] - 10**12 == 40_000_000
     assert kiwoom.failure(client.fetch_ticker, "NVDA", venue="US").reason == "local_rate_limit"
 
 

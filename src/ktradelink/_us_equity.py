@@ -1,7 +1,7 @@
 """US equity quotes from six brokers (ADR 0042, ADR 0043).
 
 Kiwoom: usa20100, usa20101 and usa06012. Meritz: ohhts_6000_001r,
-ohhts_6000_002r and ohhts_6001_003r, asked for real-time prices. Requests and
+ohhts_6000_002r, ohhts_6001_003r and ohhts_eapi_005r (ADR 0047), asked for real-time prices. Requests and
 answer blocks of the other four are in ``_us_sources``.
 
 The caller names the exchange, or ``venue="US"`` finds it first: Kiwoom answers
@@ -12,7 +12,7 @@ turn. Prices are US dollars and are never converted.
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -30,7 +30,7 @@ from ktradelink._meritz_daily import extended_continuation
 from ktradelink._request_plan import QuotePlanUnavailable, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState, IncompleteMarketData, ResponseSchemaError
-from ktradelink.models import Candle, OrderBook, OrderBookLevel, Ticker
+from ktradelink.models import Candle, MinuteCandle, OrderBook, OrderBookLevel, Ticker
 from ktradelink.models._validation import US_VENUES
 from ktradelink.models.candle import _session_anchor
 
@@ -47,6 +47,7 @@ _MERITZ_ROUTES = {
     "fetch_ticker": "/market/v1/overseas/prices",
     "fetch_order_book": "/market/v1/overseas/orderbook",
     "fetch_ohlcv": "/market/v1/overseas/candles/days",
+    "fetch_minute_ohlcv": "/market/v1/overseas/candles/minutes",
     FIND_VENUE: "/market/v1/overseas/prices",
 }
 _ROUTES = {
@@ -88,6 +89,10 @@ _SERIES = re.compile("([A-Z]+)(?:[.]([A-Z])|-([A-Z]?))")
 _PLAIN = re.compile("[A-Z]+")
 _KIS_CLASS = re.compile("[A-Z]+[.][A-Z]+")
 _DATE = re.compile("[0-9]{8}")
+_HOUR = re.compile("[0-9]{6}")
+_SEOUL = timezone(timedelta(hours=9))
+US_MINUTES = (1, 3, 5, 10, 15, 30, 60)  # 45 gave two bars with one label.
+MINUTE_PAGE = 40  # Published page size at Meritz.
 assert all(set(codes) - {ANY_US} == US_VENUES for codes in _EXCHANGES.values())
 
 
@@ -96,6 +101,8 @@ def is_us_symbol(symbol: object) -> bool:
 
 
 def us_documented(broker: str, environment: str, quote_method: str) -> bool:
+    if quote_method == "fetch_minute_ohlcv":
+        return broker == "meritz"
     return _us_sources.documented(broker, environment, quote_method)
 
 
@@ -153,17 +160,19 @@ class UsPlan:
     json_body: str | None
     method: str = "POST"
     query: tuple[tuple[str, str], ...] = ()
+    minutes: int | None = None
 
 
 def plan_us(
     broker: str, environment: str, quote_method: str, symbol: str, venue: str, *,
     limit: int | None = None, since_ms: int | None = None, until_ms: int | None = None,
+    minutes: int | None = None,
 ) -> UsPlan | None:
     """Return None when a valid daily interval contains no New York midnight."""
-    if (broker not in _EXCHANGES or quote_method not in _ROUTES or not is_us_symbol(symbol)
+    if (broker not in _EXCHANGES or quote_method not in _MERITZ_ROUTES or not is_us_symbol(symbol)
             or venue not in ({ANY_US} if quote_method == FIND_VENUE and broker in ("kiwoom", "toss")
                              else _EXCHANGES[broker])
-            or not _us_sources.documented(broker, environment, quote_method)):
+            or not us_documented(broker, environment, quote_method)):
         raise QuotePlanUnavailable("US equity route unavailable")
     first = last = None
     if quote_method == "fetch_ohlcv":
@@ -173,9 +182,15 @@ def plan_us(
         first, last = bounds
     elif since_ms is not None or until_ms is not None:
         raise QuotePlanUnavailable("Only daily bars take an interval")
+    elif quote_method == "fetch_minute_ohlcv":
+        if (type(minutes) is not int or minutes not in US_MINUTES or limit is not None
+                and (type(limit) is not int or not 1 <= limit <= MINUTE_PAGE)):
+            raise QuotePlanUnavailable("Invalid US minute options")
     elif limit is not None and (quote_method != "fetch_order_book" or type(limit) is not int
                                 or not 1 <= limit <= BOOK_DEPTH):
         raise QuotePlanUnavailable("Invalid US book limit")
+    if minutes is not None and quote_method != "fetch_minute_ohlcv":
+        raise QuotePlanUnavailable("Only minute bars take minutes")
     common = (broker, environment, quote_method, symbol, venue, limit, since_ms, until_ms,
               first, last, _origin(broker, environment))
     if broker == "meritz":
@@ -188,7 +203,9 @@ def plan_us(
             start = first - timedelta(days=_MERITZ_LEAD_DAYS)
             query += [("mod_stpr_cls_code", "0"), ("from", start.strftime("%Y%m%d")),
                       ("to", last.strftime("%Y%m%d"))]
-        return UsPlan(*common, _MERITZ_ROUTES[quote_method], (), None, "GET", tuple(query))
+        if minutes is not None:
+            query += [("hour_cls_code", str(minutes * 60))]
+        return UsPlan(*common, _MERITZ_ROUTES[quote_method], (), None, "GET", tuple(query), minutes)
     if broker in _us_sources.EXCHANGES:
         method, path, headers, pairs, text = _us_sources.request(
             broker, environment, quote_method, symbol, venue, first, last)
@@ -351,6 +368,39 @@ def _bar(plan: UsPlan, row: dict) -> Candle:
     )
 
 
+def _minute_bars(plan: UsPlan, root: dict) -> tuple[MinuteCandle, ...]:
+    """The newest page, oldest first.
+
+    The server labels a bar with its end in Korean time. Kiwoom labels the start,
+    so the length of the bar is taken off here.
+    """
+    assert plan.minutes is not None
+    bars = []
+    for row in _rows(root, "data"):
+        day, hour, start = _need_text(row, "korea_date"), _need_text(row, "korea_hour"), None
+        if _DATE.fullmatch(day) and _HOUR.fullmatch(hour):
+            try:
+                start = (datetime.strptime(day + hour, "%Y%m%d%H%M%S").replace(tzinfo=_SEOUL)
+                         - timedelta(minutes=plan.minutes))
+            except (ValueError, OverflowError):
+                pass
+        if start is None:
+            raise ValueError("korea_hour: InvalidTimestamp")
+        bars.append(MinuteCandle(
+            plan.symbol, plan.venue, plan.broker, plan.minutes, int(start.timestamp()) * 1000,
+            open=_price(plan, row, "oprc"), high=_price(plan, row, "hprc"),
+            low=_price(plan, row, "lprc"), close=_price(plan, row, "prpr"),
+            volume=_count(plan, row, "cntg_vol"), adjustment="unspecified",
+        ))
+    if not bars:
+        # A wrong exchange or symbol gets a success code and no rows.
+        raise ValueError("data: NoBars")
+    bars.sort(key=lambda bar: bar.timestamp)
+    if any(a.timestamp == b.timestamp for a, b in zip(bars, bars[1:], strict=False)):
+        raise ValueError("korea_hour: DuplicateDate")
+    return tuple(bars[-(plan.limit or MINUTE_PAGE):])
+
+
 def _venue(plan: UsPlan, root: dict) -> str:
     """The exchange that lists the symbol, or "" when this answer names none."""
     if plan.broker == "meritz":
@@ -362,6 +412,8 @@ def _venue(plan: UsPlan, root: dict) -> str:
             return ""
         if data["iscd"] != plan.symbol:
             raise ValueError("iscd: SymbolMismatch")
+        if _price(plan, data, "prpr") < 0:  # The symbol without a usable price is not understood.
+            raise ValueError("prpr: InvalidPrice")
         return plan.venue
     found = set()
     for row in _rows(root, "list"):
@@ -374,7 +426,9 @@ def _venue(plan: UsPlan, root: dict) -> str:
     return names[0] if names else ""
 
 
-def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...] | str:
+def decode_us(
+    plan: UsPlan, text: str,
+) -> Ticker | OrderBook | tuple[Candle, ...] | tuple[MinuteCandle, ...] | str:
     root = parse_wire_json(text)
     if type(root) is not dict:
         raise ValueError("root: InvalidEnvelope")
@@ -385,6 +439,8 @@ def decode_us(plan: UsPlan, text: str) -> Ticker | OrderBook | tuple[Candle, ...
         root = _us_sources.unwrap(plan.broker, plan.quote_method, plan.symbol, plan.venue, root)
     elif plan.quote_method == FIND_VENUE:
         return _venue(plan, root)
+    if plan.quote_method == "fetch_minute_ohlcv":
+        return _minute_bars(plan, root)
     if plan.quote_method == "fetch_ohlcv":
         rows, day, *_ = _BAR_FIELDS[plan.broker]
         bars = sorted((_bar(plan, row) for row in _rows(root, rows)), key=lambda bar: bar.timestamp)
