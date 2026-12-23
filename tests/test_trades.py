@@ -78,12 +78,17 @@ def test_a_kiwoom_trade_of_another_market_is_refused(venue, mark, market, https)
         assert read()[0].executed_on == (None if market == "all" else market)
 
 
-@pytest.mark.parametrize("marks,field", [
-    ({"exch_code": "1"}, "altn_exch_ssn_id"), ({"exch_code": "3"}, "exch_code"),
-    ({"exch_code": "2", "altn_exch_board_id": "G4"}, "altn_exch_board_id")])
-def test_contradicting_meritz_marks_are_refused(marks, field, monkeypatch):
-    _, read = meritz_trades(monkeypatch, [{**KRX_TRADE, **NXT_MARKS, **marks}], "BROKER_COMPOSITE")
-    assert meritz.fails(read).detail == f"{field}: VenueMismatch"
+@pytest.mark.parametrize("venue,code", [("BROKER_COMPOSITE", "3"), ("NXT", "1"), ("KRX", "2")])
+def test_a_meritz_trade_of_another_market_is_refused(venue, code, monkeypatch):
+    _, read = meritz_trades(monkeypatch, [{**KRX_TRADE, "exch_code": code}], venue)
+    assert meritz.fails(read).detail == "exch_code: VenueMismatch"
+
+
+@pytest.mark.parametrize("session,board", [("40", "G3"), ("40", "G1"), ("99", "X")])
+def test_only_the_exchange_code_names_the_market_of_a_combined_trade(session, board, monkeypatch):
+    # The live server sent KRX trades with a board that the documents do not list.
+    row = {**KRX_TRADE, "exch_code": "1", "altn_exch_ssn_id": session, "altn_exch_board_id": board}
+    assert meritz_trades(monkeypatch, [row], "BROKER_COMPOSITE")[1]()[0].executed_on == "KRX"
 
 
 @pytest.mark.parametrize("change,detail", [

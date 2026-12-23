@@ -10,6 +10,8 @@ paper server and Meritz's live server. Account details, keys, prices and raw res
 | 15:34 | the same, with a local script | 12 | Which seconds a one-minute bar holds |
 | 16:38 | `6004148b9b54034522e990f1e8f01be17ef52d01` | 35 | Stricter row checks on real pages |
 
+> The methods for single trades have changed since. See [trade lists](trade-lists-2026-12-23.md).
+
 ## Shape of the answers
 
 - **Meritz KRX minute rows have a `date`** that the specification does not list. It was there for each length, and it

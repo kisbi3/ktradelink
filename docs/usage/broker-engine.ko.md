@@ -128,8 +128,8 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
 - [메리츠 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)도 같은 메서드로 읽습니다.
 - [키움 모의 주문](guide.ko.md#14-모의-주문)은 `create_order`, `amend_order`, `cancel_order`로
   보내고 `fetch_open_orders`, `fetch_fills`로 확인합니다. `allow_orders=True`도 필요합니다.
-- [키움과 메리츠의 분봉과 틱봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`와
-  `fetch_tick_ohlcv("kiwoom", symbol, 10)`으로 읽습니다.
+- [키움과 메리츠의 분봉과 체결](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`와
+  `fetch_trades("kiwoom", symbol)`로 읽습니다. 틱봉은 `fetch_tick_ohlcv("kiwoom", symbol, 10)`이고 키움만 됩니다.
 - [토스와 키움 종목 목록](market-data-controls.md)은 `load_markets("toss", market="KOSPI")`
   또는 `market="KOSDAQ"`으로 구분합니다.
 

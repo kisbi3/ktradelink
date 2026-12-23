@@ -48,9 +48,9 @@ topics offline. It is separate from [`stream`](guide.ko.md#19-실시간-체결�
 | **Meritz** | `documented_candidate` (live only, explicit device) | [Implemented](../brokers/meritz-ticker-2026-12-19.md) | [`documented_candidate`](../brokers/meritz-reads-2026-12-22.md) (live only) | `documented_candidate` (adjusted daily, `extended` session, live only) | 6 ASCII `[0-9A-Z]` |
 
 Toss and Kiwoom also offer [listings by board](market-data-controls.md). Kiwoom and Meritz have
-[minute and tick bars](guide.ko.md#13-분봉과-종목-목록). Toss has explicit
+[minute bars and trade lists](guide.ko.md#13-분봉과-종목-목록), and Kiwoom tick bars. Toss has explicit
 BROKER_COMPOSITE books in live configurations only. A dash means
-the corresponding KRX route is unavailable. Discovery returns 26 rows per
+the corresponding KRX route is unavailable. Discovery returns 28 rows per
 broker, two per method. Filter by both `method` and `environment`, including
 when selecting ticker rows. Each client's `capabilities` contains the thirteen
 rows for its environment.

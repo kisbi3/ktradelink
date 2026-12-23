@@ -11,8 +11,9 @@ Details moved from the front page on 2026-12-22.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
-> [`fetch_minute_ohlcv` and `fetch_tick_ohlcv`](../usage/guide.ko.md#13-분봉과-종목-목록) their
-> [minute and tick bars](../decisions/0050-tick-bars-and-more-minutes.md), KRX and US. Both also read
+> [`fetch_minute_ohlcv` and `fetch_trades`](../usage/guide.ko.md#13-분봉과-종목-목록) their
+> [minute bars](../decisions/0050-tick-bars-and-more-minutes.md) and [trades](../decisions/0053-trade-lists.md), Korea and US.
+> `fetch_tick_ohlcv` is Kiwoom only. Both also read
 > [US tickers, books and daily bars](../decisions/0042-us-quotes.md), as do KIS, LS, DB and Toss
 > [without a server check](../decisions/0043-us-quotes-four-brokers.md). All are
 > `documented_candidate` and tested with mocked HTTPS. The only gateway

@@ -43,7 +43,7 @@ With `session="extended"`, `venue` chooses the market at both brokers:
   therefore possible. Kiwoom then sends one row of empty strings. Meritz refuses such a share with `IGW50002`, which also means other
   wrong input, so it stays `BrokerRejected`. Only a page that says it continues and does not reach back to the first requested day raises `IncompleteMarketData`.
   KRX and combined bars still need every required day.
-- `session="regular"` and all other quote methods stay KRX only.
+- `session="regular"` stays KRX only. [ADR 0053](0053-trade-lists.md) gives the same choice to trades, minute and tick bars.
 - **Meritz's short KRX volume is returned as received.** The maintainer decided to document it and to do nothing else. The combined
   bars have the full volume of both markets.
 

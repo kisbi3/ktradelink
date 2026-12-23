@@ -23,14 +23,14 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 | 증권사 | 구현한 기능 | 실제 서버 확인 |
 | --- | --- | --- |
-| 키움 | 현재가, 호가, 일봉, 분봉, 틱봉, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전)와 [모의 주문](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23) (1주). 실전 주문은 아직 |
+| 키움 | 현재가, 호가, 일봉, 분봉, 틱봉, 체결 목록, 종목 목록, 잔고, 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md) (모의, 실전)와 [모의 주문](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-paper-reads-2026-12-22.md#krx-orders-2026-12-23) (1주). 실전 주문은 아직 |
 | 메리츠 | 현재가, 호가, 일봉, 분봉, 체결 목록, 잔고, 미체결·체결 조회, 지정가 주문 | [조회 일부](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-reads-2026-12-22.md) (실전) |
 | 한국투자 | 현재가, 호가 | 아직 |
 | DB | 현재가, 호가 | 아직 |
 | 토스 | 현재가, 통합 호가, 종목 목록 | 아직 |
 | LS | 현재가 | 아직 |
 
-표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)과 키움, 메리츠의 [분봉, 틱봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-분봉)을 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)을 읽고, [주문](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-실전-주문)은 구현만 했으며 보내 본 적이 없습니다.
+표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)과 키움, 메리츠의 [분봉, 체결 목록](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-분봉)을 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)을 읽고, [주문](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-실전-주문)은 구현만 했으며 보내 본 적이 없습니다.
 
 키움과 메리츠의 [실시간 체결과 호가](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#19-실시간-체결과-호가)도 받습니다(국내, 미국). 자동 재연결은 가짜 서버로만 시험했습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 

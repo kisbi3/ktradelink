@@ -12,6 +12,7 @@ listed first. The only verified orders are one-share KRX and US ones on Kiwoom's
 - [US quotes at KIS, LS, DB and Toss, documents only, 2026-12-22](us-quotes-four-brokers-2026-12-22.md)
 - [Minute and tick bars at Kiwoom and Meritz, 2026-12-23](minute-and-tick-reads-2026-12-23.md)
 - [KRX daily bars by market and session, 2026-12-23](daily-sessions-2026-12-23.md)
+- [Trade lists, and trades and bars by market, 2026-12-23](trade-lists-2026-12-23.md)
 - [Real-time trades and order books at Kiwoom and Meritz, 2026-12-23](real-time-quotes-2026-12-23.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)

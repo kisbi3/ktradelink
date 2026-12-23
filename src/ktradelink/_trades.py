@@ -8,9 +8,8 @@ from ktradelink.models import Trade
 
 # How a row names the market it was executed on.
 _MARKS = {
-    "kiwoom": {"stex_tp": {"KRX": "KRX", "NXT": "NXT"}},
-    "meritz": {"exch_code": {"1": "KRX", "2": "NXT"}, "altn_exch_ssn_id": {"40": "KRX", "42": "NXT"},
-               "altn_exch_board_id": {"G4": "KRX", "G1": "NXT"}},
+    "kiwoom": ("stex_tp", {"KRX": "KRX", "NXT": "NXT"}),
+    "meritz": ("exch_code", {"1": "KRX", "2": "NXT"}),
 }
 _COMBINED = "통합"  # Kiwoom lists this value too. It names no market.
 # Time, price, volume and cumulative volume of a row.
@@ -24,16 +23,19 @@ _FIELDS = {
 
 def _executed_on(broker: str, venue: str, row: dict) -> str | None:
     """The market of a Korean trade. A row that names another market than asked is refused."""
-    found = None if venue == "BROKER_COMPOSITE" else venue
-    for field, names in _MARKS[broker].items():
-        mark = _text(row, field)
-        if mark is None or (mark == _COMBINED and venue == "BROKER_COMPOSITE"):
-            continue
+    field, names = _MARKS[broker]
+    mark, asked = _text(row, field), None if venue == "BROKER_COMPOSITE" else venue
+    if mark is None or (mark == _COMBINED and asked is None):
+        market = asked
+    else:
         market = names.get(mark)
-        if market is None or found not in (None, market):
+        if market is None or asked not in (None, market):
             raise ValueError(f"{field}: VenueMismatch")
-        found = market
-    return found
+    # Meritz leaves the session blank for a KRX request. "42" is documented as NXT. The session and
+    # the board are not read otherwise: KRX trades had boards that the documents do not list.
+    if broker == "meritz" and venue == "KRX" and _text(row, "altn_exch_ssn_id") == "42":
+        raise ValueError("altn_exch_ssn_id: VenueMismatch")
+    return market
 
 
 def _trade(broker: str, symbol: str, venue: str, us: bool, row: dict) -> Trade:

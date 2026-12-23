@@ -284,8 +284,7 @@ def test_meritz_contradictions_are_refused_outside_the_limit_too(route, monkeypa
 @pytest.mark.parametrize("change,detail", [
     ({"exch_code": "2", "altn_exch_ssn_id": "42", "altn_exch_board_id": "G1"}, "exch_code: VenueMismatch"),
     ({"exch_code": "2"}, "exch_code: VenueMismatch"), ({"exch_code": 1}, "exch_code: InvalidType"),
-    ({"altn_exch_ssn_id": "42"}, "altn_exch_ssn_id: VenueMismatch"),
-    ({"altn_exch_board_id": "G1"}, "altn_exch_board_id: VenueMismatch")])
+    ({"altn_exch_ssn_id": "42"}, "altn_exch_ssn_id: VenueMismatch")])
 def test_a_trade_of_another_venue_is_never_a_krx_trade(change, detail, monkeypatch):
     call = meritz_page(monkeypatch, "krx_trade", [KRX_TRADE, {**KRX_TRADE, **change}], limit=1)
     assert meritz.fails(call).detail == detail

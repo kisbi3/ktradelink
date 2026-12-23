@@ -24,6 +24,7 @@ from tests.test_meritz_wire import DEVICE
 from tests.test_meritz_wire import TOKEN as TOKEN_BODY
 from tests.test_public_fetch_order_book import payload
 from tests.test_public_fetch_ticker import QUOTE_BODIES, body, connection, serve
+from tests.test_trades import TRADE
 from tests.test_us_equity import QUOTE as US_QUOTE
 from tests.test_us_equity import bars as us_bars
 from tests.test_us_equity import book as us_book
@@ -93,6 +94,7 @@ def run(monkeypatch, tmp_path, capsys):
                 "kt00018": lambda: holdings(ROW),
                 "ka10080": lambda: {**OK, "stk_cd": "005930", "stk_min_pole_chart_qry": [BAR]},
                 "ka10099": lambda: {**OK, "list": [LISTED]},
+                "ka10084": lambda: {**OK, "tdy_pred_cntr": [TRADE]},
                 "usa10098": lambda: {**OK, "list": [{"stk_cd": sent["stk_cd"], "stex_tp": "ND"}]},
                 "usa20100": lambda: US_QUOTE,
                 "usa20101": us_book,
@@ -351,7 +353,7 @@ def test_meritz_example_never_sends_an_invented_device(monkeypatch, tmp_path):
     (5, [("ka11081", "005930")]),
     (6, [("ka10001", "005930")]),
     (7, [("kt00001", None), ("kt00018", None)]),
-    (8, [("ka10080", "005930"), ("ka10099", None)]),
+    (8, [("ka10080", "005930"), ("ka10084", "005930"), ("ka10099", None)]),
     (9, [(api, "005930") for api in ("ka10004", "kt10000", "ka10075", "kt10003", "ka10076")]),
 ])
 def test_guide_example_runs_with_one_token(run, index, expected):
@@ -365,7 +367,7 @@ def test_guide_example_runs_with_one_token(run, index, expected):
     if index == 7:
         assert output[0] == "예수금 17534 D+2 12550" and output[2] == "005930 가상전자 3 주"
     if index == 8:
-        assert output == ["12-22 09:05 100 110 90 105 7", "ETF 1 개"]
+        assert output == ["12-22 09:05 100 110 90 105 7", "15:19:59 105 7", "ETF 1 개"]
     if index == 9:
         assert output == ["접수 0000069", "취소 접수 1 주", "체결 1 주 910"]
 

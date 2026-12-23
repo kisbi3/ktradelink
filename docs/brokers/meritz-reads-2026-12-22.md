@@ -101,8 +101,8 @@ From the export and `corrections.json` above. Used by
 [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md).
 
 - Daily `ohhts_1002_003r`: `J` includes trading after the regular session, whatever
-  `exch_use_yn` says. A regular close needs `TJ` with `Y`, which mixes KRX and NXT. So no option
-  gives the KRX regular session, and the SDK labels `J` bars `extended`.
+  `exch_use_yn` says, according to the specification. **The server did otherwise:** see
+  [the comparison of 2026-12-23](daily-sessions-2026-12-23.md). The SDK now sends `N` and labels these bars `extended`.
   - `from` and `to` go together and span at most one year. Rows are newest first, with JSON
     integers. `tr_cont` `1` in the body means more rows. The response does not name the symbol.
   - `rsp_cd` is on the publisher's list of damaged codes.
@@ -142,7 +142,8 @@ one deposit and one holdings request, all accepted. No amount or holding was rec
 | 0000D0 | 16 bars | Yes | None | 2 |
 
 - Every earlier day had the regular session's four prices. Only the current day, 12-22, showed later
-  trades. So Meritz probably replaces the prices afterwards. When it does so is unknown.
+  trades. The reason was found a day later: the SDK did not send `exch_use_yn` then, which gives past days
+  [regular-session prices](daily-sessions-2026-12-23.md).
 - Meritz volume was never smaller. It probably includes trades after the regular session on
   earlier days too. The `extended` label therefore still applies.
 - One year of 005930 returned 244 bars from 2025-12-23 to 2026-12-22 in one page.
