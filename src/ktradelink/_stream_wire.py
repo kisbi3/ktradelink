@@ -187,8 +187,11 @@ def _count(row: dict, field: str, count_of) -> int:
     return count
 
 
-def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int,
-                ) -> Answer | tuple[StreamTrade | StreamBook, ...]:
+# Each quote with the subscription it came through. One share can have several for its trades.
+Quotes = tuple[tuple[Topic, StreamTrade | StreamBook], ...]
+
+
+def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int) -> Answer | Quotes:
     name = root.get("trnm")
     if "return_code" in root:
         code = root["return_code"]
@@ -211,7 +214,7 @@ def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int,
             raise ValueError("data: InvalidEnvelope")
         if row.get("type") in kinds:
             topic = _find(plan, row["type"], row.get("item"), row.get("stexTp"))
-            found.append(_kiwoom(topic, _dict(row, "values"), now))
+            found.append((topic, _kiwoom(topic, _dict(row, "values"), now)))
     return tuple(found)
 
 
@@ -242,36 +245,40 @@ def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
         sign if us else None, _clock(row, "51020" if us else "20"), moment, now)
 
 
-def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | tuple[StreamTrade | StreamBook, ...]:
+def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | Quotes:
     head = _dict(root, "header")
     if "rsp_cd" in head:
         code = head["rsp_cd"]
         return Answer(head.get("tr_cd"), type(code) is str and code in ("00000", "0000"),
                       shown_detail(f"rsp_cd: {code}"), head.get("tr_type"), head.get("tr_key"))
     topic = _find(plan, head.get("tr_cd"), head.get("tr_key"))
-    row = _dict(root, "body")
+    event = _meritz(topic, _dict(root, "body"), now)
+    return () if event is None else ((topic, event),)
+
+
+def _meritz(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook | None:
     where = (topic.symbol, topic.venue, "meritz")
     if topic.venue == "KRX":
         if _need_text(row, "shrn_iscd").strip() != topic.key:
             raise ValueError("shrn_iscd: UnexpectedSymbol")
         if topic.channel == "order_book":
-            return (StreamBook(*where, *_meritz_book(row, "bidp_rsqn{}", "askp_rsqn{}"),
-                               time=_clock(row, "bsop_hour"), timestamp=None, received_at=now),)
+            return StreamBook(*where, *_meritz_book(row, "bidp_rsqn{}", "askp_rsqn{}"),
+                              time=_clock(row, "bsop_hour"), timestamp=None, received_at=now)
         # Every other code announces an expected price, not a trade.
         if _need_text(row, "hour_cls_code") != "0":
-            return ()
-        return (StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
-                            _total(row, "acml_vol", _meritz_whole), None, _mark(row, "cntg_cls_code"),
-                            _clock(row, "bsop_hour"), None, now),)
+            return None
+        return StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
+                           _total(row, "acml_vol", _meritz_whole), None, _mark(row, "cntg_cls_code"),
+                           _clock(row, "bsop_hour"), None, now)
     if _need_text(row, "iscd") != topic.key:
         raise ValueError("iscd: UnexpectedSymbol")
     time, moment = _both_clocks(row)
     delayed = {"0": False, "1": True}.get(_need_text(row, "dely_yn"))
     if topic.channel == "order_book":
-        return (StreamBook(*where, *_meritz_book(row, "shnu_aspr_rsqn{}", "seln_aspr_rsqn{}"),
-                           time=time, timestamp=moment, received_at=now, delayed=delayed),)
-    return (StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cnqn"),
-                        _total(row, "acml_vol", _meritz_whole), None, None, time, moment, now, delayed),)
+        return StreamBook(*where, *_meritz_book(row, "shnu_aspr_rsqn{}", "seln_aspr_rsqn{}"),
+                          time=time, timestamp=moment, received_at=now, delayed=delayed)
+    return StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cnqn"),
+                       _total(row, "acml_vol", _meritz_whole), None, None, time, moment, now, delayed)
 
 
 def _meritz_volume_of(row: dict, field: str) -> int:

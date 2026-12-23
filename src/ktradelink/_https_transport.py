@@ -951,10 +951,10 @@ class HttpsTransport:
                 timeout = min(timeout, attempt.remaining())
                 if not timeout:
                     _reject(TransportFailure.DEADLINE)
-            if _wanted.given_up():
-                _reject(TransportFailure.GIVEN_UP)
             conn = self._open_https(host, port=port, timeout=timeout, context=context)
             scope.connection = conn
+            if _wanted.given_up():
+                _reject(TransportFailure.GIVEN_UP)
             conn.connect()
             return conn
         except TransportError:

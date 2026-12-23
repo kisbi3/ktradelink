@@ -23,6 +23,7 @@ from typing import Any, Never, Self, SupportsIndex
 from ktradelink._stream_wire import (
     Answer,
     StreamPlan,
+    Topic,
     covered,
     is_ping,
     read_kiwoom,
@@ -279,10 +280,10 @@ class QuoteStream:
         self._link: Link | None = None
         self._notify: Callable[[], None] | None = None
         self._pid = os.getpid()
-        # Of the current connection: what was requested, what is not confirmed yet as
-        # (symbol, channel), and the quotes that came for it.
+        # Of the current connection: what was requested, what of it is not confirmed yet,
+        # and the quotes that came for that.
         self._asked = plan
-        self._waiting: frozenset[tuple[str, str]] = frozenset()
+        self._waiting: tuple[Topic, ...] = ()
         self._held: list[StreamTrade | StreamBook] = []
 
     def __repr__(self) -> str:
@@ -469,13 +470,12 @@ class QuoteStream:
         with until(self._stop.is_set):
             token = self._token()  # May send one token request. No connection is open yet.
         self._check_stop()
-        self._asked, self._waiting, self._held = replace(self._plan, topics=()), frozenset(), []
+        self._asked, self._waiting, self._held = replace(self._plan, topics=()), (), []
         link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
         for name, key, message in requests(self._plan, token):
             self._check_stop()
-            topics = covered(self._plan, name, key)
-            self._asked = replace(self._plan, topics=self._asked.topics + topics)
-            self._waiting = frozenset((topic.symbol, topic.channel) for topic in topics)
+            self._waiting = covered(self._plan, name, key)
+            self._asked = replace(self._plan, topics=self._asked.topics + self._waiting)
             await link.send(json.dumps(message, separators=(",", ":")))
             try:
                 async with asyncio.timeout(ANSWER_S):
@@ -497,7 +497,7 @@ class QuoteStream:
 
     def _release(self) -> None:
         """The request is confirmed, so the quotes that came before its answer are good."""
-        held, self._held, self._waiting = self._held, [], frozenset()
+        held, self._held, self._waiting = self._held, [], ()
         for event in held:
             self._push(event)
 
@@ -538,9 +538,8 @@ class QuoteStream:
                     self._last_ms = now
                 else:
                     self._ignored += 1
-                for event in result:
-                    channel = "trades" if type(event) is StreamTrade else "order_book"
-                    if (event.symbol, channel) not in self._waiting:
+                for topic, event in result:
+                    if topic not in self._waiting:
                         self._push(event)
                     elif len(self._held) < HELD:
                         self._held.append(event)

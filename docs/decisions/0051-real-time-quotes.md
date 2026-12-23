@@ -73,7 +73,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
    message kinds are counted and never shown as data.
 8. **An answer must fit its request.** Meritz's must have `tr_type` 1 and may name the share. Kiwoom's must have a `return_code`. Another
    action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream. Each connection starts
-   with nothing confirmed. Quotes of a request without its answer wait for it and are dropped if it is refused. Quotes of something not
+   with nothing confirmed. Quotes of a request without its answer wait for it and are dropped if it is refused. Meritz's
+   three feeds for the trades of a US share are separate requests here. Quotes of something not
    requested yet on this connection end the stream.
 9. **Meritz acknowledges symbols that do not exist.** A stream therefore checks each symbol with one ordinary quote first.
 10. **Tokens stay secret.** The library's own message log is switched off, because it would contain them. Errors carry no message
