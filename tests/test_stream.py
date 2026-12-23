@@ -9,18 +9,22 @@ import threading
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 
 import ktradelink as kt
-from ktradelink import _stream
+from ktradelink import _pacing, _stream
 from ktradelink._stream import Link, QuoteStream
 from ktradelink._stream_wire import Topic, is_ping, plan_stream, requests, subscriptions
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.models import OrderBookLevel, StreamBook, StreamGap, StreamTrade
+from tests import test_us_equity as us
 from tests.test_kiwoom_bundle import client as kiwoom_client
 from tests.test_meritz_client import credentials as meritz_keys
+from tests.test_public_fetch_ticker import QUOTE_BODIES
+from tests.test_us_equity import https as https  # noqa: PLC0414
 
 TOKEN = "synthetic-stream-token"
 BOTH = ("trades", "order_book")
@@ -247,6 +251,25 @@ def test_expected_prices_and_unknown_messages_are_counted_and_not_shown(monkeypa
     Server(monkeypatch, [{"trnm": "SYSTEM", "code": "x"}, real("0s", {"215": "3"}, ""), real("0B", K_TRADE)])
     with stream() as events:
         assert events.read(2).volume == 3 and events.ignored == 2
+
+
+def test_kiwoom_writes_a_blank_where_a_sign_would_be(monkeypatch):
+    Server(monkeypatch, [real("0B", {**K_TRADE, "10": " 181300"}), real("0D", {**k_book(), "41": " 101", "60": " 91"}),
+                         real("0D", {**k_book(), "50": " 0", "70": "0"})])
+    with stream() as events:
+        assert events.read(2).price == Decimal(181300)
+        book, short = events.read(2), events.read(2)
+    assert (book.asks[0].price, book.bids[9].price) == (Decimal(101), Decimal(91)) and len(short.asks) == 9
+
+
+@pytest.mark.parametrize("price", ["  181300", " +181300", "181300 ", "+ 181300", "\t181300", " ", "--181300", " 1 8"])
+def test_no_other_blank_is_accepted(price, monkeypatch):
+    Server(monkeypatch, [real("0B", {**K_TRADE, "10": price})])
+    with stream() as events:
+        assert fails(events.read, 2).detail == "10: InvalidNumber"
+    Server(monkeypatch, [real("0D", {**k_book(), "41": price})])
+    with stream() as events:
+        assert fails(events.read, 2).reason == "stream_message_invalid"
 
 
 def test_empty_ranks_at_the_end_are_left_out(monkeypatch):
@@ -485,6 +508,48 @@ def test_the_client_checks_each_share_then_subscribes(monkeypatch):
         assert asked == [("BRK.B", "US"), ("KO", "US")]
         assert json.loads(server.links[0].sent[1])["data"] == [
             {"item": [{"jmcode": "BRKb", "stex_tp": "NY"}, {"jmcode": "KO", "stex_tp": "NY"}], "type": ["FE"]}]
+
+
+@pytest.mark.parametrize("venue,symbols,lookups", [
+    ("US", ["BRK.B", "KO"], ["usa10098"] * 3), ("NYSE", ["BRKb", "KO"], ["usa20100"] * 2),
+    ("KRX", ["005930", "000660"], ["ka10001"] * 2)])
+def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, lookups, https, monkeypatch):
+    """KRX and US requests have separate spacing. Waiting for the wrong one refused the second share."""
+    policy = _pacing._policy
+    monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
+    listed = {"BRKb", "KO"}
+
+    def answer(request):
+        api, sent = request[1], request[2]
+        code = sent["stk_cd"]
+        if api == "usa10098":
+            rows = [{"stk_cd": code, "stex_tp": "NY"}] if code in listed else []
+            return us.reply({"return_code": 0, "return_msg": "", "list": rows}, api)
+        if api == "usa20100":
+            return us.reply({**us.QUOTE, "stk_cd": code, "stex_tp": "NY"}, api)
+        return us.reply({**QUOTE_BODIES["kiwoom"], "stk_cd": code}, api)
+
+    asked = []
+
+    def connect(*_args, **_kwargs):
+        conn = MagicMock()
+
+        def request(method, path, body=None, headers=None):
+            sent = {name.lower(): value for name, value in headers.items()}
+            asked.append(sent.get("api-id", "token"))
+            reply = us.token() if asked[-1] == "token" else answer((path, asked[-1], json.loads(body)))
+            conn.getresponse.return_value = reply.getresponse.return_value
+
+        conn.request.side_effect = request
+        return conn
+
+    https.side_effect = connect
+    server = Server(monkeypatch, [])
+    with us.client(rate_limit=True) as client:
+        client.stream(symbols, venue=venue).close()
+    assert asked == ["token", *lookups]
+    login = json.loads(server.links[0].sent[0])
+    assert login["trnm"] == "LOGIN" and login["token"]
 
 
 def test_kiwoom_keeps_one_stream_and_closing_the_client_ends_it(monkeypatch):

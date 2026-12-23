@@ -33,6 +33,9 @@ _MERITZ_KINDS = {
     (True, "order_book"): ("ohhts_exst_aspr",),
 }
 _DAY = re.compile("[0-9]{8}")
+# Kiwoom puts one blank where a sign would be, as in " 181100". Seen in prices only.
+_UNSIGNED = re.compile(r" [0-9]+(?:\.[0-9]+)?")
+_KIWOOM_PRICES = ("10", *map(str, range(41, 61)))
 _NEW_YORK = ZoneInfo("America/New_York")
 _SEOUL = timezone(timedelta(hours=9))
 
@@ -180,6 +183,8 @@ def read_kiwoom(plan: StreamPlan, root: dict, text: str, now: int,
 def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
     us = topic.exchange is not None
     where = (topic.symbol, topic.venue, "kiwoom")
+    row = {**row, **{name: value[1:] for name in _KIWOOM_PRICES
+                     if type(value := row.get(name)) is str and _UNSIGNED.fullmatch(value)}}
     if topic.channel == "order_book":
         return StreamBook(
             *where, bids=_levels(row, "{}", "{}", (51, 71), _kiwoom_price, _whole),

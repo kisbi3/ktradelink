@@ -1161,10 +1161,15 @@ class BrokerClient:
 
     def _stream_listing(self, symbol: str, venue: str) -> tuple[str, str, str]:
         """The caller's symbol, the broker's symbol and the exchange, once the broker knows the share."""
-        self._wait_turn(self._any_quote_plan(), None)
+        # KRX, US quotes and US lookups can have separate spacing.
         if venue == ANY_US:
+            sent, exchange = us_lookups(self._broker, symbol)[0]
+            self._wait_turn(cast(UsPlan, plan_us(
+                self._broker, self._environment, FIND_VENUE, sent, exchange)), None)
             sent, exchange, _ = self._us_listing(symbol, self._deadline())
             return symbol, sent, exchange
+        self._wait_turn(self._any_quote_plan() if venue == "KRX" else cast(UsPlan, plan_us(
+            self._broker, self._environment, "fetch_ticker", symbol, venue)), None)
         self.fetch_ticker(symbol, venue=venue)
         return symbol, symbol, venue
 

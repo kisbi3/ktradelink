@@ -9,6 +9,8 @@ server and Meritz's live server. No account or order feed was used. Keys, tokens
 | 17:23 | local script | Meritz again, one registration at a time |
 | 17:26 | local script, 45 seconds, 2 symbols | Trades of both brokers side by side |
 | 17:32 | local script, 100 seconds, 10 symbols | The same with more trades |
+| 17:37 | `87b4e1abb7624231e3277fee1dee78938f81dc14` | `broker.stream()` itself, with one connection cut on purpose per KRX stream |
+| 17:39 | local script, 10 KRX and 4 US symbols | How Kiwoom spells its numbers |
 
 KRX was in its after-market and New York was closed, except for the Korean daytime session.
 
@@ -20,6 +22,8 @@ KRX was in its after-market and New York was closed, except for the Korean dayti
 - `0B` and `0D` have a time and no date. `9081` was `KRX`, where the specification's example has `1`.
 - `FE` has a New York date in `22` and whole minutes in `20` and `51020`. `FT` has a time only.
 - After-market KRX trades came through `0B`.
+- **A price can start with one blank where a sign would be**, in `0B` and `0D`: 3 of 53 trade prices and 67 book prices in 219
+  books. The first version of the library refused them. The cause of a missing sign was not checked. Volumes and US messages had no blank.
 
 ## Meritz
 
