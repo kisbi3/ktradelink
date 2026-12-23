@@ -174,6 +174,21 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
         time.sleep(0.5)
 ```
 
+**시장 고르기**
+
+키움과 메리츠에서는 `venue`로 어느 시장의 값을 받을지 고릅니다. [호가](#6-호가)도 같습니다.
+
+```text
+broker.fetch_ticker("005930")                              # KRX
+broker.fetch_ticker("005930", venue="NXT")                 # NXT
+broker.fetch_ticker("005930", venue="BROKER_COMPOSITE")    # 통합
+broker.fetch_order_book("005930", venue="NXT")             # 호가도 같음
+```
+
+- 넣지 않으면 KRX입니다. `"BROKER_COMPOSITE"`는 KRX와 NXT를 증권사가 합친 값입니다.
+- NXT에서 거래되지 않는 종목을 `"NXT"`로 조회하면 `ResponseSchemaError`가 납니다. 없는 종목일 때와 같은 오류입니다.
+- 메리츠의 KRX 거래량은 키움보다 적을 때가 있습니다. NXT와 통합 거래량은 비교한 종목에서 모두 같았습니다.
+
 ## 6. 호가
 
 ```python
@@ -188,6 +203,10 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 
 `asks`(매도)는 싼 순서, `bids`(매수)는 비싼 순서이고 각각 최대 10단계입니다.
 상한가나 하한가처럼 한쪽 호가가 없으면 빈 목록일 수 있으니 예제처럼 먼저 확인하세요.
+
+**메리츠의 통합 호가는 주의하세요.** `venue="BROKER_COMPOSITE"`로 받은 잔량이 KRX만의 잔량과 같았습니다. 키움은 KRX와 NXT를 더한 잔량을 줍니다.
+두 시장이 닫힌 밤에 확인한 결과이고, 장중에도 그런지는 아직 모릅니다. 메리츠에서는 `"KRX"`와 `"NXT"`를 따로 조회하는 편이 안전합니다.
+값은 받은 그대로 돌려줍니다. 자세한 비교는 [기록](../brokers/quote-markets-2026-12-23.md)에 있습니다.
 
 ## 7. 일봉
 
@@ -243,7 +262,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - **NXT는 빠진 날이 있어도 오류를 내지 않습니다.** NXT에서 거래되지 않는 종목이나 날이 있기 때문입니다.
 - NXT에서 거래되지 않는 종목이면 키움은 빈 결과를 주고, 메리츠는 `IGW50002` 코드로 거절해 `BrokerRejected` 오류가 납니다.
 - `session="regular"`는 KRX만 됩니다.
-- [분봉, 틱봉, 체결](#13-분봉과-종목-목록)도 같은 `venue`로 고릅니다. 현재가, 호가, 실시간 시세는 KRX만 됩니다.
+- [분봉, 틱봉, 체결](#13-분봉과-종목-목록)도 같은 `venue`로 고릅니다. [현재가와 호가](#6-호가)도 마찬가지입니다. 실시간 시세는 KRX만 됩니다.
 - **메리츠의 KRX 거래량은 일부가 빠진 날이 있습니다.** 삼성전자는 2026년 9월 16일부터 10월 8일까지와 비교한 당일에 키움보다
   적었고, 통합 거래량은 모든 날이 같았습니다. 비교한 다른 종목도 비슷한 기간에 KRX 거래량이 달랐습니다. 값은 받은 그대로 돌려줍니다. 자세한 비교는 [기록](../brokers/daily-sessions-2026-12-23.md)에 있습니다.
 

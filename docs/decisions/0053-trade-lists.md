@@ -45,7 +45,8 @@ New is bold. `fetch_tick_ohlcv` no longer works at Meritz, not even with `ticks=
 - **A share that is not on NXT gives `()` for `venue="NXT"`.** Kiwoom sends an empty list or one row of blanks, Meritz a success code
   without rows. At Meritz a wrong code looks the same, so `()` does not prove that the code exists.
   For KRX and the combined market a page without rows from Meritz stays an error.
-- `fetch_ticker`, `fetch_order_book`, `session="regular"` and `stream` stay KRX only.
+- `session="regular"` and `stream` stay KRX only. [ADR 0054](0054-quotes-of-each-market.md) adds the same choice to
+  `fetch_ticker` and `fetch_order_book`.
 
 ## Consequences
 

@@ -7,7 +7,8 @@ Details moved from the front page on 2026-12-22.
 > **Pre-alpha.** Six experimental market-data methods are available through
 > `ktradelink.connect(...)`. [`fetch_ticker`](../usage/public-fetch-ticker.md)
 > covers KIS, Kiwoom, LS, DB, Toss and Meritz. [`fetch_order_book`](../usage/public-fetch-order-book.md)
-> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books.
+> covers KIS, Kiwoom, DB and Meritz on KRX, plus explicit Toss composite books. Kiwoom and Meritz
+> [quotes](../decisions/0054-quotes-of-each-market.md) also cover NXT and both markets combined.
 > [`load_markets`](../usage/market-data-controls.md) provides Toss and Kiwoom
 > listings by board. [`fetch_ohlcv`](../usage/public-fetch-ohlcv.md)
 > covers bounded adjusted daily candles for Kiwoom and Meritz, and
