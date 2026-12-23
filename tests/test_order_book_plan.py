@@ -102,6 +102,8 @@ def test_unplanned_brokers_and_environments_fail_closed(broker, environment, mes
 @pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE", "krx", "", None])
 def test_only_explicit_krx_is_planned(venue) -> None:
     for broker in LIVE:
+        if broker in ("kiwoom", "meritz") and venue in ("NXT", "BROKER_COMPOSITE"):
+            continue  # ADR 0054: tests/test_quote_markets.py
         with pytest.raises(QuotePlanUnavailable, match="Venue"):
             plan_order_book_request(broker, "005930", venue=venue, environment="live")
 

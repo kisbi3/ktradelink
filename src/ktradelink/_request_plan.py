@@ -9,6 +9,7 @@ provenance/venue contract. The existing Python Ticker API is untouched.
 import json
 from dataclasses import dataclass
 
+from ktradelink._krx_markets import KRX_MARKETS, decode_market_quote, sent_code, takes_market
 from ktradelink.models import Ticker
 
 
@@ -56,6 +57,10 @@ class QuoteRequestPlan:
     auth: AuthRequirements
     evidence_level: str
     transport_implemented: bool = False
+
+    @property
+    def sent_symbol(self) -> str:
+        return sent_code(self.broker, self.symbol, self.venue)
 
 
 # Deliberately pinned to official publisher examples. Never accept arbitrary
@@ -188,7 +193,7 @@ def plan_ticker_request(
     The caller must not assume a real exchange-specific response follows.
     """
     origin = _origin(broker, environment)
-    if venue != "KRX":
+    if venue != "KRX" and not takes_market(broker, venue):
         raise QuotePlanUnavailable("Venue not verified for this offline route")
     code = _checked_symbol(broker, symbol)
     auth = authentication_requirements(broker, environment=environment)
@@ -211,7 +216,7 @@ def plan_ticker_request(
             ("api-id", "ka10001"),
             ("content-type", "application/json;charset=UTF-8"),
         )
-        json_body = json.dumps({"stk_cd": code}, separators=(",", ":"))
+        json_body = json.dumps({"stk_cd": sent_code(broker, code, venue)}, separators=(",", ":"))
     elif broker == "ls":
         # LS API guide, t1102 REST detail (retrieved 2026-11-05; see
         # docs/brokers/live-auth-transport-gates-2026-11-05.md). LS treats an
@@ -254,7 +259,7 @@ def plan_ticker_request(
         query = (("symbols", code),)
     else:
         path = "/market/v1/prices"
-        query = (("mrkt_div_code", "J"), ("iscd", code))
+        query = (("mrkt_div_code", KRX_MARKETS[venue][broker]), ("iscd", code))
 
     return QuoteRequestPlan(
         broker=broker,
@@ -294,4 +299,4 @@ def decode_offline_quote_response(
         raise OfflineResponseRejected("Offline response body must be JSON text")
     from ktradelink._native import decode_ticker_candidate
 
-    return decode_ticker_candidate(plan.broker, plan.symbol, plan.venue, json_text)
+    return decode_market_quote(decode_ticker_candidate, plan.broker, plan.symbol, plan.venue, json_text)

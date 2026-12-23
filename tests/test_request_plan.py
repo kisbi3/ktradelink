@@ -150,6 +150,8 @@ def test_post_bodies_are_exactly_evidenced_and_not_unauthorized_order_calls() ->
 @pytest.mark.parametrize("broker", BROKERS)
 @pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE", "SOR", "", None, True])
 def test_unverified_market_never_falls_back(broker: str, venue: object) -> None:
+    if broker in ("kiwoom", "meritz") and venue in ("NXT", "BROKER_COMPOSITE"):
+        return  # ADR 0054: tests/test_quote_markets.py
     with pytest.raises(QuotePlanUnavailable, match="Venue"):
         plan_ticker_request(broker, "005930", venue=venue, environment="live")
 

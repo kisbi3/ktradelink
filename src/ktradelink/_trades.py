@@ -1,8 +1,7 @@
 """Trade lists at Kiwoom and Meritz (ADR 0053). Planned with the bars, decoded here."""
 
-from ktradelink._account import _meritz_whole, _need_text, _rows, _text, _whole
+from ktradelink._account import _meritz_whole, _need_text, _rows, _text, _whole, kiwoom_rows
 from ktradelink._bars import BarPlan, _clock, _kiwoom_price, _local_clock, _meritz_price
-from ktradelink._krx_markets import kiwoom_rows
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Trade
 

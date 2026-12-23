@@ -17,10 +17,11 @@ from ktradelink._account import (
     _number,
     _rows,
     _whole,
+    kiwoom_rows,
 )
 from ktradelink._daily_history import DailyContinuation, daily_bounds
 from ktradelink._krx_calendar import required_dates
-from ktradelink._krx_markets import KRX_MARKETS, kiwoom_rows, sent_code
+from ktradelink._krx_markets import KRX_MARKETS, sent_code
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import Candle

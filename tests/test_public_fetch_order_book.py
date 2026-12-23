@@ -115,8 +115,7 @@ def test_invalid_limits_never_reach_preflight(limit, https, monkeypatch):
 
 @pytest.mark.parametrize(("symbol", "kwargs", "error"), [
     ("005930_NX", {}, kt.InvalidSymbol), ("0101n0", {}, kt.InvalidSymbol),
-    ("005930", {"venue": "NXT"}, kt.UnsupportedCapability),
-    ("005930", {"venue": "BROKER_COMPOSITE"}, kt.UnsupportedCapability),
+    ("005930", {"venue": "SOR"}, kt.InvalidVenue), ("005930", {"venue": "nxt"}, kt.InvalidVenue),
     ("005930", {"venue": None}, kt.InvalidVenue),
     ("005930", {"params": {"limit": 1}}, kt.InvalidParameter),
     ("005930", {"params": []}, kt.InvalidParameter),

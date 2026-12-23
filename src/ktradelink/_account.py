@@ -252,6 +252,14 @@ def _rows(root: dict, field: str) -> list[dict]:
     return rows
 
 
+def kiwoom_rows(root: dict, field: str) -> list[dict]:
+    """The rows of a page. One row of blanks is Kiwoom's answer when it has none."""
+    rows = _rows(root, field)
+    if len(rows) == 1 and rows[0] and all(value == "" for value in rows[0].values()):
+        return []
+    return rows
+
+
 def _position(plan: AccountPlan, row: dict) -> Position:
     code, quantity = _need_text(row, "stk_cd"), _need_whole(row, "rmnd_qty")
     match = _CODE.fullmatch(code)

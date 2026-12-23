@@ -202,15 +202,12 @@ def test_combined_bars_need_every_day(ask):
 
 
 @pytest.mark.parametrize("venue", ["NXT", "BROKER_COMPOSITE"])
-def test_other_requests_stay_krx_only(venue, monkeypatch):
+def test_regular_bars_stay_krx_only(venue, monkeypatch):
     replies(monkeypatch)
     query = {name: value for name, value in FRI_TO_MON.items() if name != "session"}
     for make in (kiwoom, meritz):
         with pytest.raises(kt.UnsupportedCapability, match="venue_not_supported"):
             make().fetch_ohlcv("005930", venue=venue, **query)
-        for call in ("fetch_ticker", "fetch_order_book"):
-            with pytest.raises(kt.UnsupportedCapability):
-                getattr(make(), call)("005930", venue=venue)
         for symbol in ("005930_NX", "005930_AL"):
             with pytest.raises(kt.KTradeLinkError):
                 make().fetch_ohlcv(symbol, venue=venue, **FRI_TO_MON)

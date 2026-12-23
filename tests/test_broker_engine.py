@@ -780,8 +780,6 @@ def test_session_status_is_local_immutable_and_scoped():
     (None, kt.InvalidParameter),
     (Listing("kiwoom", "live", "KOSPI", SYMBOL, "KRX"), kt.UnsupportedCapability),
     (Listing("kiwoom", "paper", "KOSPI", SYMBOL), kt.InvalidVenue),
-    (Listing("kiwoom", "paper", "KOSDAQ", SYMBOL, "NXT"), kt.UnsupportedCapability),
-    (Listing("kiwoom", "paper", "KOSPI", SYMBOL, "BROKER_COMPOSITE"), kt.UnsupportedCapability),
     (Listing("kis", "paper", "KOSPI", SYMBOL, "KRX"), kt.InvalidParameter),
 ])
 def test_listing_preserves_venue_environment_and_registration(row, error):

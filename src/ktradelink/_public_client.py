@@ -60,7 +60,7 @@ from ktradelink._https_transport import (
     build_quote_request,
     build_token_request,
 )
-from ktradelink._krx_markets import KRX_MARKETS
+from ktradelink._krx_markets import KRX_MARKETS, takes_market
 from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_markets
 from ktradelink._order import (
     MAX_AMOUNT,
@@ -311,7 +311,7 @@ def capabilities(broker: str) -> tuple[Capability, ...]:
     Anything not listed is unsupported. Toss books are composite only.
     One row per method and environment describes Korean venues. US tickers,
     order books, bars and trades (ADR 0042, 0043, 0047, 0050, 0053) have no row,
-    nor have the bars and trades of NXT and of both Korean markets combined (ADR 0052, 0053).
+    nor have the reads of NXT and of both Korean markets combined (ADR 0052 to 0054).
     """
     if type(broker) is not str or broker not in KNOWN_BROKERS:
         raise InvalidParameter("unknown_broker")
@@ -864,7 +864,10 @@ class BrokerClient:
 
     def fetch_ticker(self, symbol: str, *, venue: str = "KRX",
                      params: Mapping[str, object] | None = None) -> Ticker:
-        """Current quote for one six-character KRX stock code, as a ``Ticker``.
+        """Current quote for one six-character Korean stock code, as a ``Ticker``.
+
+        At Kiwoom and Meritz ``venue`` is ``"KRX"``, ``"NXT"`` or
+        ``"BROKER_COMPOSITE"``, which is both markets combined by the broker.
 
         US shares are read in dollars: ``fetch_ticker("NVDA", venue="US")``.
         The first call for a symbol then finds its exchange with up to three
@@ -880,7 +883,7 @@ class BrokerClient:
         if type(venue) is str and (venue == ANY_US or venue in US_VENUES):
             return cast(Ticker, self._us_quote("fetch_ticker", symbol, venue, params))
         end = self._deadline()
-        _check_read_request(self._broker, symbol, venue, params)
+        _check_read_request(self._broker, symbol, "KRX" if takes_market(self._broker, venue) else venue, params)
         self._require_network()
         if not self._decoder_ready:
             if not _decoder_preflight(self._broker):
@@ -893,7 +896,10 @@ class BrokerClient:
 
     def fetch_order_book(self, symbol: str, *, venue: str = "KRX", limit: int | None = None,
                          params: Mapping[str, object] | None = None) -> OrderBook:
-        """Experimental KIS/Kiwoom/DB KRX book, best level first on each side.
+        """Experimental KIS/Kiwoom/DB/Meritz book, best level first on each side.
+
+        Kiwoom and Meritz also take ``venue="NXT"`` and ``"BROKER_COMPOSITE"``,
+        which is both markets combined by the broker.
 
         Toss requires explicit venue="BROKER_COMPOSITE" and reports variable
         depth. Validate the full source before capping each side. No retries.
@@ -905,7 +911,8 @@ class BrokerClient:
             return cast(OrderBook, self._us_quote("fetch_order_book", symbol, venue, params,
                                                   limit=limit))
         end = self._deadline()
-        _check_read_request(self._broker, symbol, venue, params, composite_book=self._broker == "toss")
+        _check_read_request(self._broker, symbol, "KRX" if takes_market(self._broker, venue) else venue,
+                            params, composite_book=self._broker == "toss")
         if limit is not None and (type(limit) is not int or not 1 <= limit <= book_depth(self._broker)):
             raise InvalidParameter("order_book_limit_out_of_range")
         if self._broker not in _FETCH_ORDER_BOOK:
@@ -1717,7 +1724,7 @@ class BrokerClient:
                 type(plan) is UsPlan and (
                     self._broker == "kis" or plan.quote_method in (
                         "fetch_ohlcv", *UNITS, FIND_VENUE))
-            ) else plan.sent_symbol if type(plan) is ExtendedDailyPlan else plan.symbol,
+            ) else plan.symbol if isinstance(plan, (UsPlan, RegularDailyPlan)) else plan.sent_symbol,
             order_book=type(plan) is OrderBookRequestPlan or (
                 type(plan) is UsPlan and self._broker == "toss"
                 and plan.quote_method in ("fetch_order_book", "fetch_ohlcv")),
