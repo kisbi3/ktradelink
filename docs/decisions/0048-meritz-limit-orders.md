@@ -37,6 +37,11 @@ publisher's `open-api-mcp`.
   alike as HTTP 500, so the status cannot prove that nothing was accepted. `detail` keeps the short broker code.
 - **KRX changes.** A given share count is sent as a partial change, so nothing beyond it is touched. `cancel_order`
   without a count cancels the whole order.
+  - A KRX cancel leaves out `oder_cls_code`. The publisher allows that, and otherwise wants the type of the original,
+    which can be a market or conditional order placed in another app. A US cancel requires it, hence the check below.
+  - `oder_cond_cls_code` stays `0`. The other published conditions, IOC and FOK, leave nothing open to cancel.
+  - A KRX amend requires `oder_cls_code`, described as the type of the order and not of the original. `01` with the new
+    price is sent, so it asks for an ordinary limit order whatever the original was.
 - **US changes** first read today's open US orders, because the change itself names neither symbol nor exchange. The
   order's date and remaining shares are sent. The answer has to be a completed lookup (`5766`), every row in it needs an
   order number, and the number must be listed exactly once over all countries. That row, as received, has to **show an
@@ -88,5 +93,8 @@ changed, the suffixes of NYSE and AMEX, and how a class share is spelled in `isc
 - If the live server sends an open limit order in a form that these checks do not expect, it cannot be amended or
   cancelled here. The error says that nothing was sent, and the broker's own app remains.
 - The list can change between the read and the change.
+- KRX changes do not read the open list. `exch_kind_code` is required and always KRX, and the published KRX order list
+  does not say where an order was routed. How the broker handles a change of an order placed on NXT or SOR in another
+  app is not known.
 - Not known: whether a partial change by the full remaining count behaves like a whole one, how long the open US list
   keeps an order, and whether the table (text) or the example (number) is right for US prices. Text is sent.

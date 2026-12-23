@@ -15,6 +15,7 @@ from ktradelink.diagnostics import diagnose, recovery_hint
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import OrderReceipt
 from tests.test_meritz_client import DEVICE, MESSAGE, TOKEN, credentials
+from tests.test_meritz_history import KRX as KRX_ROW
 from tests.test_meritz_history import USA
 from tests.test_meritz_reads import answer, client, fails, replies
 from tests.test_meritz_wire import setup_wire
@@ -27,6 +28,8 @@ KRX = "/trading/v1/orders/"
 US = "/trading/v1/overseas/orders/"
 NEW = {"oder_cls_code": "01", "oder_cond_cls_code": "0", "orgl_oder_no": 0, "whol_rctf_cncl_yn": "N",
        "warn_cnfr_yn": "N", "exch_kind_code": "01"}
+# A cancel leaves the order type out: it would have to be that of the original.
+CANCEL = {key: value for key, value in NEW.items() if key != "oder_cls_code"} | {"orgl_oder_no": 1234567}
 OPEN = {**USA, "oder_no": 1234567, "iscd": "KO.N", "ovrs_stck_symb_iscd": "KO", "ovrs_exch_vndr_idno": "0321"}
 ORDERS = {
     "buy": (("create_order", "005930", "buy", 1), BUY, KRX + "buy",
@@ -36,9 +39,9 @@ ORDERS = {
     "amend": (("amend_order", NO, "005930", 1), {"price": 51_000}, KRX + "modify",
               {"iscd": "A005930", "oder_unpr": 51000, "odqt": 1, **NEW, "orgl_oder_no": 1234567}),
     "cancel": (("cancel_order", NO, "005930", 1), {}, KRX + "cancel",
-               {"iscd": "A005930", "odqt": 1, **NEW, "orgl_oder_no": 1234567}),
+               {"iscd": "A005930", "odqt": 1, **CANCEL}),
     "cancel_all": (("cancel_order", NO, "005930"), {}, KRX + "cancel",
-                   {"iscd": "A005930", **NEW, "orgl_oder_no": 1234567, "whol_rctf_cncl_yn": "Y"}),
+                   {"iscd": "A005930", **CANCEL, "whol_rctf_cncl_yn": "Y"}),
     "us_buy": (("create_order", "KO", "buy", 1), {"order_type": "limit", "price": Decimal("50.25"),
                                                  "venue": "NYSE"}, US + "buy",
                {"ovrs_stck_symb_iscd": "KO", "ovrs_exch_vndr_idno": "0321", "oder_cls_code": "01", "odqt": 1,
@@ -135,21 +138,44 @@ US_CHANGES = {"amend": ("amend_order", {"price": Decimal("51.5")}), "cancel": ("
 
 def on_engine(engine_type, method, *args, **options):
     """Call one order method on an engine, or on the client for ``None``."""
+    return in_session(engine_type, (method, args, options))[0]
+
+
+def in_session(engine_type, *calls):
+    """Make several calls on one engine, or on one client for ``None``."""
     opened = dict(credentials=credentials(), allow_network=True, accept_unverified=True,
                   allow_account=True, **LIVE)
 
     async def run():
         async with AsyncBrokerEngine(environment="live") as engine:
             engine.add_broker("meritz", **opened)
-            return await getattr(engine, method)("meritz", *args, **options)
+            return [await getattr(engine, method)("meritz", *args, **options) for method, args, options in calls]
 
     if engine_type is None:
-        return getattr(client(**LIVE), method)(*args, **options)
+        session = client(**LIVE)
+        return [getattr(session, method)(*args, **options) for method, args, options in calls]
     if engine_type is AsyncBrokerEngine:
         return asyncio.run(run())
     with BrokerEngine(environment="live") as engine:
         engine.add_broker("meritz", **opened)
-        return getattr(engine, method)("meritz", *args, **options)
+        return [getattr(engine, method)("meritz", *args, **options) for method, args, options in calls]
+
+
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("count", [None, 1])
+@pytest.mark.parametrize("code,label,price", [
+    ("01", "지정가", 71000), ("05", "시장가", 0), ("06", "조건부지정가", 71000), ("12", "최유리지정가", 0),
+])
+def test_a_krx_cancel_never_states_a_type_for_the_original(code, label, price, count, engine_type, monkeypatch):
+    row = {**KRX_ROW, "odqt": 6, "total_cntg_qty": 0, "cntg_unpr": "0", "oder_unpr": price, "oder_cls_code": code}
+    _, (_, order) = replies(monkeypatch, answer([row], "5766"), accepted())
+    (listed,), receipt = in_session(
+        engine_type, ("fetch_open_orders", (), {}),
+        ("cancel_order", (NO, "005930") if count is None else (NO, "005930", count), {}))
+    assert (listed.order_id, listed.symbol, listed.type_label) == (NO, "005930", label)
+    path, sent = written(order)
+    assert path == KRX + "cancel" and receipt.action == "cancel"
+    assert sent == {"iscd": "A005930", **CANCEL, **({"whol_rctf_cncl_yn": "Y"} if count is None else {"odqt": 1})}
 
 
 # What a listed row may not say when it is to be changed. None stands for a missing value.

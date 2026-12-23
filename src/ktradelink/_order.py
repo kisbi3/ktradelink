@@ -216,8 +216,12 @@ def _plan_meritz_order(
             body["oder_unpr"] = price
         if quantity is not None:
             body["odqt"] = quantity
+        # On a cancel this would have to repeat the type of the original, which may come
+        # from another app. The publisher allows leaving it out.
+        if action != "cancel":
+            body["oder_cls_code"] = "01"
         # A named count is always a part, so nothing beyond it is ever changed.
-        body |= {"oder_cls_code": "01", "oder_cond_cls_code": "0", "orgl_oder_no": number,
+        body |= {"oder_cond_cls_code": "0", "orgl_oder_no": number,
                  "whol_rctf_cncl_yn": "Y" if quantity is None else "N", "warn_cnfr_yn": "N",
                  "exch_kind_code": "01"}
     else:
