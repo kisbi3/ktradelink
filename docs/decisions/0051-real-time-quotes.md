@@ -74,6 +74,11 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 [`websockets`](https://pypi.org/project/websockets/) (BSD-3-Clause, no dependencies of its own, Python 3.11 or newer). Kiwoom's own client uses
 it. Writing the protocol again would be riskier. It becomes a normal dependency, so that nothing extra must be installed.
 
+**Its asyncio client is used, in the stream's own thread.** Its threaded client was tried first and one CI run failed. Over TLS
+to a local server, 4 of 3,000 connections of version 17.4 and 49 of about 2,100 of version 15.0 failed, nearly all because the answer to
+the handshake was never seen. The asyncio client had none in 6,000, and the finished stream none in 13,026. The cause inside the
+library was not traced.
+
 ## What the servers settled
 
 1. **Path.** `/api/dostk/websocket` and `/api/us/websocket` work. The [portal page](https://openapi.kiwoom.com/guide/apiGuideContents/14/0B)'s
@@ -86,6 +91,7 @@ it. Writing the protocol again would be riskier. It becomes a normal dependency,
 5. **Meritz** needed no `mac_address`, sent no ping, and shows after-market KRX trades in the ordinary feed. A row whose
    `hour_cls_code` is not `"0"` announces an expected price and is counted in `ignored`.
 6. **US quotes at Meritz** were marked as not delayed.
+7. **A Kiwoom price can have a blank in place of the sign.** Exactly one blank before the digits is accepted, in prices only.
 
 Still unknown: how Meritz ends a connection, how long either server keeps one, and what either does at the opening and the close.
 
@@ -94,6 +100,8 @@ Still unknown: how Meritz ends a connection, how long either server keeps one, a
 - At most 100 Kiwoom subscriptions, because no number is published. Meritz: 20, of which a US share takes three for trades, because
   each session has its own feed.
 - One Kiwoom stream and two Meritz streams per client. Other clients and programs cannot be seen.
+- The check of each share before a Kiwoom stream waits 1.2 seconds between shares. At the usual 0.334 seconds the paper server
+  answered one of six KRX checks with HTTP 429.
 - `stream()` returns after the server accepted every subscription, so a refusal is raised there and not later.
 
 ## Not in the first version

@@ -1,7 +1,9 @@
 """One read-only connection to a real-time quote server (ADR 0051).
 
-A thread owns the connection, answers the server's pings and puts events into a
-bounded buffer. Only the same subscriptions are ever sent again.
+A thread with its own event loop owns the connection, answers the server's pings
+and puts events into a bounded buffer. Only the same subscriptions are ever sent
+again. The asyncio client of ``websockets`` is used on purpose: over TLS, its
+threaded client sometimes never saw an answer (ADR 0051).
 """
 
 import asyncio
@@ -59,18 +61,16 @@ class _Lost(Exception):
         super().__init__("connection lost")
 
 
-class _Stopped(Exception):
-    """The caller closed the stream."""
-
-
 def _tls() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs(ssl.Purpose.SERVER_AUTH)
     return context
 
 
-def _keep_alive(sock: socket.socket) -> None:
+def _keep_alive(sock: Any) -> None:
     """Notice a dead line without judging a quiet one."""
+    if sock is None:
+        return
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     for name, seconds in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
         option = getattr(socket, name, None)
@@ -82,40 +82,15 @@ def _keep_alive(sock: socket.socket) -> None:
 
 
 class Link:
-    """A thin cover over ``websockets`` that lets no message text out."""
+    """A thin cover over a ``websockets`` connection that lets no message text out."""
 
-    def __init__(self, host: str, port: int, path: str):
-        try:
-            from websockets.exceptions import ConnectionClosed, InvalidStatus
-            from websockets.sync.client import connect
-        except ImportError:
-            raise UnsupportedCapability("websockets_not_installed", stage="stream") from None
-        self._closed_error = ConnectionClosed
-        reason, detail = "stream_connect_failed", None
-        sock = None
-        try:
-            # An own socket means no proxy from the environment and no redirect.
-            sock = socket.create_connection((host, port), CONNECT_S)
-            _keep_alive(sock)
-            self._manager: Any = connect(
-                f"wss://{host}:{port}{path}", sock=sock, ssl=_tls(), server_hostname=host,
-                proxy=None, compression=None, ping_interval=None, open_timeout=CONNECT_S,
-                close_timeout=2, max_size=2**20, logger=_SILENT)
-            self._ws: Any = self._manager.__enter__()
-            return
-        except InvalidStatus as error:
-            detail = f"status: {int(error.response.status_code)}"
-        except ssl.SSLError:
-            reason = "tls_handshake_failed"
-        except Exception:
-            pass
-        if sock is not None:
-            sock.close()
-        raise TransportError(reason, stage="stream", detail=detail)
+    def __init__(self, connection: Any, closed_error: type[Exception]):
+        self._ws = connection
+        self._closed_error = closed_error
 
-    def send(self, text: str) -> None:
+    async def send(self, text: str) -> None:
         try:
-            self._ws.send(text)
+            await self._ws.send(text)
         except self._closed_error as error:
             code = _code(error)
         except Exception:
@@ -124,12 +99,9 @@ class Link:
             return
         raise _Lost(code)
 
-    def receive(self, timeout: float | None) -> str | None:
-        """The next message, or ``None`` when none came in time."""
+    async def receive(self) -> str:
         try:
-            message = self._ws.recv(timeout=timeout)
-        except TimeoutError:
-            return None
+            message = await self._ws.recv()
         except self._closed_error as error:
             code = _code(error)
         except Exception:
@@ -140,11 +112,40 @@ class Link:
             return message
         raise _Lost(code)
 
-    def close(self) -> None:
+    async def close(self) -> None:
         try:
-            self._ws.close()
+            await self._ws.close()
         except Exception:
             pass
+
+
+async def open_link(host: str, port: int, path: str) -> Link:
+    """Connect once, without a proxy from the environment and without following a redirect."""
+    try:
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import ConnectionClosed, InvalidStatus
+    except ImportError:
+        raise UnsupportedCapability("websockets_not_installed", stage="stream") from None
+
+    class Once(connect):
+        def process_redirect(self, exc: Exception) -> Exception:
+            return exc
+
+    reason, detail = "stream_connect_failed", None
+    try:
+        connection = await Once(
+            f"wss://{host}:{port}{path}", ssl=_tls(), server_hostname=host, proxy=None,
+            compression=None, ping_interval=None, open_timeout=CONNECT_S, close_timeout=2,
+            max_size=2**20, logger=_SILENT)
+        _keep_alive(connection.transport.get_extra_info("socket"))
+        return Link(connection, ConnectionClosed)
+    except InvalidStatus as error:
+        detail = f"status: {int(error.response.status_code)}"
+    except ssl.SSLError:
+        reason = "tls_handshake_failed"
+    except Exception:
+        pass
+    raise TransportError(reason, stage="stream", detail=detail)
 
 
 def _code(error: Any) -> int | None:
@@ -161,7 +162,8 @@ class QuoteStream:
     """
 
     __slots__ = ("_plan", "_token", "_on_end", "_buffer", "_size", "_dropped", "_ready", "_stop",
-                 "_link", "_thread", "_failure", "_ended", "_last_ms", "_notify", "_ignored", "_lost_gap")
+                 "_link", "_thread", "_failure", "_ended", "_last_ms", "_notify", "_ignored", "_lost_gap",
+                 "_opened", "_up", "_loop", "_task")
 
     def __init__(self, plan: StreamPlan, token: Callable[[], str], *, buffer: int,
                  on_end: Callable[["QuoteStream"], None]):
@@ -173,8 +175,13 @@ class QuoteStream:
         self._ignored = 0
         self._ready = threading.Condition()
         self._stop = threading.Event()
+        self._opened = threading.Event()  # The first attempt ended, either way.
+        self._up = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Task[None] | None = None
         self._link: Link | None = None
-        self._failure: tuple[type[KTradeLinkError], str, DeliveryState, str | None] | None = None
+        self._failure: tuple[type[KTradeLinkError], str, DeliveryState, str | None,
+                             str | None] | None = None
         self._ended = False
         self._last_ms: int | None = None
         self._notify: Callable[[], None] | None = None
@@ -228,8 +235,8 @@ class QuoteStream:
         if self._buffer:
             return self._buffer.popleft()
         if self._failure is not None:
-            cls, reason, delivery, detail = self._failure
-            raise cls(reason, stage="stream", delivery=delivery, detail=detail)
+            cls, reason, delivery, stage, detail = self._failure
+            raise cls(reason, stage=stage, delivery=delivery, detail=detail)
         if self._ended:
             raise ClientClosed("stream_closed", stage="stream")
         return None
@@ -254,10 +261,14 @@ class QuoteStream:
 
     def close(self) -> None:
         """Close the connection and drop unread events. Safe to call more than once."""
-        self._stop.set()
-        link = self._link
-        if link is not None:
-            link.close()
+        with self._ready:
+            self._stop.set()
+            loop, task = self._loop, self._task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass  # It has already ended.
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(5)
@@ -270,20 +281,23 @@ class QuoteStream:
     # --- the connection's side
 
     def start(self) -> Self:
-        """Connect and subscribe in the caller's thread, so that a refusal is raised here."""
+        """Return once every subscription is accepted. A refusal is raised here."""
+        self._thread = threading.Thread(target=self._run, name="ktradelink-stream", daemon=True)
         try:
-            self._open()
-            self._thread = threading.Thread(target=self._run, name="ktradelink-stream", daemon=True)
             self._thread.start()
-        except BaseException as error:
+            while not self._opened.wait(_WAIT_SLICE_S):
+                pass
+        except BaseException:
             self.close()
-            if type(error) is _Lost:
-                raise TransportError("stream_connection_lost", stage="stream",
-                                     delivery=DeliveryState.RESPONSE_RECEIVED) from None
-            if type(error) is _Stopped:
-                raise ClientClosed("stream_closed", stage="stream") from None
             raise
-        return self
+        if self._up:
+            return self
+        failure = self._failure
+        self.close()
+        if failure is None:
+            raise ClientClosed("stream_closed", stage="stream")
+        cls, reason, delivery, stage, detail = failure
+        raise cls(reason, stage=stage, delivery=delivery, detail=detail)
 
     def _finish(self) -> None:
         with self._ready:
@@ -308,50 +322,41 @@ class QuoteStream:
         if notify is not None:
             notify()
 
-    def _open(self) -> None:
-        token = self._token()
-        link = Link(self._plan.host, self._plan.port, self._plan.path)
-        self._link = link
-        if self._stop.is_set():
-            link.close()
-            raise _Stopped
+    async def _open(self) -> Link:
+        token = self._token()  # May send one token request. No connection is open yet.
+        link = self._link = await open_link(self._plan.host, self._plan.port, self._plan.path)
         for name, message in requests(self._plan, token):
-            link.send(json.dumps(message, separators=(",", ":")))
-            self._await(link, name)
+            await link.send(json.dumps(message, separators=(",", ":")))
+            try:
+                async with asyncio.timeout(ANSWER_S):
+                    await self._answered(link, name)
+                    continue
+            except TimeoutError:
+                pass
+            await link.close()
+            raise TransportError("stream_answer_timeout", stage="stream", delivery=DeliveryState.UNKNOWN)
+        return link
 
-    def _await(self, link: Link, name: str) -> None:
+    async def _answered(self, link: Link, name: str) -> None:
         """Wait for the answer to one request. Quotes that arrive meanwhile are kept."""
-        end = time.monotonic() + ANSWER_S
-        while (left := end - time.monotonic()) > 0:
-            text = self._receive(link, left)
-            if text is None:
-                break
-            answer = self._take(link, text)
-            if answer is None:
-                continue
-            if answer.name != name:
-                raise ResponseSchemaError("stream_answer_unexpected", stage="stream",
-                                          delivery=DeliveryState.RESPONSE_RECEIVED)
-            return
-        link.close()
-        raise TransportError("stream_answer_timeout", stage="stream", delivery=DeliveryState.UNKNOWN)
+        while (answer := await self._take(link, await self._receive(link))) is None:
+            pass
+        if answer.name != name:
+            raise ResponseSchemaError("stream_answer_unexpected", stage="stream",
+                                      delivery=DeliveryState.RESPONSE_RECEIVED)
 
-    def _receive(self, link: Link, timeout: float | None) -> str | None:
+    async def _receive(self, link: Link) -> str:
         try:
-            return link.receive(timeout)
-        except _Lost:
-            if self._stop.is_set():
-                raise _Stopped from None
-            raise
+            return await link.receive()
         except ValueError:
             pass
         raise ResponseSchemaError("stream_message_invalid", stage="stream", detail="root: InvalidEnvelope",
                                   delivery=DeliveryState.RESPONSE_RECEIVED)
 
-    def _take(self, link: Link, text: str) -> Answer | None:
+    async def _take(self, link: Link, text: str) -> Answer | None:
         """Handle one message. An accepted answer is returned, a refusal is raised."""
         if text.strip().upper() == "PING":
-            link.send(text)
+            await link.send(text)
             return None
         now, detail = time.time_ns() // 1_000_000, "root: InvalidEnvelope"
         try:
@@ -359,7 +364,7 @@ class QuoteStream:
         except (ValueError, TypeError, RecursionError):
             root = None
         if is_ping(root):
-            link.send(text)  # Unchanged, as Kiwoom's own client does.
+            await link.send(text)  # Unchanged, as Kiwoom's own client does.
             return None
         if type(root) is dict:
             try:
@@ -397,27 +402,46 @@ class QuoteStream:
     def _run(self) -> None:
         failure: KTradeLinkError | None = None
         try:
-            attempts = 0
-            while True:
-                since = time.monotonic()
-                self._check_takeover(self._listen())
-                if time.monotonic() - since >= STEADY_S:
-                    attempts = 0
-                self._push(StreamGap("connection_lost"))
-                attempts = self._reopen(attempts)
-        except _Stopped:
+            asyncio.run(self._main())
+        except asyncio.CancelledError:
             pass
         except KTradeLinkError as error:
             failure = error
         except Exception:
             failure = TransportError("stream_failed", stage="stream", delivery=DeliveryState.UNKNOWN)
-        link = self._link
-        if link is not None:
-            link.close()
         if failure is not None and not self._stop.is_set():
             with self._ready:
-                self._failure = (type(failure), failure.reason, failure.delivery, failure.detail)
+                self._failure = (type(failure), failure.reason, failure.delivery, failure.stage,
+                                 failure.detail)
         self._finish()
+        self._opened.set()
+
+    async def _main(self) -> None:
+        with self._ready:
+            self._loop, self._task = asyncio.get_running_loop(), asyncio.current_task()
+            if self._stop.is_set():
+                return
+        try:
+            try:
+                link = await self._open()
+            except _Lost:
+                link = None
+            if link is None:
+                raise TransportError("stream_connection_lost", stage="stream",
+                                     delivery=DeliveryState.RESPONSE_RECEIVED)
+            self._up = True
+            self._opened.set()
+            attempts = 0
+            while True:
+                since = time.monotonic()
+                self._check_takeover(await self._listen(link))
+                if time.monotonic() - since >= STEADY_S:
+                    attempts = 0
+                self._push(StreamGap("connection_lost"))
+                link, attempts = await self._reopen(attempts)
+        finally:
+            if self._link is not None:
+                await self._link.close()
 
     def _check_takeover(self, code: int | None) -> None:
         """Kiwoom closes with 1000 when another connection of the account takes over.
@@ -428,26 +452,20 @@ class QuoteStream:
             raise BrokerUnavailable("stream_closed_by_broker", stage="stream",
                                     delivery=DeliveryState.RESPONSE_RECEIVED)
 
-    def _listen(self) -> int | None:
+    async def _listen(self, link: Link) -> int | None:
         """Read until the connection ends. Return the server's closing code."""
-        link = self._link
-        assert link is not None
         try:
             while True:
-                text = self._receive(link, None)
-                if text is not None:
-                    self._take(link, text)
+                await self._take(link, await self._receive(link))
         except _Lost as lost:
             return lost.code
 
-    def _reopen(self, attempts: int) -> int:
+    async def _reopen(self, attempts: int) -> tuple[Link, int]:
         while attempts < len(BACKOFF_S):
-            if self._stop.wait(BACKOFF_S[attempts]):
-                raise _Stopped
+            await asyncio.sleep(BACKOFF_S[attempts])
             attempts += 1
             try:
-                self._open()
-                return attempts
+                return await self._open(), attempts
             except _Lost as lost:
                 self._check_takeover(lost.code)
             except _RETRYABLE:

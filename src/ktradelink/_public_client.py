@@ -1108,6 +1108,7 @@ class BrokerClient:
 
         First sends one ordinary quote request per share, because Meritz accepts a
         subscription for a share that does not exist. ``venue="US"`` uses its lookup for that.
+        Kiwoom gets one of them every 1.2 seconds.
 
         Kiwoom keeps **one connection per account**: a second one, also of another
         program, ends the first. Meritz allows two, with 20 subscriptions each. A US share
@@ -1143,7 +1144,12 @@ class BrokerClient:
             self._streams.append(None)
         stream = None
         try:
-            listings = tuple(self._stream_listing(symbol, venue) for symbol in symbols)
+            found = []
+            for index, symbol in enumerate(symbols):
+                if index and self._broker == "kiwoom":
+                    self._rest(1.2)  # The paper server refused six checks at the usual spacing.
+                found.append(self._stream_listing(symbol, venue))
+            listings = tuple(found)
             if len({listing[1:] for listing in listings}) != len(listings):
                 raise InvalidParameter("invalid_stream_options")  # Two spellings of one share.
             stream = QuoteStream(plan_stream(self._broker, self._environment, listings, channels),
@@ -1158,6 +1164,12 @@ class BrokerClient:
             stream.close()
             self._require_open()
         return stream
+
+    def _rest(self, seconds: float) -> None:
+        stop = monotonic_ns() + int(seconds * 1_000_000_000)
+        while monotonic_ns() < stop:
+            self._require_open()
+            sleep(0.01)
 
     def _stream_listing(self, symbol: str, venue: str) -> tuple[str, str, str]:
         """The caller's symbol, the broker's symbol and the exchange, once the broker knows the share."""

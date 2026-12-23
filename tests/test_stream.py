@@ -15,7 +15,7 @@ import pytest
 
 import ktradelink as kt
 from ktradelink import _pacing, _stream
-from ktradelink._stream import Link, QuoteStream
+from ktradelink._stream import QuoteStream, open_link
 from ktradelink._stream_wire import Topic, is_ping, plan_stream, requests, subscriptions
 from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose, recovery_hint
@@ -73,17 +73,17 @@ def m_data(kind, body, key="005930"):
 
 
 class Server:
-    """Scripted connections in place of ``Link``. Each script is a list of messages.
+    """Scripted connections in place of ``open_link``. Each script is a list of messages.
 
-    A callable step runs, an ``int`` or ``None`` in ``("close", code)`` ends the connection.
+    ``("close", code)`` ends the connection.
     """
 
     def __init__(self, monkeypatch, *scripts, answer=True):
         self.scripts, self.links, self.answer = list(scripts), [], answer
         monkeypatch.setattr(_stream, "BACKOFF_S", (0.0, 0.0, 0.0))
-        monkeypatch.setattr(_stream, "Link", self.connect)
+        monkeypatch.setattr(_stream, "open_link", self.connect)
 
-    def connect(self, host, port, path):
+    async def connect(self, host, port, path):
         if not self.scripts:
             raise kt.TransportError("stream_connect_failed", stage="stream")
         script = self.scripts.pop(0)
@@ -99,27 +99,27 @@ class FakeLink:
         self.address, self.script, self.answer = address, list(script), answer
         self.sent, self.pending, self.closed = [], [], threading.Event()
 
-    def send(self, text):
+    async def send(self, text):
         self.sent.append(text)
         root = json.loads(text) if text[0] == "{" else {}
         if not self.answer or is_ping(root) or not root:
             return
         self.pending.append(OK[root["trnm"]] if "trnm" in root else m_answer(root["body"]["tr_cd"]))
 
-    def receive(self, timeout):
+    async def receive(self):
         if self.pending:
             step = self.pending.pop(0)
         elif self.script:
             step = self.script.pop(0)
         else:
-            if self.closed.wait(timeout):
-                raise _stream._Lost(None)
-            return None
+            while not self.closed.is_set():
+                await asyncio.sleep(0.002)
+            raise _stream._Lost(None)
         if type(step) is tuple:
             raise _stream._Lost(step[1])
         return step if type(step) is str else json.dumps(step)
 
-    def close(self):
+    async def close(self):
         self.closed.set()
 
 
@@ -138,6 +138,10 @@ def fails(call, *args, **kwargs):
 
 def ms(*parts):
     return int(datetime(*parts, tzinfo=UTC).timestamp()) * 1000
+
+
+def connect_once(port, path):
+    asyncio.run(open_link("localhost", port, path))
 
 
 # --- requests, as published
@@ -484,6 +488,11 @@ def test_a_wrong_timeout_is_refused(timeout, monkeypatch):
 # --- the client
 
 
+@pytest.fixture(autouse=True)
+def _no_rest(monkeypatch):
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: None)
+
+
 def open_client(monkeypatch, broker="kiwoom"):
     """A client whose ordinary requests are replaced. Returns the client and what it asked for."""
     if broker == "kiwoom":
@@ -517,7 +526,8 @@ def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, loo
     """KRX and US requests have separate spacing. Waiting for the wrong one refused the second share."""
     if venue == "KRX":
         pytest.importorskip("_ktradelink_native")  # Decodes the KRX quote.
-    policy = _pacing._policy
+    policy, rests = _pacing._policy, []
+    monkeypatch.setattr(kt.BrokerClient, "_rest", lambda self, seconds: rests.append(seconds))
     monkeypatch.setattr(_pacing, "_policy", lambda *args: (policy(*args)[0], 60))
     listed = {"BRKb", "KO"}
 
@@ -549,7 +559,7 @@ def test_shares_are_checked_with_the_usual_spacing_and_token(venue, symbols, loo
     server = Server(monkeypatch, [])
     with us.client(rate_limit=True) as client:
         client.stream(symbols, venue=venue).close()
-    assert asked == ["token", *lookups]
+    assert asked == ["token", *lookups] and rests == [1.2]
     login = json.loads(server.links[0].sent[0])
     assert login["trnm"] == "LOGIN" and login["token"]
 
@@ -654,6 +664,17 @@ def test_the_async_engine_streams_and_a_cancelled_opening_leaves_nothing(monkeyp
     assert len(server.links) == 2 and server.links[1].closed.is_set()
 
 
+def test_the_plain_stream_also_works_where_a_loop_is_running(monkeypatch):
+    """As in a notebook. The stream has its own loop in its own thread."""
+    Server(monkeypatch, [real("0B", K_TRADE)])
+
+    async def main():
+        with stream() as events:
+            return events.read(2).volume
+
+    assert asyncio.run(main()) == 3
+
+
 # --- the real library against a local server
 
 
@@ -747,7 +768,7 @@ def test_closing_interrupts_a_quiet_real_connection(local, certificate, monkeypa
 def test_an_untrusted_certificate_is_refused_before_the_token_is_sent(local):
     received = []
     port = local(lambda ws: received.append(ws.recv()))
-    error = fails(Link, "localhost", port, "/websocket")
+    error = fails(connect_once, port, "/websocket")
     assert (error.reason, error.stage) == ("tls_handshake_failed", "stream") and not received
 
 
@@ -764,13 +785,13 @@ def test_a_redirect_or_wrong_path_is_not_followed(status, local, certificate, mo
         return response
 
     port = local(lambda ws: None, process_request=refuse)
-    error = fails(Link, "localhost", port, "/websocket")
+    error = fails(connect_once, port, "/websocket")
     assert error.reason == "stream_connect_failed" and asked == ["/websocket"]
     assert status == 302 or error.detail == "status: 404"
 
 
 def test_nothing_listening(unused_port=1):
-    assert fails(Link, "localhost", unused_port, "/websocket").reason == "stream_connect_failed"
+    assert fails(connect_once, unused_port, "/websocket").reason == "stream_connect_failed"
 
 
 def test_topics_are_plain_values():
