@@ -29,7 +29,9 @@ New is bold. `fetch_tick_ohlcv` no longer works at Meritz, not even with `ticks=
 - **The sign of a Kiwoom volume is `side_code`, not `side`.** The specification says that the number is signed and not what the sign means. The
   same sign is [documented for real-time trades](0051-real-time-quotes.md), and users can decide. Meritz's list has no mark.
 - **`executed_on` is the market of a Korean trade.** With both markets combined, both brokers say it for each trade. A row that names
-  another market than the requested one refuses the page, as does one whose fields contradict each other.
+  another market than the requested one refuses the page. At Meritz only `exch_code` decides, as the publisher advises. Its session and
+  board are not read, except that a session of `42`, documented as NXT, refuses a KRX page. The live server used a board
+  that the specification does not list.
 - **One invalid row refuses the page:** no time, a price of zero or none, no volume, or a negative total. A volume of zero is
   returned as received. Meritz sends it for some US trades.
 - **Kiwoom's trade lists name no share.** Only the `api-id` and the single request on the connection bind the answer.
