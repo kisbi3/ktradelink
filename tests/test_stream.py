@@ -425,6 +425,23 @@ def test_a_refusal_while_reconnecting_ends_the_stream(monkeypatch):
     assert len(server.links) == 2
 
 
+def test_a_failed_token_request_is_not_repeated(monkeypatch):
+    server = Server(monkeypatch, [("close", 1006)], [], [])
+    tokens = [TOKEN]
+
+    def token():
+        if tokens:
+            return tokens.pop()
+        asked.append(1)
+        raise kt.TransportError("https_connect_failed", stage="token")
+
+    asked = []
+    with stream(token=token) as events:
+        assert events.read(2) == StreamGap("connection_lost")
+        error = fails(events.read, 2)
+    assert (error.reason, error.stage, len(asked), len(server.links)) == ("https_connect_failed", "token", 1, 1)
+
+
 def test_a_slow_reader_loses_the_oldest_events_visibly(monkeypatch):
     rows = [real("0B", {**K_TRADE, "15": f"+{n}"}) for n in range(1, 8)]
     Server(monkeypatch, rows)

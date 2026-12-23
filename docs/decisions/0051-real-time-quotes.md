@@ -59,7 +59,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 2. **Reconnecting is limited.** Three attempts, after 2, 4 and 8 seconds. The count starts again when a connection lasted a minute. Then
    the stream ends with an error. The same subscriptions are sent again; nothing else ever is.
 3. **No fight over the one connection.** When Kiwoom closes with 1000, or Meritz reports too many sessions (`WSC00110`), the
-   stream ends at once. So does any other refusal. Reconnecting would throw out another program, which would do the same.
+   stream ends at once. So does any other refusal, and a failed token request. Reconnecting would throw out another program, which would do the same.
 4. **Silence is shown, not judged.** Meritz says that quiet periods are normal. `last_received_at` tells how old the last message is.
 5. **A slow program loses data visibly.** Messages wait in a queue of fixed size. When it is full, the oldest are dropped and a
    `StreamGap` says how many. A lost connection stays visible even then.
@@ -101,7 +101,7 @@ Still unknown: how Meritz ends a connection, how long either server keeps one, a
   each session has its own feed.
 - One Kiwoom stream and two Meritz streams per client. Other clients and programs cannot be seen.
 - The check of each share before a Kiwoom stream waits 1.2 seconds between shares. At the usual 0.334 seconds the paper server
-  answered one of six KRX checks with HTTP 429.
+  answered HTTP 429 during the checks of six KRX shares.
 - `stream()` returns after the server accepted every subscription, so a refusal is raised there and not later.
 
 ## Not in the first version

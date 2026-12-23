@@ -11,6 +11,8 @@ server and Meritz's live server. No account or order feed was used. Keys, tokens
 | 17:32 | local script, 100 seconds, 10 symbols | The same with more trades |
 | 17:37 | `87b4e1abb7624231e3277fee1dee78938f81dc14` | `broker.stream()` itself, with one connection cut on purpose per KRX stream |
 | 17:39 | local script, 10 KRX and 4 US symbols | How Kiwoom spells its numbers |
+| 17:43 | `fa5ac9b4eedd40056b34f93908a6a8b0b8d74249` | `broker.stream()` at Kiwoom with six KRX symbols, then US |
+| 17:49 | `0490e6cceb3b02bdbea83ddfa62bfd2d4c8bb6c9` | `broker.stream()` at both brokers with the final connection code |
 
 KRX was in its after-market and New York was closed, except for the Korean daytime session.
 
@@ -31,6 +33,22 @@ KRX was in its after-market and New York was closed, except for the Korean dayti
 - **Six registrations sent at once were all confirmed under the name of the last one, and no data followed.** Sent one by one, all worked.
 - After-market KRX trades came through `ohhts_stck_cntg`. `ohhts_ovtp_cntg` was confirmed and stayed silent.
 - US daytime trades and books had New York and Korean date and time to the second, and `dely_yn` 0.
+
+## The library method
+
+| Run | Kiwoom KRX | Kiwoom US | Meritz KRX | Meritz US |
+| --- | --- | --- | --- | --- |
+| 17:37 | failed on the blank | refused by the library's own spacing | worked, reconnected | worked |
+| 17:43 | HTTP 429 in the symbol checks | worked | not run | not run |
+| 17:49 | worked, reconnected | worked | worked, reconnected | worked |
+
+- Each fault was fixed before the next run. In the KRX streams the script aborted the connection once. A `StreamGap` came, and Kiwoom's
+  data continued after it.
+- In the last run every book had ten levels on both sides: 208 at Kiwoom and 163 at Meritz. No message was unreadable.
+- US trades and books at Meritz arrived 0.6 to 1.9 seconds after their own time. Kiwoom's US times are whole minutes, so nothing
+  can be said there.
+- **Open: Kiwoom sent nothing for `BRKb` (BRK.B)** in 20 and 15 seconds, while Meritz sent 23 books in the last run. Whether that is the hour or the
+  subscription is to be checked while New York is open.
 
 ## Side of a Meritz trade
 

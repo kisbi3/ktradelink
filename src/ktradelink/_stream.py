@@ -468,8 +468,9 @@ class QuoteStream:
                 return await self._open(), attempts
             except _Lost as lost:
                 self._check_takeover(lost.code)
-            except _RETRYABLE:
-                pass
+            except _RETRYABLE as error:
+                if error.stage != "stream":
+                    raise  # A token request is never repeated.
         raise TransportError("stream_reconnect_failed", stage="stream", delivery=DeliveryState.UNKNOWN)
 
 
