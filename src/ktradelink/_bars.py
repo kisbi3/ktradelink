@@ -13,7 +13,15 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from ktradelink._account import _meritz_number, _meritz_whole, _need_text, _number, _rows, _whole
+from ktradelink._account import (
+    _meritz_number,
+    _meritz_whole,
+    _need_text,
+    _number,
+    _rows,
+    _text,
+    _whole,
+)
 from ktradelink._candle_plan import _checked_iso_date
 from ktradelink._request_plan import QuotePlanUnavailable, _checked_symbol, _origin
 from ktradelink._wire_json import parse_wire_json
@@ -118,7 +126,8 @@ def _moment(row: dict, day: str | None, clock: str, zone: tzinfo) -> datetime:
             found = datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=zone)
         except ValueError:
             pass
-    if found is None:
+    # A clock change skips one hour of local time and repeats another. Neither names one instant.
+    if found is None or found.utcoffset() != found.replace(fold=1).utcoffset():
         raise ValueError(f"{clock}: InvalidTimestamp")
     return found
 
@@ -134,6 +143,22 @@ def _clock(row: dict, field: str) -> str:
     if not valid:
         raise ValueError(f"{field}: InvalidTimestamp")
     return f"{text[:2]}:{text[2:4]}:{text[4:]}"
+
+
+def _local_clock(row: dict) -> str:
+    """The New York time of a Meritz US trade. Seoul is 13 or 14 hours ahead of it."""
+    local, korea = _clock(row, "hour"), _clock(row, "korea_hour")
+    if local[2:] != korea[2:] or (int(korea[:2]) - int(local[:2])) % 24 not in (13, 14):
+        raise ValueError("korea_hour: TimeMismatch")
+    return local
+
+
+def _krx_clock(row: dict) -> str:
+    """The time of a Meritz KRX trade. The venue fields are blank when only KRX was asked for."""
+    for field, krx in (("exch_code", "1"), ("altn_exch_ssn_id", "40"), ("altn_exch_board_id", "G4")):
+        if _text(row, field) not in (None, krx):
+            raise ValueError(f"{field}: VenueMismatch")
+    return _clock(row, "prpr_hour")
 
 
 def _ms(moment: datetime) -> int:
@@ -153,7 +178,16 @@ def _meritz_price(row: dict, field: str) -> Decimal:
         raise ValueError(f"{field}: MissingField")
     if not price:
         raise ValueError(f"{field}: ZeroPrice")
+    if price < 0:
+        raise ValueError(f"{field}: NegativePrice")
     return price
+
+
+def _meritz_volume(row: dict, field: str) -> int:
+    volume = _meritz_whole(row, field)
+    if volume is None:  # Required at Meritz, optional at Kiwoom.
+        raise ValueError(f"{field}: MissingField")
+    return volume
 
 
 def decode_bars(
@@ -174,11 +208,11 @@ def decode_bars(
             "stk_min_pole_chart_qry" if unit == "minute" else "stk_tic_chart_qry")
     rows = [(_moment(row, None, "cntr_tm", zone), row) for row in reversed(_rows(root, name))]
     rows.sort(key=lambda pair: pair[0])  # Bars with one label keep the order of the page.
-    if until_date is not None:  # Never return a bar from after the requested day.
-        rows = [pair for pair in rows if pair[0].date().isoformat() <= until_date]
     build = _builder(broker, symbol, venue, unit, size, "adjusted", _kiwoom_price, _whole,
                      ("open_pric", "high_pric", "low_pric", "cur_prc", "trde_qty"))
-    bars = [build(row, _ms(at), f"{at:%H:%M:%S}") for at, row in rows]
+    # Every row is checked first. A bar from after the requested day is never returned.
+    built = [(at, build(row, _ms(at), f"{at:%H:%M:%S}")) for at, row in rows]
+    bars = [bar for at, bar in built if until_date is None or at.date().isoformat() <= until_date]
     return tuple(bars if limit is None else bars[-limit:])  # type: ignore[return-value]
 
 
@@ -188,14 +222,14 @@ def _meritz(symbol: str, venue: str, unit: Unit, size: int, root: dict, krx: boo
     fields = (("oprc", "hprc", "lprc", last, "cntg_vol") if unit == "minute"
               else (last, last, last, last, "cntg_vol"))
     build = _builder("meritz", symbol, venue, unit, size, "unspecified", _meritz_price,
-                     _meritz_whole, fields)
+                     _meritz_volume, fields)
     rows = _rows(root, "data")
     if not rows:
         # A wrong exchange or symbol gets a success code and no rows.
         raise ValueError("data: NoBars")
     if unit == "tick":
-        field = "prpr_hour" if krx else "hour"
-        ticks = [build(row, None, _clock(row, field)) for row in reversed(rows)]
+        clock_of = _krx_clock if krx else _local_clock
+        ticks = [build(row, None, clock_of(row)) for row in reversed(rows)]
         return tuple(ticks[-(limit or MERITZ_PAGE):])  # type: ignore[return-value]
     # The KRX date is not in the specification. Without it a bar has no day and is refused.
     day, clock = ("date", "cntg_hour") if krx else ("korea_date", "korea_hour")
@@ -217,12 +251,18 @@ def _builder(
 
     def build(row: dict, timestamp: int | None, clock: str) -> MinuteCandle | TickCandle:
         prices = (price(row, start), price(row, high), price(row, low), price(row, close))
+        # Open and close stay as sent. Kiwoom has sent a US close outside high and low.
+        if prices[1] < prices[2]:
+            raise ValueError(f"{high}: BelowLow")
+        amount = count(row, volume)
+        if amount is not None and amount < 0:
+            raise ValueError(f"{volume}: NegativeVolume")
         if unit == "tick":
             return TickCandle(symbol, venue, broker, size, timestamp, clock, *prices,
-                              count(row, volume), adjustment)
+                              amount, adjustment)
         assert timestamp is not None
         return MinuteCandle(symbol, venue, broker, size, timestamp, *prices,
-                            count(row, volume), adjustment)
+                            amount, adjustment)
 
     return build
 

@@ -1531,6 +1531,7 @@ class BrokerClient:
             order_book=type(plan) is OrderBookRequestPlan or (
                 type(plan) is UsPlan and self._broker == "toss"
                 and plan.quote_method in ("fetch_order_book", "fetch_ohlcv")),
+            damaged_code_ok=type(plan) is not UsPlan,
         )
         if status_result is not None:
             if status_result.drop_token:

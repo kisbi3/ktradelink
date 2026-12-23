@@ -45,7 +45,17 @@ New routes are bold.
 - `minutes` is 1, 3, 5, 10, 15, 30, 45 or 60 at Kiwoom, now also for US symbols. Meritz has no 45, as before.
 - An empty Meritz page is an error, because an unknown symbol gets a success code and no rows.
 - `adjustment` is `"adjusted"` at Kiwoom, where adjusted prices are requested, and `"unspecified"` at Meritz.
-- One invalid row refuses the page. Unusual but valid values are returned as received.
+- **One invalid row refuses the page**, also when it is after `until_date` or outside `limit`. Unusual but valid values are
+  returned as received. Invalid means:
+  - a high below the low, a negative volume, or at Meritz a price of zero or less or no volume, which it documents as
+    required. An open or close outside high and low is kept: Kiwoom has [sent one](../brokers/kiwoom-us-reads-2026-12-22.md)
+    in a US daily bar.
+  - a New York time that a clock change skips or repeats. It does not name one instant, and the SDK does not choose.
+  - a Meritz KRX trade whose `exch_code`, session or board names another venue. The publisher leaves them blank for a
+    KRX-only request.
+  - a Meritz US trade whose `hour` and `korea_hour` are not 13 or 14 hours apart.
+- **Meritz US answers need the exact code `0000`**, for every US quote. The publisher reports damaged codes for domestic
+  quotes only, and [ADR 0037](0037-meritz-order-book.md) keeps that exception there.
 
 ## Consequences
 
@@ -55,6 +65,6 @@ New routes are bold.
 ## Not established
 
 - Whether the time of a Kiwoom tick bar is always that of its first trade.
-- Times in the hour that is repeated when daylight saving time ends, and prices around a split.
+- Prices around a split.
 - Which venues and conditions each broker counts. US minute volumes differed between the two.
 - Older pages, bars of several hours, and real-time trades are out of scope.

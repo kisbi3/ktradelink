@@ -33,7 +33,10 @@ US_BAR = {"cur_prc": "93.5200", "trde_qty": "24", "open_pric": "93.3000", "high_
           "low_pric": "93.2000", "cntr_tm": "20261223012000", "bus_dt": "20261223"}
 KRX_MINUTE = {"date": "20261223", "cntg_hour": "090500", "stck_prpr": 105, "acml_vol": 100,
               "cntg_vol": 7, "oprc": 100, "hprc": 110, "lprc": 90}
-KRX_TRADE = {"prpr_hour": "151959", "stck_prpr": 105, "cntg_vol": 7, "acml_vol": 100, "askp": 106, "bidp": 105}
+KRX_TRADE = {"prpr_hour": "151959", "stck_prpr": 105, "cntg_vol": 7, "acml_vol": 100, "askp": 106, "bidp": 105,
+             "altn_exch_ssn_id": "", "altn_exch_board_id": "", "exch_code": ""}
+US_MINUTE = {"korea_date": "20261223", "korea_hour": "000500", "oprc": "93.2000", "hprc": "93.3000",
+             "lprc": "93.1000", "prpr": "93.2000", "cntg_vol": 7}
 US_TRADE = {"hour": "000131", "korea_hour": "140131", "prpr": "93.5000", "cntg_vol": 50, "dcpn_cnt": 4}
 US_BODY = {"stex_tp": "NY", "stk_cd": "KO", "upd_stkpc_tp": "1", "exrt_appl_tp": "0"}
 https = kiwoom.https
@@ -177,6 +180,129 @@ def test_unclear_meritz_bars_are_refused(method, rows, detail, monkeypatch):
     meritz.replies(monkeypatch, meritz.answer(rows))
     error = meritz.fails(getattr(reader("meritz"), method), CODE)
     assert (type(error), error.detail) == (kt.ResponseSchemaError, detail)
+
+
+KIWOOM = {  # Every new Kiwoom route: method, symbol, venue, rows, request ID, one row.
+    "krx_minute": ("fetch_minute_ohlcv", CODE, "KRX", "stk_min_pole_chart_qry", "ka10080", BAR),
+    "krx_tick": ("fetch_tick_ohlcv", CODE, "KRX", "stk_tic_chart_qry", "ka10079", BAR),
+    "us_minute": ("fetch_minute_ohlcv", "KO", "NYSE", "result_list", "usa06011", US_BAR),
+    "us_tick": ("fetch_tick_ohlcv", "KO", "NYSE", "result_list", "usa06010", US_BAR),
+}
+MERITZ = {
+    "krx_minute": ("fetch_minute_ohlcv", CODE, "KRX", KRX_MINUTE),
+    "krx_tick": ("fetch_tick_ohlcv", CODE, "KRX", KRX_TRADE),
+    "us_minute": ("fetch_minute_ohlcv", "KO", "NYSE", US_MINUTE),
+    "us_tick": ("fetch_tick_ohlcv", "KO", "NYSE", US_TRADE),
+}
+
+
+def kiwoom_page(https, route, rows, **options):
+    method, symbol, venue, field, api_id, _ = KIWOOM[route]
+    https.side_effect = [token(), kiwoom.reply({**OK, "stk_cd": symbol, field: rows}, api_id)]
+    return lambda: getattr(kiwoom.client(), method)(symbol, venue=venue, **options)
+
+
+def meritz_page(monkeypatch, route, rows, code="0000", **options):
+    method, symbol, venue, _ = MERITZ[route]
+    meritz.replies(monkeypatch, meritz.answer(rows, code))
+    return lambda: getattr(reader("meritz"), method)(symbol, venue=venue, **options)
+
+
+@pytest.mark.parametrize("route", ["us_minute", "us_tick"])
+@pytest.mark.parametrize("skipped_or_repeated", ["20260308023000", "20260308020000", "20261101013000",
+                                                 "20261101010000", "20261101015959"])
+def test_a_new_york_time_without_one_instant_is_refused(route, skipped_or_repeated, https):
+    call = kiwoom_page(https, route, [US_BAR, {**US_BAR, "cntr_tm": skipped_or_repeated}])
+    assert kiwoom.failure(call).detail == "cntr_tm: InvalidTimestamp"
+
+
+@pytest.mark.parametrize("route", ["us_minute", "us_tick"])
+@pytest.mark.parametrize("label,utc", [
+    ("20260308015959", (3, 8, 6, 59, 59)), ("20260308030000", (3, 8, 7, 0, 0)),
+    ("20261101005959", (11, 1, 4, 59, 59)), ("20261101020000", (11, 1, 7, 0, 0))])
+def test_the_hours_next_to_a_clock_change_are_clear(route, label, utc, https):
+    (bar,) = kiwoom_page(https, route, [{**US_BAR, "cntr_tm": label}])()
+    assert bar.timestamp == int(datetime(2026, *utc, tzinfo=UTC).timestamp()) * 1000
+
+
+@pytest.mark.parametrize("route", ["krx_minute", "us_minute"])
+@pytest.mark.parametrize("change", [{"cur_prc": ""}, {"open_pric": "x"}, {"high_pric": None}, {"trde_qty": "1.5"}])
+def test_a_bad_bar_after_the_end_date_still_rejects_the_page(route, change, https):
+    row = KIWOOM[route][-1]
+    rows = [{**row, "cntr_tm": "20261223093000", **change}, {**row, "cntr_tm": "20261222093000"}]
+    call = kiwoom_page(https, route, rows, until_date="2026-12-22", limit=1)
+    assert type(kiwoom.failure(call)) is kt.ResponseSchemaError
+    rows[0] |= row | {"cntr_tm": "20261223093000"}
+    assert len(kiwoom_page(https, route, rows, until_date="2026-12-22")()) == 1
+
+
+@pytest.mark.parametrize("route", KIWOOM)
+def test_kiwoom_contradictions_are_refused_outside_the_limit_too(route, https):
+    row = KIWOOM[route][-1]
+    for change, detail in (({"high_pric": "1", "low_pric": "90"}, "high_pric: BelowLow"),
+                           ({"trde_qty": "-1"}, "trde_qty: NegativeVolume")):
+        call = kiwoom_page(https, route, [row, {**row, **change}], limit=1)
+        assert kiwoom.failure(call).detail == detail
+    # A sign shows the direction, a volume is optional and a close may lie outside high and low.
+    signed = {**row, "cur_prc": "-500", "high_pric": "-110", "low_pric": "+90", "trde_qty": ""}
+    (bar,) = kiwoom_page(https, route, [signed])()
+    assert (bar.high, bar.low, bar.close, bar.volume) == (110, 90, 500, None)
+
+
+@pytest.mark.parametrize("route", MERITZ)
+def test_meritz_contradictions_are_refused_outside_the_limit_too(route, monkeypatch):
+    row = MERITZ[route][-1]
+    price = "stck_prpr" if route.startswith("krx") else "prpr"
+    changes = [({price: -1}, f"{price}: NegativePrice"), ({"cntg_vol": -1}, "cntg_vol: NegativeVolume"),
+               ({"cntg_vol": None}, "cntg_vol: MissingField"), ({"cntg_vol": ""}, "cntg_vol: MissingField")]
+    if route.endswith("minute"):
+        changes.append(({"hprc": 1, "lprc": 90}, "hprc: BelowLow"))
+    for change, detail in changes:
+        call = meritz_page(monkeypatch, route, [row, {**row, **change}], limit=1)
+        assert meritz.fails(call).detail == detail
+    missing = {key: value for key, value in row.items() if key != "cntg_vol"}
+    assert meritz.fails(meritz_page(monkeypatch, route, [row, missing])).detail == "cntg_vol: MissingField"
+
+
+@pytest.mark.parametrize("change,detail", [
+    ({"exch_code": "2", "altn_exch_ssn_id": "42", "altn_exch_board_id": "G1"}, "exch_code: VenueMismatch"),
+    ({"exch_code": "2"}, "exch_code: VenueMismatch"), ({"exch_code": 1}, "exch_code: InvalidType"),
+    ({"altn_exch_ssn_id": "42"}, "altn_exch_ssn_id: VenueMismatch"),
+    ({"altn_exch_board_id": "G1"}, "altn_exch_board_id: VenueMismatch")])
+def test_a_trade_of_another_venue_is_never_a_krx_trade(change, detail, monkeypatch):
+    call = meritz_page(monkeypatch, "krx_tick", [KRX_TRADE, {**KRX_TRADE, **change}], limit=1)
+    assert meritz.fails(call).detail == detail
+
+
+def test_a_trade_named_as_krx_is_accepted(monkeypatch):
+    named = {**KRX_TRADE, "exch_code": "1", "altn_exch_ssn_id": "40", "altn_exch_board_id": "G4"}
+    assert len(meritz_page(monkeypatch, "krx_tick", [named])()) == 1
+
+
+@pytest.mark.parametrize("code", ["9999\0", "0000\0\0", "\0"])
+@pytest.mark.parametrize("read", ["minute", "tick", "ticker"])
+def test_a_damaged_code_is_accepted_for_domestic_quotes_only(code, read, monkeypatch):
+    if read == "ticker":
+        meritz.replies(monkeypatch, meritz.answer({"iscd": "KO", "prpr": "93.0000"}, code))
+        error = meritz.fails(reader("meritz").fetch_ticker, "KO", venue="NYSE")
+    else:
+        error = meritz.fails(meritz_page(monkeypatch, f"us_{read}", [MERITZ[f"us_{read}"][-1]], code))
+        assert len(meritz_page(monkeypatch, f"krx_{read}", [MERITZ[f"krx_{read}"][-1]], code)()) == 1
+    assert error.stage == "quote" and error.reason != "quote_rejected_by_decoder"
+
+
+@pytest.mark.parametrize("hour,korea,ok", [
+    ("000131", "140131", True), ("000131", "130131", True), ("235959", "135959", True), ("110000", "000000", True),
+    ("100000", "000000", True), ("000131", "120131", False), ("000131", "150131", False),
+    ("000131", "140132", False), ("000131", "140231", False), ("000131", "000131", False),
+    ("000131", "240000", False), ("000131", None, False)])
+def test_both_clocks_of_a_us_trade_must_agree(hour, korea, ok, monkeypatch):
+    row = {**US_TRADE, "hour": hour, "korea_hour": korea}
+    call = meritz_page(monkeypatch, "us_tick", [row])
+    if ok:
+        assert [(bar.time.replace(":", ""), bar.timestamp) for bar in call()] == [(hour, None)]
+    else:
+        assert meritz.fails(call).detail.startswith("korea_hour: ")
 
 
 # --- both

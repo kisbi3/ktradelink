@@ -35,6 +35,7 @@ def _symbol_conflict(broker: str, root: dict, symbol: str, *, order_book: bool,
 
 def status_failure(
     broker: str, profile: QuoteStatus, text: str, *, symbol: str | None, order_book: bool,
+    damaged_code_ok: bool = True,
 ) -> BodyErrorDecision | None:
     """Root status check plus pinned HTTP-200 body error mapping (ADR 0017)."""
     try:
@@ -63,9 +64,9 @@ def status_failure(
         return BodyErrorDecision(ResponseSchemaError, "quote_status_invalid")
     # Meritz quotes can carry NUL bytes in the code next to valid data (ADR 0037).
     # The native decoder then decides from the symbol echo and the prices.
-    # The publisher does not report this damage for account reads.
+    # The publisher reports this damage for domestic quotes only, not for US quotes or accounts.
     success = value == profile.status_ok or value in profile.also_ok or (
-        broker == "meritz" and profile.status_ok == "0000"
+        damaged_code_ok and broker == "meritz" and profile.status_ok == "0000"
         and type(value) is str and "\0" in value)
     if success and broker == "kis" and kis_quote_failure(root.get("msg_cd")) is not None:
         return BodyErrorDecision(ResponseSchemaError, "quote_status_conflict")

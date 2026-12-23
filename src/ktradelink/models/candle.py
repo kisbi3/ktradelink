@@ -119,8 +119,8 @@ class MinuteCandle:
 
     ``timestamp`` is the start of the bar as UTC milliseconds. Kiwoom labels
     the start, as observed paper reads showed. Meritz labels the end, so
-    ``minutes`` are taken off. A Meritz KRX bar also holds the trades of its last second,
-    ``timestamp`` plus ``minutes``, and not those of its first. ``adjustment`` is ``"unspecified"`` where the
+    ``minutes`` are taken off. The one-minute KRX bars compared so far held the second at
+    their end at Meritz and the second at their start at Kiwoom. ``adjustment`` is ``"unspecified"`` where the
     publisher does not say whether prices are adjusted. Bars outside the regular session can be
     included, minutes can be missing and the newest bar can be unfinished.
     """
@@ -144,8 +144,8 @@ class TickCandle:
 
     ``time`` is the reported ``HH:MM:SS`` on the clock of the exchange, Seoul or New York.
     ``timestamp`` is the same moment as UTC milliseconds. It is ``None`` at Meritz,
-    which sends a time without a date. Kiwoom labels a bar with its first
-    trade and gives US times in whole minutes. Several bars can have the same time. The list
+    which sends a time without a date. The time of a Kiwoom bar seems to be that
+    of its first trade, and US times are whole minutes there. Several bars can have the same time. The list
     is in trading order, oldest first. The newest bar can hold fewer trades.
     """
 
