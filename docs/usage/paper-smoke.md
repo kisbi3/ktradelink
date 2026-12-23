@@ -42,7 +42,8 @@ python tools/paper_smoke.py --broker kiwoom --book
 
 1. 키움증권 계좌가 필요합니다. [모의투자 이용안내](https://openapi.kiwoom.com/intro/mockInvestInfo)의
    **국내 모의투자 바로가기**로 이동합니다. 홈페이지에서는 모의투자 → 상시모의투자
-   → 주식/선물옵션 → 안내에서 참가합니다.
+   → 주식/선물옵션 → 안내에서 참가합니다. **개인공매도 이수용 모의투자는 고르지 마세요.** 그 계좌는 조회만 되고
+   일반 주문은 거절됩니다. 미국 주식 모의투자도 따로 신청합니다.
 2. [REST API 서비스 이용안내](https://openapi.kiwoom.com/intro/serviceInfo)를
    열어 로그인하고 API 사용을 신청합니다. **모의투자 App Key 관리** 탭을 선택합니다.
 3. 프로그램을 실행할 PC나 서버에서 외부로 접속할 때 쓰는 공인 IP를 등록합니다.

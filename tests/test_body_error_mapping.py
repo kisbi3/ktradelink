@@ -144,6 +144,8 @@ def test_kiwoom_wrapped_token_codes_revoke(code):
 
 @pytest.mark.parametrize("message,cls,reason", [
     ("[2000](RC4058:x)", BrokerRejected, "broker_paper_market_closed"),
+    ("[2000](RC5006:x)", BrokerRejected, "broker_paper_account_not_for_orders"),
+    ("[2000](RC4091:x)", BrokerRejected, "broker_paper_account_ended"),
     ("[2000](RC7006:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
     ("(RC9000:x)", UnsupportedCapability, "broker_paper_route_unsupported"),
     ("(RC1234:x)", BrokerRejected, "quote_status_not_success"),

@@ -215,6 +215,10 @@ def test_an_unexpected_exception_after_the_write_is_unknown(https, monkeypatch):
 @pytest.mark.parametrize("body,cls,reason,detail", [
     ({"return_code": 20, "return_msg": f"[2000](RC4058:{MESSAGE})"}, kt.BrokerRejected,
      "broker_paper_market_closed", "return_code: 20 [2000] RC4058"),
+    ({"return_code": 20, "return_msg": f"[2000](RC5006:{MESSAGE})"}, kt.BrokerRejected,
+     "broker_paper_account_not_for_orders", "return_code: 20 [2000] RC5006"),
+    ({"return_code": 20, "return_msg": f"[2000](RC4091:{MESSAGE})"}, kt.BrokerRejected,
+     "broker_paper_account_ended", "return_code: 20 [2000] RC4091"),
     ({"return_code": 20, "return_msg": f"[2000](RC4123:{MESSAGE})"}, kt.BrokerRejected,
      "order_refused_by_broker", "return_code: 20 [2000] RC4123"),
     ({"return_code": 7, "return_msg": MESSAGE, "ord_no": ""}, kt.BrokerRejected,

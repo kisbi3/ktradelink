@@ -65,9 +65,12 @@ _KIWOOM_BODY_CODES: dict[int, BodyErrorDecision] = {
     8104: BodyErrorDecision(UnsupportedCapability, "broker_paper_route_unsupported"),
 }
 # Business refusals seen inside a generic code (Kiwoom-Plugin at 7dcf8218):
-# normalize.py L126, kw_surface.py and skillgen.py L245.
+# normalize.py L126, kw_surface.py and skillgen.py L245. 5006 and 4091 are not published:
+# the paper server's own sentences explained them on 2026-12-23 (ADR 0035).
 _KIWOOM_BUSINESS_CODES = {
     "4058": BodyErrorDecision(BrokerRejected, "broker_paper_market_closed"),
+    "5006": BodyErrorDecision(BrokerRejected, "broker_paper_account_not_for_orders"),
+    "4091": BodyErrorDecision(BrokerRejected, "broker_paper_account_ended"),
     "7006": _KIWOOM_BODY_CODES[8104],
     "9000": _KIWOOM_BODY_CODES[8104],
 }

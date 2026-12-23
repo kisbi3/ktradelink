@@ -86,8 +86,15 @@ without its code cannot be acted on. Known meanings:
 | Code | Reason |
 | --- | --- |
 | `RC4058` | `broker_paper_market_closed` |
+| `RC5006` | `broker_paper_account_not_for_orders` |
+| `RC4091` | `broker_paper_account_ended` |
 | `RC7006`, `RC9000` | `broker_paper_route_unsupported` |
 | other | `order_refused_by_broker` |
+
+`RC5006` and `RC4091` are in no Kiwoom document found. The paper server's own sentences explained them on
+2026-12-23: a paper account only for the short-selling course (`모의투자 개인공매도이수전용 계좌입니다`), and paper
+trading that has ended and needs a new application (`모의투자 종료된 계좌입니다`). An account opened for US paper
+trading got the second answer to a KRX order.
 
 Two more rules of ADR 0017 are widened from the publisher's
 [wrapper handling](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/9234fda16a6631588e210a608cabf66186dc40ef/kiwoom/core/errors.py#L4-L38).
@@ -115,10 +122,12 @@ undocumented for this combination.
 
 ## Not established
 
-- No KRX order API has been called on any gateway. A paper test needs its own
-  authorization after the merge.
+- No KRX order has been accepted on any gateway. On 2026-12-23 three one-share limit buys on the paper
+  server were refused because of the type of paper account. Each answered HTTP 200 with
+  `return_code` 20 and no number, as the rules above expect, and the next reads showed no open order and no
+  holding. Accepting, amending, cancelling and filling a KRX order are still tested with mocked HTTPS only.
 - Whether a refused order can still answer HTTP 200 with a number, what an order
-  timeout looks like, and which codes a refusal uses are unknown.
+  timeout looks like, and the other refusal codes are unknown.
 - Whether one ka10076 row is one execution or an order total, and which period it
   covers, is undocumented.
 - Live orders, NXT and SOR routing, conditional order types, credit orders and

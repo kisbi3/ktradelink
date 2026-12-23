@@ -56,8 +56,8 @@ Kiwoom's three paper listings (12,779 codes, read twice, last at 23:34 KST) agai
 - **Names:** of 12,765 pairs, 8,488 have equal English names and 4,270 have one that Kiwoom or Meritz cut short. The other seven
   are RH (equal, but too short for the check), FFM (abbreviated), and DIVZ, IDVZ, NIVF, SEPQ and SRV, whose names differ.
   They look like renamed securities. For DIVZ and SEPQ, Meritz has the name in the US directory.
-- **Daily bars of the 80 converted codes:** 79 were equal at both brokers on every closed day compared, about 15 each. The
-  request for `AKOa` was refused by the SDK's own pace, so that pair was not compared. DIVZ was equal too.
+- **Daily bars of the 80 converted codes:** all were equal at both brokers on every closed day compared, about 15 each.
+  `AKOa` was compared on 2026-12-23, the others the day before. DIVZ was equal too.
 - **SEPQ should not be mixed.** Kiwoom returned 15 days and Meritz one, and the shared day differed.
 - **The 14 codes only at Kiwoom are absent from the US directory:** ADSEW, BOLD, CHMI, CHMI-A, CHMI-B, CRIS, GLCR,
   HBIT, LAWR, LRE, MKTX, PCHI, TUG and XPON. Kiwoom still listed them. XPON has the company name of ENGY.
