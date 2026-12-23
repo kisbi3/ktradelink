@@ -25,6 +25,7 @@ from typing import Never
 from urllib.parse import urlencode, urlsplit
 
 from ktradelink._account import AccountPlan, plan_account
+from ktradelink._bars import BarPlan, plan_bars
 from ktradelink._credential_runtime import (
     BearerLease,
     CredentialError,
@@ -51,7 +52,6 @@ from ktradelink._error_codes import (
 from ktradelink._http_body import BodyTooLarge, read_bounded_body
 from ktradelink._markets import MarketPlan, plan_markets
 from ktradelink._meritz_daily import ExtendedDailyPlan, plan_extended_daily
-from ktradelink._minute import MinutePlan, plan_minutes
 from ktradelink._order import OrderPlan, plan_order
 from ktradelink._order_book_plan import OrderBookRequestPlan, plan_order_book_request
 from ktradelink._pacing import SharedRequestBudget, WritePacer
@@ -72,10 +72,10 @@ from ktradelink._wire_json import parse_wire_json
 from ktradelink.errors import DeliveryState, RateLimitExceeded
 
 _QUOTE_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, RegularDailyPlan, MarketPlan, AccountPlan,
-                MinutePlan, OrderPlan, ExtendedDailyPlan, UsPlan)
+                BarPlan, OrderPlan, ExtendedDailyPlan, UsPlan)
 _QuotePlan = (
     QuoteRequestPlan | OrderBookRequestPlan | RegularDailyPlan | MarketPlan | AccountPlan
-    | MinutePlan | OrderPlan | ExtendedDailyPlan | UsPlan
+    | BarPlan | OrderPlan | ExtendedDailyPlan | UsPlan
 )
 MAX_RESPONSE_BYTES = 1_048_576  # Our own cap; NOT a publisher limit.
 
@@ -85,7 +85,7 @@ def _reject(kind: TransportFailure, delivery: DeliveryState = DeliveryState.NOT_
 
 
 _MERITZ_PLANS = (QuoteRequestPlan, OrderBookRequestPlan, ExtendedDailyPlan, AccountPlan, UsPlan,
-                 OrderPlan)
+                 OrderPlan, BarPlan)
 _SUPPORTED_CANDIDATES = frozenset(("kis", "kiwoom", "ls", "db", "toss", "meritz"))
 
 
@@ -251,10 +251,10 @@ class WireRequest:
                         self.source.symbol, venue=self.source.venue, day=self.source.day,
                         target=self.source.target,
                     )
-                elif type(self.source) is MinutePlan:
-                    canonical = plan_minutes(
-                        self.source.broker, self.source.environment, self.source.symbol,
-                        self.source.minutes, until_date=self.source.until_date,
+                elif type(self.source) is BarPlan:
+                    canonical = plan_bars(
+                        self.source.broker, self.source.environment, self.source.unit,
+                        self.source.symbol, self.source.size, until_date=self.source.until_date,
                         limit=self.source.limit,
                     )
                 elif type(self.source) is UsPlan:
@@ -262,7 +262,7 @@ class WireRequest:
                         self.source.broker, self.source.environment, self.source.quote_method,
                         self.source.symbol, self.source.venue, limit=self.source.limit,
                         since_ms=self.source.since_ms, until_ms=self.source.until_ms,
-                        minutes=self.source.minutes,
+                        size=self.source.size, until_date=self.source.until_date,
                     )
                 elif type(self.source) is OrderPlan:
                     canonical = plan_order(

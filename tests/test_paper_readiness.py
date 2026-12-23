@@ -25,7 +25,7 @@ _TICKER = "fetch_ticker"
 _BOOK = "fetch_order_book"
 _DAILY = "fetch_ohlcv"
 _ACCOUNT = {"fetch_balance": "kt00001", "fetch_positions": "kt00018"}
-_OTHER = {"fetch_minute_ohlcv", "load_markets", "fetch_open_orders", "fetch_fills",
+_OTHER = {"fetch_minute_ohlcv", "fetch_tick_ohlcv", "load_markets", "fetch_open_orders", "fetch_fills",
           "create_order", "amend_order", "cancel_order"}
 _DATES = {"since": "2026-01-02", "until": "2026-01-05", "adjustment": "adjusted"}
 

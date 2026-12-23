@@ -184,8 +184,8 @@ def test_a_window_without_midnight_sends_nothing(https):
     (lambda c: daily(c, adjustment="raw"), kt.UnsupportedCapability, "daily_route_not_enabled"),
     (lambda c: daily(c, until="20261215"), kt.InvalidParameter, "invalid_daily_interval_or_limit"),
     (lambda c: daily(c, limit=0), kt.InvalidParameter, "invalid_daily_interval_or_limit"),
-    (lambda c: c.fetch_minute_ohlcv("NVDA", venue="NASDAQ"), kt.UnsupportedCapability,
-     "venue_not_supported"),
+    (lambda c: c.fetch_minute_ohlcv("NVDA", 2, venue="NASDAQ"), kt.InvalidParameter,
+     "invalid_minute_options"),
 ])
 def test_invalid_requests_send_nothing(call, cls, reason, https):
     error = failure(call, client())

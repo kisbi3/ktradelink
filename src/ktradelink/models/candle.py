@@ -118,7 +118,7 @@ class MinuteCandle:
     """One minute-based bar exactly as reported. No gap is filled or removed.
 
     ``timestamp`` is the start of the bar as UTC milliseconds. Kiwoom labels
-    the start, as one observed paper read showed. Meritz labels the end, so
+    the start, as observed paper reads showed. Meritz labels the end, so
     ``minutes`` are taken off. ``adjustment`` is ``"unspecified"`` where the
     publisher does not say whether prices are adjusted. Bars outside the regular session can be
     included, minutes can be missing and the newest bar can be unfinished.
@@ -129,6 +129,31 @@ class MinuteCandle:
     broker: str
     minutes: int
     timestamp: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int | None
+    adjustment: str
+
+
+@dataclass(frozen=True, slots=True)
+class TickCandle:
+    """One bar of ``ticks`` trades exactly as reported, or one trade when it is 1.
+
+    ``time`` is the reported ``HH:MM:SS`` on the clock of the exchange, Seoul or New York.
+    ``timestamp`` is the same moment as UTC milliseconds. It is ``None`` at Meritz,
+    which sends a time without a date. Kiwoom labels a bar with its first
+    trade and gives US times in whole minutes. Several bars can have the same time. The list
+    is in trading order, oldest first. The newest bar can hold fewer trades.
+    """
+
+    symbol: str
+    venue: str
+    broker: str
+    ticks: int
+    timestamp: int | None
+    time: str
     open: Decimal
     high: Decimal
     low: Decimal

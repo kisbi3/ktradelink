@@ -210,15 +210,13 @@ def test_other_minute_options_send_nothing(options, monkeypatch):
     factory.assert_not_called()
 
 
-def test_krx_minute_bars_stay_closed(monkeypatch):
-    factory = serve(monkeypatch)
-    assert fails(client().fetch_minute_ohlcv, "005930").reason == "minute_route_not_enabled"
-    for broker, method, options in (("kiwoom", "fetch_minute_ohlcv", {"minutes": 1}),
-                                    ("meritz", "fetch_ticker", {"minutes": 1}),
-                                    ("meritz", "fetch_minute_ohlcv", {})):
+def test_only_bars_take_a_size_and_they_need_one():
+    for broker, method, options in (("meritz", "fetch_ticker", {"size": 1}),
+                                    ("kiwoom", "fetch_ticker", {"until_date": "2026-12-22"}),
+                                    ("kiwoom", "fetch_minute_ohlcv", {}),
+                                    ("meritz", "fetch_tick_ohlcv", {})):
         with pytest.raises(ValueError):
             plan_us(broker, "live", method, "KO", "NYSE", **options)
-    factory.assert_not_called()
 
 
 PLANS = {
@@ -226,7 +224,7 @@ PLANS = {
     "us_orders": lambda: plan_account("meritz", "live", "fetch_fills", venue="US"),
     "us_change": lambda: plan_account("meritz", "live", "fetch_open_orders", venue="US",
                                       target=("1234567", "KO", "NYSE")),
-    "minutes": lambda: plan_us("meritz", "live", "fetch_minute_ohlcv", "KO", "NYSE", minutes=5),
+    "minutes": lambda: plan_us("meritz", "live", "fetch_minute_ohlcv", "KO", "NYSE", size=5),
 }
 
 
