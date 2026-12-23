@@ -63,6 +63,7 @@ from ktradelink._meritz_daily import (
 from ktradelink._minute import MinutePlan, decode_minutes, plan_minutes
 from ktradelink._order import (
     MAX_AMOUNT,
+    ORDER_DAY,
     OrderLimits,
     OrderNotAccepted,
     OrderPlan,
@@ -1255,9 +1256,11 @@ class BrokerClient:
         self._ensure_token(plan, end)
         rows = [row for row in cast(tuple[OpenOrder, ...], self._fetch_quote(plan, end))
                 if row.order_id == order_id]
-        if len(rows) != 1 or rows[0].symbol != symbol or rows[0].remaining < 1 or rows[0].date is None:
+        day = rows[0].date if len(rows) == 1 else None
+        if (day is None or not ORDER_DAY.fullmatch(day) or rows[0].symbol != symbol
+                or not 0 < rows[0].remaining <= MAX_AMOUNT):
             raise InvalidParameter("order_not_in_open_list", stage="order")
-        return rows[0].remaining, rows[0].date
+        return rows[0].remaining, day
 
     def _send_order(self, method: str, action: str, symbol: object, quantity: object,
                     price: object, order_type: str | None, order_id: object,

@@ -412,6 +412,8 @@ def _venue(plan: UsPlan, root: dict) -> str:
             return ""
         if data["iscd"] != plan.symbol:
             raise ValueError("iscd: SymbolMismatch")
+        if _price(plan, data, "prpr") < 0:  # The symbol without a usable price is not understood.
+            raise ValueError("prpr: InvalidPrice")
         return plan.venue
     found = set()
     for row in _rows(root, "list"):

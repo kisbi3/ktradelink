@@ -31,7 +31,7 @@ assert US_EXCHANGES.keys() == US_VENUES
 MERITZ_ORDER_ID = re.compile("[1-9][0-9]{0,10}")
 _MERITZ_LEAVES = {"buy": "buy", "sell": "sell", "amend": "modify", "cancel": "cancel"}
 _MERITZ_VENDORS = {"NASDAQ": "0537", "NYSE": "0321", "AMEX": "0066"}
-_DAY = re.compile("20[0-9]{6}")
+ORDER_DAY = re.compile("20[0-9]{6}")
 _WARNING = re.compile("[1-9a-h]")
 
 
@@ -66,7 +66,8 @@ def order_id_known(broker: str, venue: str, order_id: object) -> bool:
 
 def whole_won(price: object) -> int | None:
     """A positive whole amount from ``int`` or ``Decimal``, else ``None``. Never round."""
-    if type(price) is Decimal and price.is_finite() and price == price.to_integral_value():
+    if (type(price) is Decimal and price.is_finite() and 0 < price <= MAX_AMOUNT
+            and price == price.to_integral_value()):  # In range first: 1E+999999 is a long int.
         price = int(price)
     return price if type(price) is int and 0 < price <= MAX_AMOUNT else None
 
@@ -188,7 +189,7 @@ def _plan_meritz_order(
         raise QuotePlanUnavailable("invalid order quantity")
     if (order_id is not None) if new else not order_id_known("meritz", venue, order_id):
         raise QuotePlanUnavailable("invalid order number")
-    if (day is not None) if new or domestic else type(day) is not str or not _DAY.fullmatch(day):
+    if (day is not None) if new or domestic else type(day) is not str or not ORDER_DAY.fullmatch(day):
         raise QuotePlanUnavailable("invalid order date")
     number = int(order_id) if order_id is not None else 0
     body: dict[str, object]

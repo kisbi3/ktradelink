@@ -75,7 +75,7 @@ _REASONS = (
     "order_access_not_enabled", "order_route_not_enabled",
     "live_orders_not_acknowledged", "live_orders_opt_in_without_live_orders",
     "order_refused_by_broker", "order_held_by_warning", "order_not_in_open_list",
-    "us_orders_are_limit_only", "meritz_orders_are_limit_only", "order_answer_contradictory", "order_result_unavailable",
+    "meritz_orders_are_limit_only", "order_answer_contradictory", "order_result_unavailable",
     "invalid_order_limit", "order_limits_without_orders", "order_quantity_above_limit",
     "order_value_above_limit", "order_value_limit_missing_for_currency", "order_limit_needs_share_count",
     "market_order_value_unknown",

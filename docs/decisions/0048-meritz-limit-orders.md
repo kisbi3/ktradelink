@@ -37,7 +37,10 @@ publisher's `open-api-mcp`.
 - **KRX changes.** A given share count is sent as a partial change, so nothing beyond it is touched. `cancel_order`
   without a count cancels the whole order.
 - **US changes** first read today's open US orders. The order must be listed once, with the caller's symbol. Its date and
-  remaining shares are sent. Otherwise nothing is written and the error is `order_not_in_open_list`.
+  remaining shares are sent, and both must be in the form an order takes. Otherwise nothing is written and the error is
+  `order_not_in_open_list`.
+- **`venue="US"`** accepts an exchange only if the answer repeats the symbol with a positive price. A name without a
+  usable price stops the call before the order.
 - `OpenOrder.date` is new and set only for US orders at Meritz.
 - The transport rebuilds each request and compares it before writing.
 

@@ -99,11 +99,28 @@ def test_a_us_change_takes_count_and_date_from_the_open_list(method, options, le
 
 @pytest.mark.parametrize("rows", [
     [], [{**OPEN, "oder_no": 5}], [OPEN, OPEN], [{**OPEN, "ovrs_stck_symb_iscd": "AAPL"}],
-    [{**OPEN, "ncnt_qty": 0}], [{**OPEN, "oder_date": ""}],
+    [{**OPEN, "ncnt_qty": 0}], [{**OPEN, "ncnt_qty": 10**12}], [{**OPEN, "oder_date": ""}],
+    [{**OPEN, "oder_date": "2026-12-22"}], [{**OPEN, "oder_date": "19991222"}],
 ])
-def test_a_us_change_of_an_unlisted_order_writes_nothing(rows, monkeypatch):
+@pytest.mark.parametrize("engine_type", [None, BrokerEngine, AsyncBrokerEngine])
+def test_a_us_change_of_an_unlisted_order_writes_nothing(rows, engine_type, monkeypatch):
     factory, _ = replies(monkeypatch, answer(rows, "5766"))
-    error = fails(client(**LIVE).cancel_order, NO, "KO", venue="US")
+    options = dict(credentials=credentials(), allow_network=True, accept_unverified=True,
+                   allow_account=True, **LIVE)
+
+    async def run():
+        async with AsyncBrokerEngine(environment="live") as engine:
+            engine.add_broker("meritz", **options)
+            await engine.cancel_order("meritz", NO, "KO", venue="US")
+
+    if engine_type is None:
+        error = fails(client(**LIVE).cancel_order, NO, "KO", venue="US")
+    elif engine_type is AsyncBrokerEngine:
+        error = fails(lambda: asyncio.run(run()))
+    else:
+        with BrokerEngine(environment="live") as engine:
+            engine.add_broker("meritz", **options)
+            error = fails(engine.cancel_order, "meritz", NO, "KO", venue="US")
     assert (type(error), error.reason, error.stage, error.delivery) == (
         kt.InvalidParameter, "order_not_in_open_list", "order", kt.DeliveryState.NOT_SENT)
     assert diagnose(error).code == "order_not_in_open_list"
@@ -200,6 +217,8 @@ def test_orders_need_all_three_opt_ins(monkeypatch):
     ("create_order", ("005930", "buy", None), BUY, "explicit_share_count_required"),
     ("create_order", ("KO", "buy", Decimal("0.5")), {**BUY, "venue": "US"}, "explicit_share_count_required"),
     ("create_order", ("005930", "buy", 1), {"order_type": "limit", "price": 0}, "positive_whole_won_price_required"),
+    ("create_order", ("005930", "buy", 1), {"order_type": "limit", "price": Decimal("1E+999999999999")},
+     "positive_whole_won_price_required"),
     ("create_order", ("KO", "buy", 1), {"order_type": "limit", "price": 1.5, "venue": "US"},
      "positive_dollar_price_required"),
     ("amend_order", (NO, "005930"), {"price": 1}, "explicit_share_count_required"),

@@ -109,6 +109,8 @@ def test_meritz_asks_each_exchange_in_turn(misses, code, venue, monkeypatch):
     ([BLANK] * 3, "us_symbol_not_found"),
     ([answer({**DATA, "iscd": "AMD"})], "quote_rejected_by_decoder"),
     ([answer({**DATA, "iscd": ""})], "quote_rejected_by_decoder"),  # a price without a name
+    *(([answer({**DATA, "prpr": bad})], "quote_rejected_by_decoder")  # a name without a usable price
+      for bad in ("", "0.0000", "-2", "garbage", None, True)),
     ([answer([])], "quote_rejected_by_decoder"),
     ([{"rsp_cd": "9999", "rsp_msg": "x"}], "quote_status_not_success"),
 ])
