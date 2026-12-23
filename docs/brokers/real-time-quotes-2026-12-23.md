@@ -14,8 +14,12 @@ server and Meritz's live server. No account or order feed was used. Keys, tokens
 | 17:43 | `fa5ac9b4eedd40056b34f93908a6a8b0b8d74249` | `broker.stream()` at Kiwoom with six KRX symbols, then US |
 | 17:49 | `0490e6cceb3b02bdbea83ddfa62bfd2d4c8bb6c9` | `broker.stream()` at both brokers with the asyncio connection |
 | 18:16 | `601e034ac4980cdb1fa7b570c27811aac60cd611` | The same after the fixes of the independent review |
+| 19:21 | `e4690d4da1211a02024f621ea27b1f3f8c599943` | The same after the second review |
+| 19:39 | `8f6a7380bed04cc39192d8d9700c3976fdb9cf15` | The same after the third review |
+| 20:04 | `08bea3d3dbc705b5231a8516a67514f23e99e6ef` | US only after the fourth review, both cut once on purpose |
+| 20:20 | `91e53a6e727b4c2ef3ee3f47b276127970fc34df` | The same after the fifth review |
 
-KRX was in its after-market and New York was closed, except for the Korean daytime session.
+KRX was in its after-market until 20:00. New York was before its regular session.
 
 ## Kiwoom
 
@@ -43,6 +47,8 @@ KRX was in its after-market and New York was closed, except for the Korean dayti
 | 17:43 | HTTP 429 in the symbol checks | worked | not run | not run |
 | 17:49 | worked, reconnected | worked | worked, reconnected | worked |
 | 18:16 | worked, reconnected | worked | worked, reconnected | worked |
+| 19:21, 19:39 | worked, reconnected | worked | worked, reconnected | worked |
+| 20:04, 20:20 | not run | worked, reconnected | not run | worked, reconnected |
 
 - Each fault was fixed before the next run. In the KRX streams the script aborted the connection once. A `StreamGap` came, and Kiwoom's
   data continued after it.
@@ -50,8 +56,8 @@ KRX was in its after-market and New York was closed, except for the Korean dayti
   Another 8 US books at Kiwoom had ten bids and eight asks. No message was unreadable in either run.
 - US trades and books at Meritz arrived 0.6 to 1.9 seconds after their own time. Kiwoom's US times are whole minutes, so nothing
   can be said there.
-- **Kiwoom's `BRKb` (BRK.B) subscription works.** It sent nothing in the first two runs of 20 and 15 seconds, and 8 books at 18:16. No
-  trade of it has been seen yet.
+- **Kiwoom's `BRKb` (BRK.B) subscription works.** It sent nothing in the first two runs of 20 and 15 seconds, and 8 books at 18:16. At 20:04
+  one trade of it came from each broker.
 
 ## Side of a Meritz trade
 

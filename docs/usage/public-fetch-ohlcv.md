@@ -1,7 +1,7 @@
 # Bounded daily candles with fetch_ohlcv
 
-Kiwoom REST is the only `documented_candidate` for regular-session bars. Meritz live offers
-bars with `session="extended"`, described [below](#meritz-extended-bars). The live and
+Kiwoom REST is the only `documented_candidate` for regular-session bars. Kiwoom and Meritz live offer
+bars with later trades with the same call, `session="extended"`, described [below](#extended-bars). The live and
 paper settings select distinct hosts. On paper, [one closed bar](../brokers/kiwoom-paper-reads-2026-12-22.md)
 matched the broker's KRX chart. The live host has only been tested with mocked
 HTTPS. Build the [native extension](rust-core-foundation.md) at contract 7
@@ -92,21 +92,19 @@ All bounds below are Seoul midnights. In each example `until` is exclusive.
 | Thu 2026-07-16 | Tue 2026-07-21 | None | Jul 16 and Jul 20. Jul 17 is a holiday in 2026. |
 | Fri 2026-10-30 | Mon 2026-11-02 | None | Only Oct 30. The adjustment base remains Nov 1. |
 
-## Meritz extended bars
+## Extended bars
 
-`fetch_ohlcv("005930", since=..., until=..., adjustment="adjusted", session="extended")` on a
-Meritz live client returns KRX bars that include trades after the regular session. In
-[one comparison](../brokers/meritz-reads-2026-12-22.md#wider-live-quotes), prices of earlier days
-equaled the regular session and only the current day's `low` and `close` differed. Volume was
-larger on most days. The default `session="regular"` raises `UnsupportedCapability`,
-so the two never mix silently. The interval, closure, `limit` and coverage rules above apply,
-with these differences:
+`fetch_ohlcv("005930", since=..., until=..., adjustment="adjusted", session="extended")` returns KRX
+bars that include trades after the regular session. The call is the same at Kiwoom and Meritz, and
+[almost every compared bar](../brokers/daily-sessions-2026-12-23.md) was equal. At Meritz the default
+`session="regular"` raises `UnsupportedCapability`, so the two never mix silently. The interval,
+closure, `limit` and coverage rules above apply, with these differences at Meritz:
 
 - One call spans at most one year. A longer range raises `InvalidParameter`.
-- Meritz names no symbol in the response, so the SDK cannot check it.
+- The response names no symbol, so the SDK cannot check it.
 - `limit` caps the result only. The request always covers the whole interval.
 
-See [ADR 0038](../decisions/0038-meritz-daily-and-account-reads.md).
+See [ADR 0052](../decisions/0052-one-extended-daily-bar.md).
 
 ## Reading page errors
 

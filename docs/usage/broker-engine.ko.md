@@ -122,10 +122,10 @@ def read_both(kiwoom_credentials, kis_credentials, kis_zone):
   명시합니다. 호가의 종목과 시장 필드는 요청에 근거할 수 있습니다.
 - [키움 일봉](public-fetch-ohlcv.md)은 `fetch_ohlcv("kiwoom", symbol, since=...,
   until=..., adjustment="adjusted")`로 요청합니다. 양쪽 경계는 UTC 밀리초입니다.
+  `session="extended"`를 더하면 정규장 뒤의 거래까지 포함한 일봉이고, 메리츠에서도 같은 코드로 됩니다.
 - [키움 모의 잔고](guide.ko.md#12-모의-계좌-잔고)는 `fetch_balance("kiwoom")`와
   `fetch_positions("kiwoom")`로 읽습니다. `add_broker`에 `allow_account=True`가 필요합니다.
-- [메리츠 일봉과 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)도 같은 메서드로 읽습니다.
-  일봉에는 `session="extended"`를 직접 넣습니다.
+- [메리츠 실전 잔고](guide.ko.md#16-메리츠-일봉과-실전-잔고)도 같은 메서드로 읽습니다.
 - [키움 모의 주문](guide.ko.md#14-모의-주문)은 `create_order`, `amend_order`, `cancel_order`로
   보내고 `fetch_open_orders`, `fetch_fills`로 확인합니다. `allow_orders=True`도 필요합니다.
 - [키움과 메리츠의 분봉과 틱봉](guide.ko.md#13-분봉과-종목-목록)은 `fetch_minute_ohlcv("kiwoom", symbol, 5)`와
