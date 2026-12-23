@@ -4,6 +4,7 @@ import asyncio
 import gc
 import json
 import shutil
+import socket
 import ssl
 import subprocess
 import threading
@@ -1008,10 +1009,14 @@ def certificate(tmp_path_factory):
 
 
 @pytest.fixture
-def local(certificate):
+def local(certificate, monkeypatch):
     pytest.importorskip("websockets")
     from websockets.sync.server import serve
     servers = []
+    # The server listens at 127.0.0.1. Windows lists ::1 first and takes two seconds to be refused there.
+    look_up = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *args, **options: look_up(
+        "127.0.0.1" if host == "localhost" else host, *args, **options))
 
     def start(handler, **options):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
