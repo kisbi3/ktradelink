@@ -38,6 +38,7 @@ problems before a key exists. **Nothing here has met one of their servers.**
 | Toss | `expired-token`, `invalid-token`, `token-revoked`, `rate-limit-exceeded`, `stock-not-found` | By name |
 
   HTTP 429 stays a rate limit and HTTP 403 a denied access, whatever general request code comes with them.
+  A code that rejects the token still drops it under HTTP 429, so the caller's next call gets a new one.
   LS publishes no code for a throttle or a rejected token, so its codes are shown and never interpreted. HTTP 401 on a
   quote always drops the token. **Nothing is retried.**
 - **Web page.** An HTTP 200 answer that starts with `<` is `broker_answered_with_web_page` at every broker. The exception is an

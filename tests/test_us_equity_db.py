@@ -187,7 +187,6 @@ def test_published_pace():
 
 @pytest.mark.parametrize("status,code,cls,reason", [
     (429, "IGW40013", kt.RateLimitExceeded, "http_rate_limited"),
-    (429, "IGW00123", kt.RateLimitExceeded, "http_rate_limited"),
     (429, "IGW00201", kt.RateLimitExceeded, "broker_rate_limit_exceeded"),
     (403, "IGW40013", kt.PermissionDenied, "http_forbidden"),
     (403, "IGW40342", kt.PermissionDenied, "broker_permission_denied"),
@@ -203,6 +202,24 @@ def test_a_terminal_answer_ends_the_search_and_is_not_kept(status, code, cls, re
     assert (type(error), error.reason, https.call_count) == (cls, reason, 2)
     assert session.fetch_ticker("NVDA", venue="US").venue == "NASDAQ"  # Asked again from the start.
     assert https.call_count == 4
+
+
+@pytest.mark.parametrize("raw", [b'{"rsp_cd":"3053"', b'{"rsp_cd":"3053","rsp_cd":"3053"}',
+                                 b'{"rsp_cd":"1887","x":NaN}', b""])
+def test_a_malformed_refusal_is_not_an_unknown_symbol(raw, https):
+    error = failure(client(https, connection(200, raw)).fetch_ticker, "NVDA", venue="US")
+    assert (type(error), error.reason, https.call_count) == (
+        kt.ResponseSchemaError, "quote_response_not_a_json_object", 2)
+
+
+def test_a_token_rejected_with_a_throttle_ends_the_search_and_is_replaced(https):
+    bad = connection(429, body({"rsp_cd": "IGW00123", "rsp_msg": "x"}))
+    fresh = connection(data=body(DB_TOKEN | {"access_token": "SYNTHETIC-NEXT-TOKEN"}))
+    session = client(https, bad, fresh, answer(QUOTE), answer(QUOTE))
+    assert failure(session.fetch_ticker, "NVDA", venue="US").reason == "http_rate_limited"
+    assert https.call_count == 2
+    assert session.fetch_ticker("NVDA", venue="US").venue == "NASDAQ"
+    assert https.call_count == 5
 
 
 def test_an_unknown_symbol_at_a_named_exchange_is_a_refusal(https):

@@ -195,9 +195,10 @@ def test_only_the_published_key_letters_are_known(key, known, monkeypatch):
 
 
 @pytest.mark.parametrize("bad,reason", [
-    (lambda: connection(429, body({"rt_cd": "1", "msg_cd": "EGW00123"})), "http_rate_limited"),
+    (lambda: connection(429, body({"rt_cd": "1", "msg_cd": "OTHER"})), "http_rate_limited"),
     (lambda: connection(403, b""), "http_forbidden"),
     (lambda: connection(200, b"<html>busy</html>"), "broker_answered_with_web_page"),
+    (lambda: connection(200, b'{"rt_cd":"0","output":'), "quote_response_not_a_json_object"),
 ])
 def test_a_terminal_answer_ends_the_search_and_is_not_kept(bad, reason, monkeypatch):
     hit = listed("NAS")

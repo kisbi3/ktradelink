@@ -1459,7 +1459,9 @@ class BrokerClient:
             if type(plan) is OrderPlan and names_an_order(text):
                 raise ResponseSchemaError("order_answer_contradictory", delivery=received,
                                           stage="quote")
+            # Only a refusal was parsed. A malformed body keeps its schema error.
             if (type(plan) is UsPlan and plan.quote_method == FIND_VENUE
+                    and status_result.error_cls is BrokerRejected
                     and unknown_symbol(self._broker, parse_wire_json(text))):
                 return cast(_Result, "")
             raise status_result.error_cls(

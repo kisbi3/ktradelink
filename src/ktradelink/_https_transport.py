@@ -585,25 +585,29 @@ def _meritz_failure(response: http.client.HTTPResponse) -> tuple[TransportFailur
 
 
 def _gateway_failure(response: http.client.HTTPResponse, request: WireRequest,
-                     failure: TransportFailure) -> tuple[TransportFailure, str | None]:
-    """Refine an HTTP error by the broker's own code. Unknown codes keep the status class."""
+                     failure: TransportFailure) -> tuple[TransportFailure, str | None, bool]:
+    """Refine an HTTP error by the broker's own code. Unknown codes keep the status class.
+
+    The last value says that the code rejects the token, whatever class the error keeps.
+    """
     broker = request.source.broker
     try:
         root = parse_wire_json(read_bounded_body(response, MAX_RESPONSE_BYTES).decode("utf-8"))
         detail, decision = refusal_detail(broker, root), http_refusal(broker, root)
     except Exception:
-        return failure, None
+        return failure, None, False
+    rejected = decision is not None and decision.drop_token and request.purpose != "token"
     # A throttle or a denied access stays one, whatever general code comes with it.
     if decision is not None and (
             failure is TransportFailure.RATE_LIMITED and decision.error_cls is not RateLimitExceeded
             or failure is TransportFailure.FORBIDDEN
             and decision.reason == TransportFailure.REFUSED.value):
-        return failure, detail
+        return failure, detail, rejected
     # An issuing route has no token to reject, and HTTP 401 on a quote always rejects it.
     if decision is None or (decision.drop_token if request.purpose == "token"
                             else failure.rejects_token and not decision.drop_token):
-        return failure, detail
-    return TransportFailure(decision.reason), detail
+        return failure, detail, rejected
+    return TransportFailure(decision.reason), detail, rejected
 
 
 def _redactions(request: WireRequest) -> tuple[str, ...]:
@@ -1113,8 +1117,9 @@ class HttpsTransport:
                         elif (failure is not None and response_status >= 400
                               and self._paper_status is None
                               and request.source.broker in ("kis", "ls", "db", "toss")):
-                            failure, detail = _gateway_failure(response, request, failure)
-                            observer.received(request, failure)
+                            failure, detail, rejected = _gateway_failure(response, request, failure)
+                            observer.received(request, TransportFailure.TOKEN_REJECTED if rejected
+                                              else failure)
 
                 if failure is None:
                     try:

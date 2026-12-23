@@ -162,19 +162,36 @@ def test_a_refused_token_request_names_its_cause(broker, status, data, cls, reas
     ("kis", 500, {"rt_cd": "1", "msg_cd": "EGW00123"}, kt.AuthenticationError, "broker_token_expired", True),
     ("ls", 500, db("IGW00201"), kt.BrokerUnavailable, "http_server_error", False),
     ("db", 500, None, kt.BrokerUnavailable, "http_server_error", False),
+    # A throttle keeps its class. Only a code that rejects the token drops it.
+    ("db", 429, db("IGW00121"), kt.RateLimitExceeded, "http_rate_limited", True),
+    ("db", 429, db("IGW00122"), kt.RateLimitExceeded, "http_rate_limited", True),
+    ("db", 429, db("IGW00123"), kt.RateLimitExceeded, "http_rate_limited", True),
+    ("db", 429, db("IGW00201"), kt.RateLimitExceeded, "broker_rate_limit_exceeded", False),
+    ("db", 429, db("IGW40013"), kt.RateLimitExceeded, "http_rate_limited", False),
+    ("db", 429, None, kt.RateLimitExceeded, "http_rate_limited", False),
+    ("db", 403, db("IGW40013"), kt.PermissionDenied, "http_forbidden", False),
+    ("kis", 429, {"rt_cd": "1", "msg_cd": "EGW00123"}, kt.RateLimitExceeded, "http_rate_limited", True),
+    ("kis", 429, {"rt_cd": "1", "msg_cd": "EGW00201"}, kt.RateLimitExceeded,
+     "broker_rate_limit_exceeded", False),
+    ("kis", 429, None, kt.RateLimitExceeded, "http_rate_limited", False),
+    ("toss", 429, toss("expired-token"), kt.RateLimitExceeded, "http_rate_limited", True),
+    ("ls", 429, db("IGW00123"), kt.RateLimitExceeded, "http_rate_limited", False),
 ])
 def test_a_refused_quote_uses_the_brokers_own_code(
         broker, status, data, cls, reason, renewed, monkeypatch):
     make, token, quote = BROKERS[broker]
     bad = connection(status, PAGE if data is None else body(data))
-    after = [connection(data=token())] if renewed else []
-    factory = serve(monkeypatch, connection(data=token()), bad, *after, connection(data=quote()))
+    fresh = body(json.loads(token()) | {"access_token": "SYNTHETIC-NEXT-TOKEN"})
+    after = [connection(data=fresh)] if renewed else []
+    factory = serve(monkeypatch, connection(data=token()), bad, *after, last := connection(data=quote()))
     session = make()
     error = fails(session)
     assert (type(error), error.reason, error.stage) == (cls, reason, "quote")
     assert factory.call_count == 2  # Never repeated by itself.
     session.fetch_ticker("005930")
     assert factory.call_count == 3 + renewed
+    headers = {k.lower(): v for k, v in dict(last.request.call_args.kwargs["headers"]).items()}
+    assert ("SYNTHETIC-NEXT-TOKEN" in headers["authorization"]) is renewed
 
 
 @pytest.mark.parametrize("code,reason", [

@@ -133,6 +133,40 @@ def test_an_incomplete_lookup_never_leads_to_an_order(action, header, cls, reaso
     assert send(session, action, "US").venue == "NASDAQ"  # Asked again, so nothing was kept.
 
 
+BROKEN = [b'{"return_code":0,"list":', b"", b"[]", b"\xff", b'{"return_code":0,"return_code":0,"list":[]}',
+          b'{"return_code":0,"list":[{"stk_cd":"NVDA","stex_tp":"ND","x":NaN}]}',
+          b'{"return_code":1,"list":SECRET-BODY']
+
+
+@pytest.mark.parametrize("engine_type", [BrokerEngine, AsyncBrokerEngine])
+@pytest.mark.parametrize("raw", BROKEN)
+@pytest.mark.parametrize("action", ORDERS)
+def test_a_malformed_lookup_is_a_typed_error_before_any_order(action, raw, engine_type, https):
+    page = reply({}, "usa10098")
+    page.getresponse.return_value.read.return_value = raw
+    https.side_effect = [token(), page, order := reply(ACCEPTED, ORDERS[action][3])]
+    method, args, kwargs, *_ = ORDERS[action]
+    options = {"credentials": kt.Credentials(KEY, SECRET), "allow_network": True,
+               "accept_unverified": True, "allow_account": True, "allow_orders": True}
+
+    async def run():
+        async with AsyncBrokerEngine(environment="paper") as engine:
+            engine.add_broker("kiwoom", **options)
+            await getattr(engine, method)("kiwoom", *args, **kwargs, venue="US")
+
+    if engine_type is AsyncBrokerEngine:
+        error = failure(lambda: asyncio.run(run()))
+    else:
+        with BrokerEngine(environment="paper") as engine:
+            engine.add_broker("kiwoom", **options)
+            error = failure(getattr(engine, method), "kiwoom", *args, **kwargs, venue="US")
+    assert (type(error), error.stage, error.delivery) == (
+        kt.ResponseSchemaError, "order", kt.DeliveryState.NOT_SENT)
+    assert error.__cause__ is None and "SECRET-BODY" not in repr(error) + str(error)
+    assert https.call_count == 2
+    order.request.assert_not_called()
+
+
 def test_a_long_series_symbol_that_is_not_listed_sends_no_order(https):
     options = {"credentials": kt.Credentials(KEY, SECRET), "allow_network": True,
                "accept_unverified": True, "allow_account": True, "allow_orders": True}
