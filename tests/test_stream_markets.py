@@ -105,6 +105,19 @@ def test_meritz_trades_of_each_market(venue, more, market, monkeypatch):
         assert fails(events.read, 2).detail == "shrn_iscd: UnexpectedSymbol"
 
 
+@pytest.mark.parametrize("venue,code,ok", [
+    ("KRX", "1", True), ("KRX", "2", False), ("NXT", "2", True), ("NXT", "1", False),
+    ("KRX", "", True), ("NXT", "9", True)])
+def test_a_meritz_feed_of_one_market_refuses_a_trade_of_the_other(venue, code, ok, monkeypatch):
+    """Only the feed of both markets has the field. An unknown code there says nothing."""
+    Server(monkeypatch, [m_data(MARKETS[venue][1], {**M_TRADE, "exch_code": code})])
+    with stream("meritz", listing("meritz", venue), ("trades",)) as events:
+        if ok:
+            assert events.read(2).executed_on == venue
+        else:
+            assert fails(events.read, 2).detail == "exch_code: VenueMismatch"
+
+
 @markets
 @pytest.mark.parametrize("broker", ["kiwoom", "meritz"])
 def test_the_client_checks_the_share_on_the_same_market(broker, venue, monkeypatch):

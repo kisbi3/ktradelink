@@ -389,6 +389,14 @@ def test_a_ping_is_returned_unchanged_even_when_nobody_reads(ping, monkeypatch):
     ("meritz", [m_answer("ohhts_stck_cntg", "EGW00202")], kt.BrokerRejected, "stream_refused_by_broker",
      "rsp_cd: EGW00202"),
     ("meritz", [m_answer("ohhts_stck_cntg", TOKEN)], kt.BrokerRejected, "stream_refused_by_broker", None),
+    # The shape of a real refusal: no header at all. Published examples allow null, too.
+    ("meritz", [{"rsp_cd": "WSC00106", "rsp_msg": "x"}], kt.BrokerRejected, "stream_refused_by_broker", "rsp_cd: WSC00106"),
+    ("meritz", [{"header": None, "body": None, "rsp_cd": "WSC00110", "rsp_msg": TOKEN}],
+     kt.RateLimitExceeded, "stream_session_limit", "rsp_cd: WSC00110"),
+    ("meritz", [{"rsp_cd": TOKEN}], kt.BrokerRejected, "stream_refused_by_broker", None),
+    ("meritz", [{"rsp_cd": None}], kt.BrokerRejected, "stream_refused_by_broker", None),
+    ("meritz", [{"rsp_cd": "00000", "rsp_msg": "x"}], kt.ResponseSchemaError, "stream_answer_unexpected", None),
+    ("meritz", [{"header": [], "rsp_cd": "WSC00106"}], kt.ResponseSchemaError, "stream_message_invalid", "header: InvalidEnvelope"),
     ("meritz", [m_answer("ohhts_stck_aspr")], kt.ResponseSchemaError, "stream_answer_unexpected", None),
 ])
 def test_a_refusal_is_raised_when_the_stream_is_opened(broker, script, cls, reason, detail, monkeypatch):

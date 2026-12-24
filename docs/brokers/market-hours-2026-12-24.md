@@ -11,6 +11,7 @@ open. No account was read and no order sent. Prices are not recorded.
 | 09:39:05 to 09:40:04 | `broker.stream()` for NXT, 40 seconds, 5 shares |
 | 09:40:04 to 09:41:45 | Trade lists, five-minute bars and single-trade bars of each market |
 | 09:43:15 to 09:43:36 | Two shares without NXT trades that day |
+| 11:17:20 to 11:18:00, 11:21:08 to 11:21:44 | Search for a real-time book of NXT at Meritz, at `73b5372e027b158a49b8592a0e18f16ad9470e6c` |
 
 ## Real-time trades and books
 
@@ -80,3 +81,19 @@ Each broker was read in turn, so Kiwoom's lists are about 35 seconds newer. The 
 - 069500 is not on NXT. 035720 had bars there at Meritz and no trade that day, so its price is probably that of an earlier day. The dates were not checked.
 - **So a price from Meritz does not show that a share trades on NXT today.** A stream of such a share would open there and stay silent.
 - One read of 069500 at Kiwoom lost its answer (`response_headers_unavailable`) and worked two minutes later.
+
+## Search for a real-time book of NXT at Meritz
+
+The [specification](https://openapi.imeritz.com/api-spec/download/json) generated on 2026-12-24 11:14:26 has 14 real-time channels. Order books of Korean shares are
+`ohhts_stck_aspr` (KRX) and `ohhts_ovtp_aspr` (after-hours single price) only. The maintainer asked to try likely variations. A local script sent them one at a time for 247540.
+
+| Registration | Answer |
+| --- | --- |
+| `ohhts_stck_aspr`, as documented | `00000`, then books. 20 of 20 levels equal to the KRX book, 0 to the NXT book |
+| `ohhts_nxt_aspr` and `ohhts_unt_aspr`, named like the trade feeds | refused with `WSC00106`, `허용 되지 않는 tr_cd 입니다.` |
+| `ohhts_stck_aspr` for `247540_NX` and `247540_AL` | `00000`, and no book within about five seconds |
+| `ohhts_stck_aspr` with the extra field `mrkt_div_code` `NJ` or `TJ` | no answer, the server closed the connection with 1000 |
+
+- The publisher explains `WSC00106` as [a subscription that is not open on that server](https://github.com/meritz-securities/open-api/blob/a93c6409db73ea97ad15f7b7186f36c9f32ecd89/docs/errors.md).
+- **The refusal had only `rsp_cd` and `rsp_msg`**, without the `header` of other answers.
+- A success code does not show that a feed exists. Meritz also confirms shares that do not exist.

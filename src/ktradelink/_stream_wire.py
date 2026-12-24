@@ -270,11 +270,16 @@ def _kiwoom_market(venue: str, mark: str | None) -> str | None:
 
 
 def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | Quotes:
-    head = _dict(root, "header")
+    # A refused subscription was answered with a code and a message only, without a header (ADR 0055).
+    bare = root.get("header") is None and "rsp_cd" in root
+    head = root if bare else _dict(root, "header")
     if "rsp_cd" in head:
         code = head["rsp_cd"]
-        return Answer(head.get("tr_cd"), type(code) is str and code in ("00000", "0000"),
-                      shown_detail(f"rsp_cd: {code}"), head.get("tr_type"), head.get("tr_key"))
+        accepted = type(code) is str and code in ("00000", "0000")
+        detail = shown_detail(f"rsp_cd: {code}")
+        # A bare success names nothing, so it confirms nothing.
+        return Answer(None, accepted, detail) if bare else Answer(
+            head.get("tr_cd"), accepted, detail, head.get("tr_type"), head.get("tr_key"))
     topic = _find(plan, head.get("tr_cd"), head.get("tr_key"))
     event = _meritz(topic, _dict(root, "body"), now)
     return () if event is None else ((topic, event),)
@@ -291,9 +296,12 @@ def _meritz(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook | Non
         # Every other code announces an expected price, not a trade.
         if _need_text(row, "hour_cls_code") != "0":
             return None
-        market: str | None = topic.venue
-        if market == "BROKER_COMPOSITE":  # An unknown code is no error, but no market either.
-            market = _MERITZ_MARKS.get(_text(row, "exch_code") or "")
+        # An unknown code is no error, but no market either. Only the feed of both markets has the field.
+        market: str | None = _MERITZ_MARKS.get(_text(row, "exch_code") or "")
+        if topic.venue != "BROKER_COMPOSITE":
+            if market not in (None, topic.venue):
+                raise ValueError("exch_code: VenueMismatch")
+            market = topic.venue
         code = _mark(row, "cntg_cls_code")
         return StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
                            _total(row, "acml_vol", _meritz_whole), _MERITZ_SIDES.get(code), code,
