@@ -3,7 +3,7 @@
 These files record publisher documentation and examples. The
 [usage guide](../usage/README.md) lists experimental client methods.
 Gateway evidence is limited to the dated Kiwoom and Meritz read records
-listed first. The only verified orders are one-share KRX and US ones on Kiwoom's paper server.
+listed first. The only verified orders are of one share: KRX and US on Kiwoom's paper server, and US at Meritz.
 
 - [Kiwoom paper reads, 2026-12-22, and KRX orders, 2026-12-23](kiwoom-paper-reads-2026-12-22.md)
 - [Kiwoom US quotes, account reads and orders on the paper server, 2026-12-22](kiwoom-us-reads-2026-12-22.md)
@@ -15,6 +15,7 @@ listed first. The only verified orders are one-share KRX and US ones on Kiwoom's
 - [Trade lists, and trades and bars by market, 2026-12-23](trade-lists-2026-12-23.md)
 - [Price and order book by market, 2026-12-23](quote-markets-2026-12-23.md)
 - [Real-time trades and order books at Kiwoom and Meritz, 2026-12-23](real-time-quotes-2026-12-23.md)
+- [Korean quotes of each market in market hours, 2026-12-24](market-hours-2026-12-24.md)
 - [First live orders at Meritz, 2026-12-24](meritz-orders-2026-12-24.md)
 - [Meritz token, ticker and HTTP 500 handling](meritz-ticker-2026-12-19.md)
 - [Meritz order book, daily bars, account reads and error codes](meritz-reads-2026-12-22.md)

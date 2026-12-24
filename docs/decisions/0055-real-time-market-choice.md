@@ -32,6 +32,5 @@ Proposed 2026-12-24 for [#17](https://github.com/kisbi3/ktradelink/issues/17). T
 
 ## Not established
 
-- No real server has been read with this choice. Open questions are whether Kiwoom repeats the suffix in `item`, which values `9081` and
-  `exch_code` have, and whether both brokers send the same trades. A message that does not fit ends the stream visibly.
-- Whether Meritz's undocumented side code means the same on NXT.
+- NXT alone. KRX and the combined feed [were read in market hours](../brokers/market-hours-2026-12-24.md) at both brokers.
+- Why Meritz sends fewer trades than Kiwoom.
