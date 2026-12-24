@@ -139,7 +139,17 @@ def covered(plan: StreamPlan, name: str, key: str | None) -> tuple[Topic, ...]:
 
 
 def is_ping(root: object) -> bool:
-    return type(root) is dict and root.get("trnm") == "PING"
+    """A failure stays one, whatever else the message claims to be."""
+    return type(root) is dict and root.get("trnm") == "PING" and not (
+        _failed(root, "rsp_cd") or _failed(root, "return_code"))
+
+
+def _failed(part: dict, field: str) -> bool:
+    """Whether this part of a message carries a code other than success."""
+    if part.get(field) is None:
+        return False
+    code = part[field]
+    return code not in (("00000", "0000") if field == "rsp_cd" else (0, "0")) or type(code) not in (int, str)
 
 
 def _dict(root: dict, field: str) -> dict:
@@ -270,6 +280,10 @@ def _kiwoom_market(venue: str, mark: str | None) -> str | None:
 
 
 def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | Quotes:
+    # A failure counts wherever it is, before anything is confirmed or passed on.
+    for part in (root, root.get("header"), root.get("body")):
+        if type(part) is dict and _failed(part, "rsp_cd"):
+            return Answer(None, False, shown_detail(f"rsp_cd: {part['rsp_cd']}"))
     # A refused subscription was answered with a code and a message only, without a header (ADR 0055).
     bare = root.get("header") is None and "rsp_cd" in root
     head = root if bare else _dict(root, "header")

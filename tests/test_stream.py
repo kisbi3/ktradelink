@@ -329,6 +329,20 @@ def test_an_unreadable_message_ends_the_stream_visibly(broker, message, detail, 
     assert len(server.links) == 1
 
 
+@pytest.mark.parametrize("code,cls,reason", [
+    ("WSC00106", kt.BrokerRejected, "stream_refused_by_broker"), ("WSC00110", kt.RateLimitExceeded, "stream_session_limit")])
+@pytest.mark.parametrize("message", [
+    {}, {"trnm": "PING"}, m_data("ohhts_stck_cntg", M_TRADE), {**m_answer("ohhts_stck_cntg"), "header": None}])
+def test_a_failure_code_of_meritz_ends_an_open_stream_without_its_data(message, code, cls, reason, monkeypatch):
+    good = m_data("ohhts_stck_cntg", M_TRADE)
+    server = Server(monkeypatch, [good, {**message, "rsp_cd": code}, good])
+    with stream("meritz") as events:
+        assert type(events.read(2)) is StreamTrade
+        error = fails(events.read, 2)
+        assert (type(error), error.reason, error.detail) == (cls, reason, f"rsp_cd: {code}")
+    assert len(server.links) == 1 and not any("PING" in text for text in server.links[0].sent)
+
+
 def test_a_book_out_of_order_is_refused(monkeypatch):
     Server(monkeypatch, [real("0D", {**k_book(), "42": "+101"})])
     with stream() as events:
@@ -396,7 +410,17 @@ def test_a_ping_is_returned_unchanged_even_when_nobody_reads(ping, monkeypatch):
     ("meritz", [{"rsp_cd": TOKEN}], kt.BrokerRejected, "stream_refused_by_broker", None),
     ("meritz", [{"rsp_cd": None}], kt.BrokerRejected, "stream_refused_by_broker", None),
     ("meritz", [{"rsp_cd": "00000", "rsp_msg": "x"}], kt.ResponseSchemaError, "stream_answer_unexpected", None),
-    ("meritz", [{"header": [], "rsp_cd": "WSC00106"}], kt.ResponseSchemaError, "stream_message_invalid", "header: InvalidEnvelope"),
+    ("meritz", [{"header": [], "rsp_cd": "WSC00106"}], kt.BrokerRejected, "stream_refused_by_broker", "rsp_cd: WSC00106"),
+    ("meritz", [{"header": [], "rsp_cd": "00000"}], kt.ResponseSchemaError, "stream_message_invalid", "header: InvalidEnvelope"),
+    # Next to a header that confirms, and in a message that calls itself a ping.
+    ("meritz", [{**m_answer("ohhts_stck_cntg"), "rsp_cd": "WSC00106"}], kt.BrokerRejected, "stream_refused_by_broker",
+     "rsp_cd: WSC00106"),
+    ("meritz", [{**m_answer("ohhts_stck_cntg"), "rsp_cd": "WSC00110"}], kt.RateLimitExceeded, "stream_session_limit",
+     "rsp_cd: WSC00110"),
+    ("meritz", [{**m_answer("ohhts_stck_cntg"), "body": {"rsp_cd": "WSC00106"}}], kt.BrokerRejected, "stream_refused_by_broker",
+     "rsp_cd: WSC00106"),
+    ("meritz", [{"trnm": "PING", "rsp_cd": "WSC00110"}], kt.RateLimitExceeded, "stream_session_limit", "rsp_cd: WSC00110"),
+    ("kiwoom", [{"trnm": "PING", "return_code": 1}], kt.BrokerRejected, "stream_refused_by_broker", "return_code: 1"),
     ("meritz", [m_answer("ohhts_stck_aspr")], kt.ResponseSchemaError, "stream_answer_unexpected", None),
 ])
 def test_a_refusal_is_raised_when_the_stream_is_opened(broker, script, cls, reason, detail, monkeypatch):

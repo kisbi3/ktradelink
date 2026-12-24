@@ -78,8 +78,8 @@ python -m pip install ktradelink
 python -c "import ktradelink, _ktradelink_native; print(ktradelink.__version__)"
 ```
 
-- **됩니다:** 64비트 Windows, macOS(Intel, Apple), Linux(glibc 2.17 이상, x86_64와 ARM64).
-- **안 됩니다:** Alpine 같은 musl Linux, Windows ARM용 Python, 32비트. `No matching distribution found`가 나오면 이런 환경이거나 Python이
+- **됩니다:** 일반 Python(CPython) 3.11 이상. Windows x86-64, macOS(Intel, Apple), Linux x86-64와 ARM64(glibc 2.17 이상).
+- **안 됩니다:** Alpine 같은 musl Linux, Windows ARM용 Python, 32비트, PyPy, free-threaded Python(`3.13t`). `No matching distribution found`가 나오면 이런 환경이거나 Python이
   3.11보다 낮은 것입니다. 아래처럼 소스에서 설치해 보세요. 이 환경들은 시험하지 않았습니다.
 - **시험 버전이라 사용법이 바뀔 수 있습니다.** 프로그램에 쓸 때는 `ktradelink==0.1.0a1`처럼 버전을 고정하고, 올리기 전에 [변경 기록](../../CHANGELOG.md)을 보세요.
 

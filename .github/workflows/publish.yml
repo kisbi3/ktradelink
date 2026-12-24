@@ -2,7 +2,7 @@ name: Publish
 
 # Uploads tested wheels to PyPI through trusted publishing. No token is stored.
 # Runs only by hand, from main, with the exact version typed in. The "pypi"
-# environment can also require a reviewer.
+# environment must require a reviewer and allow main only, or nothing is built.
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +23,9 @@ jobs:
     name: Check the version
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -40,6 +43,13 @@ jobs:
           if not wanted == project == module or ".dev" in wanted:
               raise SystemExit(f"typed {wanted!r}, pyproject {project!r}, module {module!r}")
           PY
+      - name: Require the protection of the pypi environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/pypi" > environment.json
+          gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies" > branches.json
+          python tools/check_publish_environment.py environment.json branches.json
 
   wheels:
     name: Wheels
@@ -63,7 +73,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          files=(dist/ktradelink-"$VERSION"-*.whl)
-          test "${#files[@]}" -eq 4
-          test "$(ls dist | wc -l)" -eq 4
+          for platform in manylinux2014_x86_64.manylinux_2_17_x86_64 manylinux2014_aarch64.manylinux_2_17_aarch64 \
+              win_amd64 macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64; do
+            test -f "dist/ktradelink-$VERSION-cp311-abi3-$platform.whl"
+          done
+          test "$(ls -A dist | wc -l)" -eq 4
       - uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e # v1.13.0

@@ -32,7 +32,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 
 표는 국내 주식 기준입니다. **미국 주식**은 6개사의 [현재가, 호가, 일봉](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#18-미국-주식-시세)과 키움, 메리츠의 [분봉, 체결 목록](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-분봉)을 구현했습니다. [키움 모의 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/kiwoom-us-reads-2026-12-22.md)와 [메리츠 실전 서버](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-us-reads-2026-12-22.md)에서 일부 종목을 확인했고, 한국투자, LS, DB, 토스는 아직 실제 서버에서 확인하지 않았습니다. 미국 주식의 [주문과 잔고](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#미국-모의-주문과-잔고)는 키움 모의투자용을 구현했고, 모의 서버에서 한 종목 1주로 매수, 정정, 취소, 매도를 확인했습니다. 메리츠는 [달러 잔고와 보유 종목](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-미국-잔고)을 읽고, [주문](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#메리츠-실전-주문)은 실제 계좌에서 [1주 지정가 주문 두 건과 취소](https://github.com/kisbi3/ktradelink/blob/main/docs/brokers/meritz-orders-2026-12-24.md)만 확인했습니다.
 
-키움과 메리츠의 [실시간 체결과 호가](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#19-실시간-체결과-호가)도 받습니다(국내, 미국). 국내 시세는 KRX, NXT, 통합 중에서 고를 수 있고, 메리츠에는 NXT와 통합의 실시간 호가가 없습니다. 자동 재연결은 가짜 서버로만 시험했습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
+키움과 메리츠의 [실시간 체결과 호가](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#19-실시간-체결과-호가)도 받습니다(국내, 미국). 국내 시세는 KRX, NXT, 통합 중에서 고를 수 있고, 메리츠에는 NXT와 통합의 실시간 호가가 없습니다. 실제 서버에서 연결을 일부러 끊었을 때 자동으로 다시 연결됐지만, 몇 시간씩 켜 두는 시험은 아직 하지 않았습니다. "아직"인 기능은 공식 자료와 가짜 응답으로만 시험했습니다.
 
 ### 목표
 
@@ -51,7 +51,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:  # 모의 계�
 python -m pip install ktradelink
 ```
 
-64비트 Windows, macOS, Linux(glibc)와 Python 3.11 이상에서 됩니다. Rust는 필요 없습니다.
+일반 Python(CPython) 3.11 이상에서 됩니다. Windows x86-64, macOS(Intel, Apple), Linux x86-64와 ARM64(glibc 2.17 이상)를 지원하고 Rust는 필요 없습니다.
 그 밖의 환경이나 개발용으로는 [소스에서 설치](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/guide.ko.md#소스에서-설치)하세요. 바뀐 점은 [변경 기록](https://github.com/kisbi3/ktradelink/blob/main/CHANGELOG.md)에 있습니다.
 
 키 없이 먼저 써 보려면 [시뮬레이터](https://github.com/kisbi3/ktradelink/blob/main/docs/usage/simulator.md)를 쓰세요. 외부로 아무것도 보내지 않습니다.
