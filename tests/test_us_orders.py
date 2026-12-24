@@ -17,7 +17,16 @@ from ktradelink.async_engine import AsyncBrokerEngine
 from ktradelink.diagnostics import diagnose
 from ktradelink.engine import BrokerEngine
 from ktradelink.models import Balance, Fill, OpenOrder, OrderReceipt, Position
-from tests.test_kiwoom_bundle import KEY, OK, SECRET, client, failure, reply, sent
+from tests.test_kiwoom_bundle import (
+    KEY,
+    OK,
+    SECRET,
+    client,
+    failure,
+    reply,
+    sent,
+    wait_in_big_steps,
+)
 from tests.test_kiwoom_bundle import https as https  # noqa: PLC0414
 from tests.test_public_fetch_ohlcv import token
 
@@ -188,9 +197,10 @@ def test_a_long_series_symbol_that_is_not_listed_sends_no_order(https):
     assert https.call_count == 4
 
 
-def test_waiting_for_the_order_slot_after_a_lookup_is_the_order_stage(https):
+def test_waiting_for_the_order_slot_after_a_lookup_is_the_order_stage(monkeypatch, https):
+    wait_in_big_steps(monkeypatch)
     https.side_effect = [token(), reply(ACCEPTED, "ust20000"), listed("AMD"), late := reply(ACCEPTED, "ust20001")]
-    session = client(rate_limit=True, deadline_ms=300)
+    session = client(rate_limit=True, deadline_ms=1_900)
     send(session, "buy")
     error = failure(session.create_order, "AMD", "sell", 1, **LIMIT, venue="US")
     assert (error.reason, error.stage, error.delivery) == (

@@ -5,6 +5,7 @@ import http.client
 import json
 import pickle
 import ssl
+import time
 from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import MagicMock, Mock
@@ -99,6 +100,19 @@ def sent(conn):
     headers = {k.lower(): v for k, v in dict(conn.request.call_args.kwargs["headers"]).items()}
     return (conn.request.call_args.args[:2], headers["api-id"],
             json.loads(conn.request.call_args.kwargs["body"]))
+
+
+def wait_in_big_steps(monkeypatch, by_path=True):
+    """Slots stay taken, one per path or one for all, and each short wait of the client counts as 100 ms.
+
+    So a deadline ends in the waiting, also on a slow machine, and not in a request before it.
+    """
+    passed = [0]
+    monkeypatch.setattr("ktradelink._pacing._policy", lambda *args: (args[2] + args[3] * by_path, 60_000))
+    for clock in ("_public_client.monotonic_ns", "_https_transport._elapsed_ns"):
+        monkeypatch.setattr(f"ktradelink.{clock}", lambda: time.monotonic_ns() + passed[0])
+    monkeypatch.setattr("ktradelink._public_client.sleep",
+                        lambda _seconds: passed.__setitem__(0, passed[0] + 100_000_000))
 
 
 def failure(call, *args, **kwargs):
