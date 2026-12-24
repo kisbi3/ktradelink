@@ -212,8 +212,8 @@ def test_meritz_trades_and_books(monkeypatch):
     Server(monkeypatch, [m_data("ohhts_stck_cntg", M_TRADE), m_data("ohhts_stck_aspr", m_book())])
     with stream("meritz") as events:
         trade, book = events.read(2), events.read(2)
-    # The documented meaning of the code was contradicted, so it is passed on without a name.
-    assert trade == StreamTrade("005930", "KRX", "meritz", Decimal(181100), 10, 99, None, "1", "17:23:00", None,
+    # The side is the observed one, not the documented one (ADR 0055).
+    assert trade == StreamTrade("005930", "KRX", "meritz", Decimal(181100), 10, 99, "sell", "1", "17:23:00", None,
                                 trade.received_at, executed_on="KRX")
     assert book.bids[0] == OrderBookLevel(Decimal(100), 2) and book.asks[0] == OrderBookLevel(Decimal(101), 1)
 
@@ -518,12 +518,15 @@ def test_quotes_with_a_good_code_are_shown(monkeypatch):
         assert events.read(2).volume == 3
 
 
-@pytest.mark.parametrize("code,shown", [("2", "2"), ("7", "7"), ("", None), (TOKEN, "error"), ("12", "error")])
-def test_only_one_character_of_a_side_code_is_passed_on(code, shown, monkeypatch):
+@pytest.mark.parametrize("code,shown,side", [
+    ("1", "1", "sell"), ("2", "2", "buy"),  # As observed, the opposite of the specification (ADR 0055).
+    ("7", "7", None), ("", None, None), (TOKEN, "error", None), ("12", "error", None)])
+def test_a_meritz_side_is_the_observed_one_and_only_one_character_of_the_code_is_passed_on(code, shown, side, monkeypatch):
     Server(monkeypatch, [m_data("ohhts_stck_cntg", {**M_TRADE, "cntg_cls_code": code})])
     with stream("meritz") as events:
         if shown != "error":
-            assert events.read(2).side_code == shown
+            trade = events.read(2)
+            assert (trade.side, trade.side_code) == (side, shown)
             return
         error = fails(events.read, 2)
     assert error.detail == "cntg_cls_code: InvalidValue" and TOKEN not in repr(error)

@@ -99,7 +99,7 @@ def test_meritz_trades_of_each_market(venue, more, market, monkeypatch):
     with stream("meritz", listing("meritz", venue), ("trades",)) as events:
         trade = events.read(2)
         assert events.ignored == 1
-    assert (trade.symbol, trade.venue, trade.executed_on, trade.side, trade.side_code) == (CODE, venue, market, None, "1")
+    assert (trade.symbol, trade.venue, trade.executed_on, trade.side, trade.side_code) == (CODE, venue, market, "sell", "1")
     Server(monkeypatch, [m_data(feed, {**M_TRADE, **more, "shrn_iscd": "000660"})])
     with stream("meritz", listing("meritz", venue), ("trades",)) as events:
         assert fails(events.read, 2).detail == "shrn_iscd: UnexpectedSymbol"

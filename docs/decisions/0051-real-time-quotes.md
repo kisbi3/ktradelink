@@ -48,9 +48,9 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - `AsyncBrokerEngine` gets the same as an async iterator.
 - `StreamTrade` has the price, the volume of this trade, the cumulative volume, the reported clock time and `received_at`, the
   time at which this computer got it. `delayed` shows Meritz's own flag for US quotes.
-- **`side` is set only for Korean trades at Kiwoom**, from the documented sign of the volume. Meritz documents a code too, but
-  955 of 958 compared trades contradicted it, in the after-market and [in regular hours](../brokers/market-hours-2026-12-24.md). It is passed on unnamed as `side_code`. So is the sign
-  of Kiwoom's US volumes, which the specification does not explain.
+- **`side` is set only for Korean trades.** At Kiwoom it comes from the documented sign of the volume. At Meritz it follows the observed meaning
+  of the code since [ADR 0055](0055-real-time-market-choice.md), and `side_code` has the code itself. The sign
+  of Kiwoom's US volumes, which the specification does not explain, is passed on unnamed as `side_code`.
 - **`timestamp` is set only when the broker sends a date.** KRX messages have none at either broker, and Kiwoom's US books
   have none either, so it is `None` there.
 - A stream needs the same network consent as other quotes, and no account or order opt-in.

@@ -39,6 +39,7 @@ Trades are paired by share, second, price and volume. Only a combination that ea
 | Combined | 339 | 189 | 150 | 0 |
 
 In 855 of 858 pairs the code is the other way round than documented in regular hours too, as it was [in the after-market](real-time-quotes-2026-12-23.md#side-of-a-meritz-trade).
+The library's `side` follows these values since [ADR 0055](../decisions/0055-real-time-market-choice.md).
 
 ## Order book
 

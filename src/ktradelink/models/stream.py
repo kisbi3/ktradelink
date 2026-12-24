@@ -17,11 +17,12 @@ class StreamTrade:
     milliseconds, or ``None`` when no date is sent, as in every Korean trade.
     ``received_at`` is when this computer got the message, in UTC milliseconds.
 
-    ``side`` is who took the price, set only for Korean trades at Kiwoom, which documents it.
+    ``side`` is who took the price, set only for Korean trades. Kiwoom documents it. At Meritz it
+    follows what was observed: ``"1"`` is a sell and ``"2"`` a buy. Its documents say the opposite, but
+    nearly all trades compared with Kiwoom contradicted them (ADR 0055).
     ``side_code`` is the broker's own mark, as sent, where its meaning is not certain. For Korean
-    trades at Meritz it is ``"1"`` or ``"2"``. The documents call ``"1"`` buy, but nearly all trades
-    compared so far were the other way round. For US trades at Kiwoom it is the sign of the volume, ``"+"`` or
-    ``"-"``, which the documents do not explain.
+    trades at Meritz it is that ``"1"`` or ``"2"``. For US trades at Kiwoom it is the sign of the
+    volume, ``"+"`` or ``"-"``, which the documents do not explain.
     ``delayed`` is Meritz's own mark for US quotes and otherwise ``None``.
     ``executed_on`` is the market of a Korean trade, ``"KRX"`` or ``"NXT"``. It is ``None`` for US
     trades, and for a trade of both markets combined whose market the broker did not say.

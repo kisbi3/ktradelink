@@ -7,6 +7,7 @@ follows its specification export. Both were read with a server on 2026-12-23.
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from ktradelink._account import _meritz_number, _meritz_whole, _need_text, _number, _text, _whole
@@ -36,6 +37,8 @@ _MERITZ_KRX = {("KRX", "trades"): ("ohhts_stck_cntg",), ("KRX", "order_book"): (
 _KIWOOM_MARKS = {"1": "KRX", "KRX": "KRX", "NXT": "NXT"}
 # Documented for Meritz's trade lists. The feed of both markets sends the field without explaining it.
 _MERITZ_MARKS = {"1": "KRX", "2": "NXT"}
+# As observed. The specification says the opposite, and 955 of 958 trades that Kiwoom sent too contradicted it (ADR 0055).
+_MERITZ_SIDES: dict[str | None, Literal["buy", "sell"]] = {"1": "sell", "2": "buy"}
 _DAY = re.compile("[0-9]{8}")
 # Kiwoom puts one blank where a sign would be, as in " 181100". Seen in prices only.
 _UNSIGNED = re.compile(r" [0-9]+(?:\.[0-9]+)?")
@@ -291,8 +294,9 @@ def _meritz(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook | Non
         market: str | None = topic.venue
         if market == "BROKER_COMPOSITE":  # An unknown code is no error, but no market either.
             market = _MERITZ_MARKS.get(_text(row, "exch_code") or "")
+        code = _mark(row, "cntg_cls_code")
         return StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
-                           _total(row, "acml_vol", _meritz_whole), None, _mark(row, "cntg_cls_code"),
+                           _total(row, "acml_vol", _meritz_whole), _MERITZ_SIDES.get(code), code,
                            _clock(row, "bsop_hour"), None, now, executed_on=market)
     if _need_text(row, "iscd") != topic.key:
         raise ValueError("iscd: UnexpectedSymbol")

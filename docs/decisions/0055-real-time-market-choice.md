@@ -28,6 +28,11 @@ Proposed 2026-12-24 for [#17](https://github.com/kisbi3/ktradelink/issues/17). T
   so another value gives `None` and does not end the stream.
 - **A combined Kiwoom book has the `scope_description`** `KRX and NXT combined by the broker`.
 - **`side`** is set for Kiwoom trades of every Korean market. The specification explains the sign for `0B` as a whole.
+- **`side` of a Korean Meritz trade follows the observed values, not the specification.** `1` is a sell and `2` a buy. The specification says the
+  opposite, but 955 of 958 trades that were matched with Kiwoom contradicted it, [in regular hours](../brokers/market-hours-2026-12-24.md#side-of-a-meritz-trade)
+  and [in the after-market](../brokers/real-time-quotes-2026-12-23.md#side-of-a-meritz-trade). There Kiwoom's buys were also at the best ask. The maintainer
+  decided this on 2026-12-24. `side_code` keeps the code as sent, and any other code gives no side.
+  **Risk:** if Meritz changes its feed to match its documents, `side` is wrong until this table changes. The library cannot notice that.
 - **The check before the subscription asks for the price on the same market.** A share that is not on NXT is refused there, and nothing connects.
   Meritz can still answer for a share without NXT trades that day.
 
