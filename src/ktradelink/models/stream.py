@@ -19,8 +19,8 @@ class StreamTrade:
 
     ``side`` is who took the price, set only for Korean trades at Kiwoom, which documents it.
     ``side_code`` is the broker's own mark, as sent, where its meaning is not certain. For Korean
-    trades at Meritz it is ``"1"`` or ``"2"``. The documents call ``"1"`` buy, but the trades compared
-    so far were the other way round. For US trades at Kiwoom it is the sign of the volume, ``"+"`` or
+    trades at Meritz it is ``"1"`` or ``"2"``. The documents call ``"1"`` buy, but nearly all trades
+    compared so far were the other way round. For US trades at Kiwoom it is the sign of the volume, ``"+"`` or
     ``"-"``, which the documents do not explain.
     ``delayed`` is Meritz's own mark for US quotes and otherwise ``None``.
     ``executed_on`` is the market of a Korean trade, ``"KRX"`` or ``"NXT"``. It is ``None`` for US

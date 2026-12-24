@@ -75,4 +75,4 @@ sign of the volume says the opposite for the same trades, matched by symbol, sec
 | 17:32 | 85 | 57 | 28 | 0 |
 
 In the second run all 62 trades with `+` were at Kiwoom's best ask, and 30 of the 31 with `-` at its best bid. That supports
-Kiwoom's sign. All of this is after-market. Until regular hours are compared, the library names no side for Meritz.
+Kiwoom's sign. All of this is after-market. [Regular hours](market-hours-2026-12-24.md#side-of-a-meritz-trade) gave the same picture.

@@ -29,8 +29,10 @@ Proposed 2026-12-24 for [#17](https://github.com/kisbi3/ktradelink/issues/17). T
 - **A combined Kiwoom book has the `scope_description`** `KRX and NXT combined by the broker`.
 - **`side`** is set for Kiwoom trades of every Korean market. The specification explains the sign for `0B` as a whole.
 - **The check before the subscription asks for the price on the same market.** A share that is not on NXT is refused there, and nothing connects.
+  Meritz can still answer for a share without NXT trades that day.
 
 ## Not established
 
-- NXT alone. KRX and the combined feed [were read in market hours](../brokers/market-hours-2026-12-24.md) at both brokers.
-- Why Meritz sends fewer trades than Kiwoom.
+- Why the two brokers do not send the same number of trades. All three feeds [were read in market hours](../brokers/market-hours-2026-12-24.md)
+  at both brokers.
+- Streams that stay open for hours, and the minutes around the open and the close.
