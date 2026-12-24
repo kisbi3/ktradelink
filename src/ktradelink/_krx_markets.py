@@ -8,9 +8,10 @@ from ktradelink._wire_json import parse_wire_json
 from ktradelink.models import OrderBook, Ticker
 
 COMPOSITE_SCOPE: Final = "KRX and NXT combined by the broker"
-# Its sizes were those of KRX alone when both markets were closed (ADR 0054).
+# Read in market hours and after both markets had closed (ADR 0054).
 MERITZ_BOOK_SCOPE: Final = (
-    "requested as KRX and NXT combined; the depth may be that of KRX only, NXT inclusion is unverified")
+    "KRX and NXT combined by the broker; "
+    "after both markets had closed its sizes were those of KRX alone")
 _Quote = TypeVar("_Quote", Ticker, OrderBook)
 
 # A suffix of the code at Kiwoom, a parameter at Meritz.

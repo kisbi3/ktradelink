@@ -60,7 +60,7 @@ from ktradelink._https_transport import (
     build_quote_request,
     build_token_request,
 )
-from ktradelink._krx_markets import KRX_MARKETS, takes_market
+from ktradelink._krx_markets import KRX_MARKETS, sent_code, takes_market
 from ktradelink._markets import MarketPlan, decode_markets, markets_ready, plan_markets
 from ktradelink._order import (
     MAX_AMOUNT,
@@ -1156,7 +1156,8 @@ class BrokerClient:
 
         An event is a ``StreamTrade``, ``StreamBook`` or ``StreamGap``. ``channels`` is
         ``("trades",)``, ``("order_book",)`` or both. ``venue="US"`` finds the exchange of
-        each share, as in ``fetch_ticker``. The selection of a stream cannot be changed.
+        each share, as in ``fetch_ticker``. ``"NXT"`` and ``"BROKER_COMPOSITE"`` (KRX and NXT) work
+        too, at Meritz for trades only (ADR 0055). The selection of a stream cannot be changed.
 
         First sends one ordinary quote request per share, because Meritz accepts a
         subscription for a share that does not exist. ``venue="US"`` uses its lookup for that.
@@ -1176,7 +1177,7 @@ class BrokerClient:
         if type(symbols) is list:
             symbols = tuple(symbols)  # The caller may change the list while requests are sent.
         us = type(venue) is str and (venue == ANY_US or venue in US_VENUES)
-        if not us and (type(venue) is not str or venue != "KRX"):
+        if not us and (type(venue) is not str or venue not in KRX_MARKETS):
             raise InvalidVenue("venue_not_supported")
         if (type(symbols) is not tuple or not symbols
                 or any(type(symbol) is not str for symbol in symbols)
@@ -1192,8 +1193,11 @@ class BrokerClient:
             if us and not is_us_symbol(symbol):
                 raise InvalidSymbol("invalid_us_symbol")
             if not us:
-                _check_read_request(self._broker, symbol, venue, None)
-        if len(symbols) * subscriptions(self._broker, us, channels) > MAX_SUBSCRIPTIONS[self._broker]:
+                _check_read_request(self._broker, symbol, "KRX", None)
+        needed = subscriptions(self._broker, venue, channels)
+        if not needed:
+            raise UnsupportedCapability("stream_channel_not_enabled")
+        if len(symbols) * needed > MAX_SUBSCRIPTIONS[self._broker]:
             raise InvalidParameter("too_many_stream_subscriptions")
         self._require_network()
         with self._state_lock:
@@ -1243,10 +1247,10 @@ class BrokerClient:
                 self._broker, self._environment, FIND_VENUE, sent, exchange)), None)
             sent, exchange, _ = self._us_listing(symbol, self._deadline())
             return symbol, sent, exchange
-        self._wait_turn(self._any_quote_plan() if venue == "KRX" else cast(UsPlan, plan_us(
+        self._wait_turn(self._any_quote_plan() if venue in KRX_MARKETS else cast(UsPlan, plan_us(
             self._broker, self._environment, "fetch_ticker", symbol, venue)), None)
         self.fetch_ticker(symbol, venue=venue)
-        return symbol, symbol, venue
+        return symbol, sent_code(self._broker, symbol, venue) if venue in KRX_MARKETS else symbol, venue
 
     def _any_quote_plan(self) -> QuoteRequestPlan:
         """Pacing and sign-in depend on the broker only."""

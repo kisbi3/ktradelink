@@ -170,7 +170,7 @@ def test_meritz_registers_one_feed_at_a_time():
                 "body": {"tr_cd": kind, "tr_key": "NY@BRKb"}}) for kind in kinds]
     assert [name for name, _, _ in requests(plan_stream("meritz", "live", KRX, BOTH), TOKEN)] == [
         "ohhts_stck_cntg", "ohhts_stck_aspr"]
-    assert [subscriptions("meritz", us, BOTH) for us in (False, True)] == [2, 4]
+    assert [subscriptions("meritz", venue, BOTH) for venue in ("KRX", "US", "NYSE")] == [2, 4, 4]
 
 
 def test_meritz_waits_for_each_answer_before_the_next_request(monkeypatch):
@@ -192,7 +192,7 @@ def test_kiwoom_trades_and_books(monkeypatch):
         trade, book, bought = (events.read(2) for _ in range(3))
         assert events.last_received_at == bought.received_at and events.ignored == 0
     assert trade == StreamTrade("005930", "KRX", "kiwoom", Decimal(181300), 3, 15580951, "sell", None,
-                                "17:20:24", None, trade.received_at)
+                                "17:20:24", None, trade.received_at, executed_on="KRX")
     assert (bought.side, bought.volume, bought.currency) == ("buy", 7, "KRW")
     assert type(book) is StreamBook and (book.time, book.timestamp) == ("17:20:24", None)
     assert len(book.bids) == len(book.asks) == 10
@@ -212,9 +212,9 @@ def test_meritz_trades_and_books(monkeypatch):
     Server(monkeypatch, [m_data("ohhts_stck_cntg", M_TRADE), m_data("ohhts_stck_aspr", m_book())])
     with stream("meritz") as events:
         trade, book = events.read(2), events.read(2)
-    # The documented meaning of the code was contradicted, so it is passed on without a name.
-    assert trade == StreamTrade("005930", "KRX", "meritz", Decimal(181100), 10, 99, None, "1", "17:23:00", None,
-                                trade.received_at)
+    # The side is the observed one, not the documented one (ADR 0055).
+    assert trade == StreamTrade("005930", "KRX", "meritz", Decimal(181100), 10, 99, "sell", "1", "17:23:00", None,
+                                trade.received_at, executed_on="KRX")
     assert book.bids[0] == OrderBookLevel(Decimal(100), 2) and book.asks[0] == OrderBookLevel(Decimal(101), 1)
 
 
@@ -518,12 +518,15 @@ def test_quotes_with_a_good_code_are_shown(monkeypatch):
         assert events.read(2).volume == 3
 
 
-@pytest.mark.parametrize("code,shown", [("2", "2"), ("7", "7"), ("", None), (TOKEN, "error"), ("12", "error")])
-def test_only_one_character_of_a_side_code_is_passed_on(code, shown, monkeypatch):
+@pytest.mark.parametrize("code,shown,side", [
+    ("1", "1", "sell"), ("2", "2", "buy"),  # As observed, the opposite of the specification (ADR 0055).
+    ("7", "7", None), ("", None, None), (TOKEN, "error", None), ("12", "error", None)])
+def test_a_meritz_side_is_the_observed_one_and_only_one_character_of_the_code_is_passed_on(code, shown, side, monkeypatch):
     Server(monkeypatch, [m_data("ohhts_stck_cntg", {**M_TRADE, "cntg_cls_code": code})])
     with stream("meritz") as events:
         if shown != "error":
-            assert events.read(2).side_code == shown
+            trade = events.read(2)
+            assert (trade.side, trade.side_code) == (side, shown)
             return
         error = fails(events.read, 2)
     assert error.detail == "cntg_cls_code: InvalidValue" and TOKEN not in repr(error)
@@ -969,7 +972,7 @@ def test_a_failed_opening_frees_the_place(monkeypatch):
     (["005930"], {"channels": ("orders",)}, "invalid_stream_options"),
     (["005930"], {"channels": ["trades"]}, "invalid_stream_options"),
     (["005930"], {"buffer": 0}, "invalid_stream_options"), (["005930"], {"buffer": True}, "invalid_stream_options"),
-    (["005930"], {"venue": "NXT"}, "venue_not_supported"), (["KO"], {}, "symbol_must_be_six_uppercase_alphanumerics"),
+    (["005930"], {"venue": "SOR"}, "venue_not_supported"), (["KO"], {}, "symbol_must_be_six_uppercase_alphanumerics"),
     (["ko"], {"venue": "US"}, "invalid_us_symbol"),
     ([f"{n:06}" for n in range(51)], {}, "too_many_stream_subscriptions")])
 def test_a_wrong_selection_is_refused_before_anything_is_sent(symbols, options, reason, monkeypatch):

@@ -63,8 +63,8 @@ def test_meritz_names_the_market_in_a_parameter(call, venue, monkeypatch):
     assert conn.request.call_args.args == (
         "GET", f"{CALLS[call][2]}?mrkt_div_code={MARKETS[venue][1]}&iscd={CODE}")
     scope = MARKETS[venue][2]
-    if scope and call == "fetch_order_book":  # Its sizes were those of KRX alone.
-        scope = "requested as KRX and NXT combined; the depth may be that of KRX only, NXT inclusion is unverified"
+    if scope and call == "fetch_order_book":  # Its sizes change their meaning after the close.
+        scope += "; after both markets had closed its sizes were those of KRX alone"
     assert found == replace(krx, venue=venue, scope_description=scope)
 
 

@@ -84,6 +84,7 @@ _REASONS = (
     "invalid_order_side", "invalid_order_id", "explicit_order_type_required",
     "explicit_share_count_required", "positive_whole_won_price_required", "unexpected_order_price",
     "websockets_not_installed", "invalid_stream_options", "stream_not_enabled",
+    "stream_channel_not_enabled",
     "too_many_stream_subscriptions", "stream_already_open", "stream_closed",
     "stream_connect_failed", "stream_connection_lost", "stream_answer_timeout",
     "stream_answer_unexpected", "stream_message_invalid", "stream_sign_in_refused",

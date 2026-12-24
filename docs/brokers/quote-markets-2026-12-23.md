@@ -34,8 +34,8 @@ A second run at 23:31 KST compared the fields as sent, for 005930, 000660, 24754
   `TJ` as KRX and NXT combined and does not mention this. The rank prices were the same in all three markets, so they do not tell more.
 - **The empty ETF book:** for 069500 Meritz's totals were zero, and its change of the totals was exactly minus the totals that Kiwoom still showed.
   Kiwoom's book was marked 16:00:00. So Meritz sent the book after it had been cleared, and Kiwoom the last one before.
-- Whether the ranks are combined while both markets are open was not checked.
+- **While both markets were open the ranks were combined**, as [read the next morning](market-hours-2026-12-24.md).
 
 ## Not checked
 
-An open market, the minutes before a market opens, and Kiwoom's live server.
+The minutes before a market opens, and Kiwoom's live server.

@@ -1,4 +1,4 @@
-"""Addresses, messages and decoding of the real-time quote servers (ADR 0051).
+"""Addresses, messages and decoding of the real-time quote servers (ADR 0051, 0055).
 
 Kiwoom follows the specification and client in its GitHub repository. Meritz
 follows its specification export. Both were read with a server on 2026-12-23.
@@ -7,11 +7,13 @@ follows its specification export. Both were read with a server on 2026-12-23.
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from ktradelink._account import _meritz_number, _meritz_whole, _need_text, _number, _text, _whole
 from ktradelink._bars import _clock, _kiwoom_price, _meritz_price, _meritz_volume, _moment, _ms
 from ktradelink._error_codes import kiwoom_refusal_codes, shown_detail
+from ktradelink._krx_markets import COMPOSITE_SCOPE, KRX_MARKETS
 from ktradelink._us_equity import _EXCHANGES
 from ktradelink.models import OrderBookLevel
 from ktradelink.models._validation import US_VENUES
@@ -25,12 +27,18 @@ MAX_STREAMS = {"kiwoom": 1, "meritz": 2}
 _KIWOOM_HOSTS = {"live": "api.kiwoom.com", "paper": "mockapi.kiwoom.com"}
 _KIWOOM_KINDS = {(False, "trades"): "0B", (False, "order_book"): "0D",
                  (True, "trades"): "FE", (True, "order_book"): "FT"}
-_MERITZ_KINDS = {
-    (False, "trades"): ("ohhts_stck_cntg",), (False, "order_book"): ("ohhts_stck_aspr",),
-    # Korean daytime, regular session, after hours: each has its own feed.
-    (True, "trades"): ("ohhts_exst_cntd", "ohhts_exst_cntg", "ohhts_exst_cnta"),
-    (True, "order_book"): ("ohhts_exst_aspr",),
-}
+# Of US shares. Korean daytime, regular session, after hours: each has its own feed.
+_MERITZ_US = {"trades": ("ohhts_exst_cntd", "ohhts_exst_cntg", "ohhts_exst_cnta"),
+              "order_book": ("ohhts_exst_aspr",)}
+# Of Korean shares. No order book of NXT or of both markets is published.
+_MERITZ_KRX = {("KRX", "trades"): ("ohhts_stck_cntg",), ("KRX", "order_book"): ("ohhts_stck_aspr",),
+               ("NXT", "trades"): ("ohhts_nxt_cntg",), ("BROKER_COMPOSITE", "trades"): ("ohhts_unt_cntg",)}
+# How a Kiwoom trade names its market (field 9081). The specification's example has "1" for KRX.
+_KIWOOM_MARKS = {"1": "KRX", "KRX": "KRX", "NXT": "NXT"}
+# Documented for Meritz's trade lists. The feed of both markets sends the field without explaining it.
+_MERITZ_MARKS = {"1": "KRX", "2": "NXT"}
+# As observed. The specification says the opposite, and 955 of 958 trades that Kiwoom sent too contradicted it (ADR 0055).
+_MERITZ_SIDES: dict[str | None, Literal["buy", "sell"]] = {"1": "sell", "2": "buy"}
 _DAY = re.compile("[0-9]{8}")
 # Kiwoom puts one blank where a sign would be, as in " 181100". Seen in prices only.
 _UNSIGNED = re.compile(r" [0-9]+(?:\.[0-9]+)?")
@@ -73,11 +81,16 @@ class Answer:
     key: object = None
 
 
-def subscriptions(broker: str, us: bool, channels: tuple[str, ...]) -> int:
-    """How many subscriptions one share needs."""
+def _meritz_kinds(venue: str, channel: str) -> tuple[str, ...]:
+    return _MERITZ_KRX.get((venue, channel), ()) if venue in KRX_MARKETS else _MERITZ_US[channel]
+
+
+def subscriptions(broker: str, venue: str, channels: tuple[str, ...]) -> int:
+    """How many subscriptions one share needs, or 0 when a channel does not exist there."""
     if broker == "kiwoom":
         return len(channels)
-    return sum(len(_MERITZ_KINDS[us, channel]) for channel in channels)
+    needed = [len(_meritz_kinds(venue, channel)) for channel in channels]
+    return sum(needed) if all(needed) else 0
 
 
 def plan_stream(broker: str, environment: str, listings: tuple[tuple[str, str, str], ...],
@@ -93,7 +106,7 @@ def plan_stream(broker: str, environment: str, listings: tuple[tuple[str, str, s
             else:
                 key = f"{exchange}@{sent}" if us else sent
                 topics += [Topic(kind, key, None, symbol, venue, channel)
-                           for kind in _MERITZ_KINDS[us, channel]]
+                           for kind in _meritz_kinds(venue, channel)]
     if broker == "kiwoom":
         path = "/api/us/websocket" if us else "/api/dostk/websocket"
         return StreamPlan(broker, _KIWOOM_HOSTS[environment], 10000, path, tuple(topics))
@@ -227,9 +240,9 @@ def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
         return StreamBook(
             *where, bids=_levels(row, "{}", "{}", (51, 71), _number, _kiwoom_price, _whole),
             asks=_levels(row, "{}", "{}", (41, 61), _number, _kiwoom_price, _whole),
-            time=_clock(row, "21"), timestamp=None, received_at=now)
-    if not us and _text(row, "9081") not in (None, "1", "KRX"):
-        raise ValueError("9081: VenueMismatch")
+            time=_clock(row, "21"), timestamp=None, received_at=now,
+            scope_description=COMPOSITE_SCOPE if topic.venue == "BROKER_COMPOSITE" else None)
+    market = None if us else _kiwoom_market(topic.venue, _text(row, "9081"))
     price, volume = _kiwoom_price(row, "10"), _whole(row, "15")
     if not price:
         raise ValueError("10: ZeroPrice")
@@ -240,9 +253,20 @@ def _kiwoom(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook:
     sign = mark if mark in "+-" else None
     return StreamTrade(
         *where, price, abs(volume), _total(row, "13", _whole),
-        # The meaning of the sign is documented for KRX trades only.
+        # The meaning of the sign is documented for Korean trades only.
         None if us else {"+": "buy", "-": "sell"}.get(mark),  # type: ignore[arg-type]
-        sign if us else None, _clock(row, "51020" if us else "20"), moment, now)
+        sign if us else None, _clock(row, "51020" if us else "20"), moment, now, executed_on=market)
+
+
+def _kiwoom_market(venue: str, mark: str | None) -> str | None:
+    """The market of a trade. One of another market than asked, or of an unknown one, is refused."""
+    asked = None if venue == "BROKER_COMPOSITE" else venue
+    if mark is None:
+        return asked
+    market = _KIWOOM_MARKS.get(mark)
+    if market is None or asked not in (None, market):
+        raise ValueError("9081: VenueMismatch")
+    return market
 
 
 def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | Quotes:
@@ -258,7 +282,7 @@ def read_meritz(plan: StreamPlan, root: dict, now: int) -> Answer | Quotes:
 
 def _meritz(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook | None:
     where = (topic.symbol, topic.venue, "meritz")
-    if topic.venue == "KRX":
+    if topic.venue in KRX_MARKETS:
         if _need_text(row, "shrn_iscd").strip() != topic.key:
             raise ValueError("shrn_iscd: UnexpectedSymbol")
         if topic.channel == "order_book":
@@ -267,9 +291,13 @@ def _meritz(topic: Topic, row: dict, now: int) -> StreamTrade | StreamBook | Non
         # Every other code announces an expected price, not a trade.
         if _need_text(row, "hour_cls_code") != "0":
             return None
+        market: str | None = topic.venue
+        if market == "BROKER_COMPOSITE":  # An unknown code is no error, but no market either.
+            market = _MERITZ_MARKS.get(_text(row, "exch_code") or "")
+        code = _mark(row, "cntg_cls_code")
         return StreamTrade(*where, _meritz_price(row, "prpr"), _meritz_volume_of(row, "cntg_vol"),
-                           _total(row, "acml_vol", _meritz_whole), None, _mark(row, "cntg_cls_code"),
-                           _clock(row, "bsop_hour"), None, now)
+                           _total(row, "acml_vol", _meritz_whole), _MERITZ_SIDES.get(code), code,
+                           _clock(row, "bsop_hour"), None, now, executed_on=market)
     if _need_text(row, "iscd") != topic.key:
         raise ValueError("iscd: UnexpectedSymbol")
     time, moment = _both_clocks(row)

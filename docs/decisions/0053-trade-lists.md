@@ -48,7 +48,7 @@ New is bold. `fetch_tick_ohlcv` no longer works at Meritz, not even with `ticks=
   Such a row counts only on NXT and with every field that a bar needs. Meritz sends a success code
   without rows. At Meritz a wrong code looks the same, so `()` does not prove that the code exists.
   For KRX and the combined market a page without rows from Meritz stays an error.
-- `session="regular"` and `stream` stay KRX only. [ADR 0054](0054-quotes-of-each-market.md) adds the same choice to
+- `session="regular"` stays KRX only. [ADR 0055](0055-real-time-market-choice.md) gives the choice to `stream`. [ADR 0054](0054-quotes-of-each-market.md) adds the same choice to
   `fetch_ticker` and `fetch_order_book`.
 
 ## Consequences

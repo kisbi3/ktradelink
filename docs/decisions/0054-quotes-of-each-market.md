@@ -23,12 +23,12 @@ Proposed 2026-12-23 for [#17](https://github.com/kisbi3/ktradelink/issues/17). E
   ticker without a price has no meaning.
 - **A combined value is returned as received.** Its `scope_description` is `KRX and NXT combined by the broker`. The library does not add the
   markets itself.
-- **Meritz's combined book says that its depth may be that of KRX only** and that the inclusion of NXT is unverified, in its own
-  `scope_description`. A program can read this without the guide. See below.
-- The other brokers, `stream` and `session="regular"` do not change.
+- **Meritz's combined book has its own `scope_description`:** both markets are combined, but after both had closed the sizes were those of KRX
+  alone. A program can read this without the guide. The first version called the inclusion of NXT unverified, until
+  [market hours were read](../brokers/market-hours-2026-12-24.md).
+- The other brokers and `session="regular"` do not change. [ADR 0055](0055-real-time-market-choice.md) extends `stream`.
 
 ## Not established
 
-- **Whether Meritz's combined book ever includes NXT.** After both markets had closed, the sizes of
-  its ranks were those of KRX alone, although other fields of the same answer were combined. The specification does not say so.
-- Any of these reads while a market is open, and before the first trade of a day.
+- When Meritz's combined book turns into that of KRX alone. It included NXT at 09:33 and did not at 23:31. The specification mentions no change.
+- Any of these reads before the first trade of a day.

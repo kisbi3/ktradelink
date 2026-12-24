@@ -187,6 +187,7 @@ broker.fetch_order_book("005930", venue="NXT")             # 호가도 같음
 
 - 넣지 않으면 KRX입니다. `"BROKER_COMPOSITE"`는 KRX와 NXT를 증권사가 합친 값입니다.
 - NXT에서 거래되지 않는 종목을 `"NXT"`로 조회하면 `ResponseSchemaError`가 납니다. 없는 종목일 때와 같은 오류입니다.
+- **메리츠는 그날 NXT 거래가 없는 종목에도 가격을 줄 때가 있습니다.** 이때 `volume`은 0입니다. 확인한 종목은 카카오(`035720`)이고, 키움은 오류였습니다.
 - 메리츠의 KRX 거래량은 키움보다 적을 때가 있습니다. NXT와 통합 거래량은 비교한 종목에서 모두 같았습니다.
 
 ## 6. 호가
@@ -204,9 +205,10 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 `asks`(매도)는 싼 순서, `bids`(매수)는 비싼 순서이고 각각 최대 10단계입니다.
 상한가나 하한가처럼 한쪽 호가가 없으면 빈 목록일 수 있으니 예제처럼 먼저 확인하세요.
 
-**메리츠의 통합 호가는 주의하세요.** `venue="BROKER_COMPOSITE"`로 받은 잔량이 KRX만의 잔량과 같았습니다. 키움은 KRX와 NXT를 더한 잔량을 줍니다.
-비교한 세 종목의 모든 단계가 그랬습니다. 두 시장이 닫힌 밤에 확인한 결과이고, 장중에도 그런지는 아직 모릅니다. 메리츠에서는 `"KRX"`와 `"NXT"`를 따로 조회하는 편이 안전합니다.
-값은 받은 그대로 돌려주고, 이 호가의 `scope_description`에 KRX만의 잔량일 수 있다고 표시합니다. 자세한 비교는 [기록](../brokers/quote-markets-2026-12-23.md)에 있습니다.
+**메리츠의 통합 호가는 장이 끝난 뒤에 주의하세요.** `venue="BROKER_COMPOSITE"`로 받으면 장중에는 키움처럼 KRX와 NXT를 더한 잔량이 옵니다.
+두 시장이 모두 닫힌 밤에는 KRX만의 잔량이 왔습니다. 언제 바뀌는지는 모릅니다. 밤에 NXT 잔량까지 보려면 `"KRX"`와 `"NXT"`를 따로 조회하세요.
+값은 받은 그대로 돌려주고, 이 호가의 `scope_description`에 이 차이를 적어 둡니다. 비교 기록은 [장중](../brokers/market-hours-2026-12-24.md)과
+[밤](../brokers/quote-markets-2026-12-23.md)에 있습니다.
 
 ## 7. 일봉
 
@@ -262,7 +264,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - **NXT는 빠진 날이 있어도 오류를 내지 않습니다.** NXT에서 거래되지 않는 종목이나 날이 있기 때문입니다.
 - NXT에서 거래되지 않는 종목이면 키움은 빈 결과를 주고, 메리츠는 `IGW50002` 코드로 거절해 `BrokerRejected` 오류가 납니다.
 - `session="regular"`는 KRX만 됩니다.
-- [분봉, 틱봉, 체결](#13-분봉과-종목-목록)도 같은 `venue`로 고릅니다. [현재가와 호가](#6-호가)도 마찬가지입니다. 실시간 시세는 KRX만 됩니다.
+- [분봉, 틱봉, 체결](#13-분봉과-종목-목록)도 같은 `venue`로 고릅니다. [현재가와 호가](#6-호가), [실시간 시세](#nxt와-통합-실시간)도 마찬가지입니다.
 - **메리츠의 KRX 거래량은 일부가 빠진 날이 있습니다.** 삼성전자는 2026년 9월 16일부터 10월 8일까지와 비교한 당일에 키움보다
   적었고, 통합 거래량은 모든 날이 같았습니다. 비교한 다른 종목도 비슷한 기간에 KRX 거래량이 달랐습니다. 값은 받은 그대로 돌려줍니다. 자세한 비교는 [기록](../brokers/daily-sessions-2026-12-23.md)에 있습니다.
 
@@ -485,7 +487,8 @@ broker.fetch_trades("005930", venue="BROKER_COMPOSITE")
 
 - `price`는 체결가, `volume`은 그 체결의 수량, `cumulative_volume`은 그때까지의 하루 누적거래량입니다. 미국은 누적거래량이 없습니다.
 - **날짜가 없습니다.** 두 증권사 모두 시각만 보내므로 `time`에 `"15:19:59"`처럼 거래소가 있는 곳의 시간만 들어 있습니다.
-- `executed_on`은 체결된 시장입니다. 통합으로 조회하면 체결마다 `"KRX"`인지 `"NXT"`인지 알 수 있습니다.
+- `executed_on`은 체결된 시장입니다. 통합으로 조회하면 체결마다 `"KRX"`나 `"NXT"`가 들어 있고, 증권사가 어느 시장인지 알려 주지 않은 체결은
+  `None`입니다. 한 시장만 조회했는데 표시가 없으면 요청한 시장으로 채웁니다.
 - 키움의 `side_code`는 거래량 앞에 붙은 부호입니다. 키움이 [실시간 체결](#19-실시간-체결과-호가)에서는 `+`를 매수, `-`를 매도로 설명하지만,
   이 목록의 문서에는 설명이 없어서 받은 그대로 둡니다.
 - 같은 시각의 체결이 많습니다. 시각으로 다시 정렬하지 말고 받은 순서를 그대로 쓰세요.
@@ -1048,6 +1051,33 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - **미국 주식:** `broker.stream(["NVDA", "BRK.B"], venue="US")`처럼 씁니다. 국내와 미국은 한 번에 섞을 수 없습니다.
 - **비동기:** `async with await engine.stream("kiwoom", ["005930"]) as stream:` 안에서 `async for event in stream:`을 씁니다.
 
+### NXT와 통합 실시간
+
+국내 주식은 `venue`로 시장을 고릅니다. 넣지 않으면 KRX입니다.
+
+```python
+import ktradelink as kt
+
+with kt.open_broker("kiwoom", "paper", account="1234") as broker:
+    with broker.stream(["005930"], channels=("trades",), venue="BROKER_COMPOSITE") as stream:
+        for _ in range(20):
+            event = stream.read(timeout=10)
+            if isinstance(event, kt.models.StreamTrade):
+                print(event.executed_on, event.time, event.price, event.volume)
+```
+
+| | KRX | NXT (`"NXT"`) | 통합 (`"BROKER_COMPOSITE"`) |
+|---|---|---|---|
+| 키움 | 체결, 호가 | 체결, 호가 | 체결, 호가 |
+| 메리츠 | 체결, 호가 | **체결만** | **체결만** |
+
+- **메리츠 문서에는 NXT와 통합의 실시간 호가가 없습니다.** 메리츠에서는 `channels=("trades",)`를 꼭 넣으세요. 넣지 않으면
+  `stream_channel_not_enabled` 오류가 납니다. KRX 호가로 대신하지 않습니다.
+- 체결의 `executed_on`은 체결된 시장입니다. 통합에서 증권사가 알려 주지 않으면 `None`입니다.
+- NXT에서 거래되지 않는 종목은 처음 현재가를 확인할 때 오류가 나고 연결하지 않습니다. 여러 종목 중 하나만 그래도 전체가 연결되지 않으니,
+  `fetch_ticker(종목, venue="NXT")`로 먼저 확인하세요. 메리츠는 그날 거래가 없는 종목도 연결되고 조용할 수 있습니다.
+- **세 시장 모두 장중에 실제 서버에서 확인했습니다.** 같은 시간에 받은 체결 수는 두 증권사가 서로 달랐고, 이유는 모릅니다. 비교 기록은 [여기](../brokers/market-hours-2026-12-24.md)에 있습니다.
+
 ### 연결 수를 먼저 확인하세요
 
 | | 키움 | 메리츠 |
@@ -1071,9 +1101,11 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 - **`timestamp`는 증권사가 날짜를 보낼 때만 있습니다.** 국내는 두 증권사 모두 시각(`time`)만 보내서 `None`입니다. 키움 미국 호가도
   그렇습니다. 이 컴퓨터가 받은 시각은 `received_at`에 있습니다.
 - **키움 미국 체결의 시각은 분까지만** 있어서 초가 항상 `00`입니다.
-- **`side`(매수, 매도)는 키움 국내 체결에만 있습니다.** 메리츠는 받은 코드를 `side_code`에 그대로 둡니다. 메리츠 문서는 `"1"`이 매수,
-  `"2"`가 매도라고 하지만, [같은 체결 100건을 키움과 비교](../brokers/real-time-quotes-2026-12-23.md#side-of-a-meritz-trade)했더니 모두 반대였습니다.
-  키움 미국 체결은 거래량에 붙은 `+`나 `-`를 `side_code`에 둡니다. 키움 문서에 그 뜻이 없습니다.
+- **`side`(매수, 매도)는 두 증권사의 국내 체결에 있습니다.** `"buy"`는 매수, `"sell"`은 매도입니다. 미국 체결에서는 `None`입니다.
+- **메리츠의 `side`는 문서가 아니라 실제 값을 따릅니다.** 메리츠 문서는 `"1"`이 매수, `"2"`가 매도라고 하지만,
+  [장중의 같은 체결 858건을 키움과 비교](../brokers/market-hours-2026-12-24.md#side-of-a-meritz-trade)했더니 855건이 반대였습니다. 그래서 `"1"`을 매도, `"2"`를 매수로 표시합니다.
+  메리츠가 나중에 값을 문서에 맞게 바꾸면 이 표시가 반대가 됩니다. 받은 코드는 `side_code`에 그대로 있습니다.
+- **키움 미국 체결의 `side_code`** 는 거래량에 붙은 `+`나 `-`입니다. 키움 문서에 그 뜻이 없어 `side`는 채우지 않습니다.
 - **정규장 뒤에도 옵니다.** 시간외 거래도 체결로 나오고, 구분하는 표시는 없습니다. 예상 체결가는 거래가 아니라서 빼고
   `stream.ignored`에 개수만 셉니다.
 - **미국 호가의 `delayed`:** 메리츠가 지연 시세라고 표시했는지입니다. 키움은 이런 표시가 없어 `None`입니다.
@@ -1085,6 +1117,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 |---|---|
 | `stream_closed_by_broker` | 키움 연결을 다른 프로그램이 가져갔을 수 있습니다. 하나만 켜 두세요. |
 | `stream_session_limit` | 메리츠 연결이 이미 두 개입니다. |
+| `stream_channel_not_enabled` | 그 시장에는 없는 채널입니다. 메리츠의 NXT와 통합은 `channels=("trades",)`만 됩니다. |
 | `stream_already_open` | 이 연결에서 열 수 있는 실시간 시세를 이미 열었습니다. 먼저 닫으세요. |
 | `too_many_stream_subscriptions` | 종목이나 채널을 줄이세요. |
 | `stream_refused_by_broker` | 증권사가 연결이나 구독을 거절했습니다. `error.detail`의 코드를 보세요. |
