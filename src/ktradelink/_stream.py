@@ -26,6 +26,7 @@ from ktradelink._stream_wire import (
     Topic,
     covered,
     is_ping,
+    meritz_refusal,
     read_kiwoom,
     read_meritz,
     requests,
@@ -538,6 +539,8 @@ class QuoteStream:
             root = parse_wire_json(text)
         except (ValueError, TypeError, RecursionError):
             root = None
+        if type(root) is dict and self._plan.broker == "meritz" and (refused := meritz_refusal(root)):
+            raise self._refusal(refused)  # Before anything is sent back, confirmed or passed on.
         if is_ping(root):
             await self._send(link, text)  # Unchanged, as Kiwoom's own client does.
             return None

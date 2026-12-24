@@ -16,7 +16,8 @@ def tool(name):
     return module
 
 
-REVIEWER = {"type": "required_reviewers", "reviewers": [{"type": "User"}]}
+REVIEWER = {"type": "required_reviewers", "reviewers": [{"type": "User", "reviewer": {"login": "owner"}}]}
+STRANGER = {"type": "User", "reviewer": {"login": "stranger"}}
 CUSTOM = {"protected_branches": False, "custom_branch_policies": True}
 MAIN = {"branch_policies": [{"name": "main", "type": "branch"}]}
 
@@ -25,6 +26,9 @@ MAIN = {"branch_policies": [{"name": "main", "type": "branch"}]}
     ({"protection_rules": [REVIEWER, {"type": "branch_policy"}], "deployment_branch_policy": CUSTOM}, MAIN, 0),
     ({"protection_rules": [], "deployment_branch_policy": None}, {"branch_policies": []}, 2),  # As GitHub creates it.
     ({"protection_rules": [{**REVIEWER, "reviewers": []}], "deployment_branch_policy": CUSTOM}, MAIN, 1),
+    ({"protection_rules": [{**REVIEWER, "reviewers": [STRANGER]}], "deployment_branch_policy": CUSTOM}, MAIN, 1),
+    ({"protection_rules": [{**REVIEWER, "reviewers": [*REVIEWER["reviewers"], STRANGER]}],
+      "deployment_branch_policy": CUSTOM}, MAIN, 1),
     ({"protection_rules": [REVIEWER], "deployment_branch_policy": {**CUSTOM, "custom_branch_policies": False}}, MAIN, 1),
     ({"protection_rules": [REVIEWER], "deployment_branch_policy": CUSTOM},
      {"branch_policies": [*MAIN["branch_policies"], {"name": "*", "type": "branch"}]}, 1),
@@ -33,7 +37,7 @@ MAIN = {"branch_policies": [{"name": "main", "type": "branch"}]}
     ({}, {}, 2),
 ])
 def test_an_unprotected_environment_stops_the_release(environment, branches, count):
-    assert len(tool("check_publish_environment").problems(environment, branches)) == count
+    assert len(tool("check_publish_environment").problems("owner", environment, branches)) == count
 
 
 def test_a_linked_crate_without_its_license_text_stops_the_build(tmp_path):

@@ -5,15 +5,15 @@ maintainer's explicit approval for that version, separate from the approval of a
 
 ## Once, before the first upload
 
-1. On PyPI, a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for the project `ktradelink` names the
-   owner `kisbi3`, the repository `ktradelink`, the workflow `publish.yml` and the environment `pypi`. It does not reserve the name.
-2. On GitHub, open Settings, Environments, New environment and create `pypi`. GitHub would otherwise
+1. On GitHub, open Settings, Environments, New environment and create `pypi`. GitHub would otherwise
    [create it without any protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
-   - **Required reviewers:** the maintainer. Leave "Prevent self-review" off, because the maintainer also starts the workflow.
+   - **Required reviewers:** the maintainer and nobody else, because one approval is enough. Leave "Prevent self-review" off, because the maintainer also starts the workflow.
    - **Deployment branches and tags:** "Selected branches and tags" with the single branch rule `main`. The check of the branch in the workflow is not enough,
      because someone with write access could run a changed copy from another branch.
+2. On PyPI, a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for the project `ktradelink` names the
+   owner `kisbi3`, the repository `ktradelink`, the workflow `publish.yml` and the environment `pypi`. It does not reserve the name. Set it up after the environment, or check it again then.
 
-The workflow stops before building if these two rules are missing.
+The workflow stops before building if the reviewer or the branch rule is not exactly like this.
 
 ## Prepare, in a normal pull request
 

@@ -332,15 +332,44 @@ def test_an_unreadable_message_ends_the_stream_visibly(broker, message, detail, 
 @pytest.mark.parametrize("code,cls,reason", [
     ("WSC00106", kt.BrokerRejected, "stream_refused_by_broker"), ("WSC00110", kt.RateLimitExceeded, "stream_session_limit")])
 @pytest.mark.parametrize("message", [
-    {}, {"trnm": "PING"}, m_data("ohhts_stck_cntg", M_TRADE), {**m_answer("ohhts_stck_cntg"), "header": None}])
-def test_a_failure_code_of_meritz_ends_an_open_stream_without_its_data(message, code, cls, reason, monkeypatch):
+    {}, {"trnm": "PING"}, {"trnm": "PING", "rsp_cd": "00000"}, m_data("ohhts_stck_cntg", M_TRADE),
+    {**m_answer("ohhts_stck_cntg"), "header": None}])
+@pytest.mark.parametrize("place", [None, "header", "body"])
+def test_a_failure_code_of_meritz_ends_an_open_stream_without_its_data(place, message, code, cls, reason, monkeypatch):
     good = m_data("ohhts_stck_cntg", M_TRADE)
-    server = Server(monkeypatch, [good, {**message, "rsp_cd": code}, good])
+    server = Server(monkeypatch, [good, coded(message, place, code), good])
     with stream("meritz") as events:
         assert type(events.read(2)) is StreamTrade
         error = fails(events.read, 2)
         assert (type(error), error.reason, error.detail) == (cls, reason, f"rsp_cd: {code}")
     assert len(server.links) == 1 and not any("PING" in text for text in server.links[0].sent)
+
+
+def coded(message, place, code):
+    if place is None:
+        return {**message, "rsp_cd": code}
+    return {**message, place: {**(message.get(place) or {}), "rsp_cd": code}}
+
+
+@pytest.mark.parametrize("code,cls,reason", [
+    ("WSC00106", kt.BrokerRejected, "stream_refused_by_broker"), ("WSC00110", kt.RateLimitExceeded, "stream_session_limit")])
+@pytest.mark.parametrize("message", [{"trnm": "PING"}, {"trnm": "PING", "rsp_cd": "00000"}])
+@pytest.mark.parametrize("place", [None, "header", "body"])
+@pytest.mark.parametrize("again", [False, True])
+def test_a_refusal_that_calls_itself_a_ping_opens_nothing(again, place, message, code, cls, reason, monkeypatch):
+    """Before the first confirmation, and before the one after a lost connection."""
+    good = [m_answer("ohhts_stck_cntg"), m_data("ohhts_stck_cntg", M_TRADE)]
+    refused = [coded(message, place, code), *good]
+    if again:
+        server = Server(monkeypatch, [*good, ("close", 1006)], refused, good, answer=False)
+        with stream("meritz", channels=("trades",)) as events:
+            assert [type(events.read(2)) for _ in range(2)] == [StreamTrade, StreamGap]
+            error = fails(events.read, 2)
+    else:
+        server = Server(monkeypatch, refused, good, answer=False)
+        error = fails(stream, "meritz", channels=("trades",))
+    assert (type(error), error.reason, error.detail) == (cls, reason, f"rsp_cd: {code}")
+    assert len(server.links) == 1 + again and not any("PING" in text for link in server.links for text in link.sent)
 
 
 def test_a_book_out_of_order_is_refused(monkeypatch):

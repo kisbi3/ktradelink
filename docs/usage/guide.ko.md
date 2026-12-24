@@ -1093,7 +1093,7 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 
 - **메리츠는 NXT와 통합의 실시간 호가를 제공하지 않습니다.** 공식 문서에 없고, 있을 만한 이름으로 요청해도 [서버가 거절했습니다](../brokers/market-hours-2026-12-24.md#search-for-a-real-time-book-of-nxt-at-meritz).
   메리츠에서는 `channels=("trades",)`를 꼭 넣으세요. 넣지 않으면 `stream_channel_not_enabled` 오류가 납니다. KRX 호가로 대신하지 않습니다.
-- 메리츠에서 NXT나 통합 호가가 필요하면 `fetch_order_book(종목, venue="NXT")`를 1~2초마다 조회하세요. 그 사이의 변화는 놓칠 수 있습니다.
+- 메리츠에서 NXT나 통합 호가가 필요하면 `fetch_order_book(종목, venue="NXT")`를, 통합은 `venue="BROKER_COMPOSITE"`를 1~2초마다 조회하세요. 그 사이의 변화는 놓칠 수 있습니다.
 - 체결의 `executed_on`은 체결된 시장입니다. 통합에서 증권사가 알려 주지 않으면 `None`입니다.
 - NXT에서 거래되지 않는 종목은 처음 현재가를 확인할 때 오류가 나고 연결하지 않습니다. 여러 종목 중 하나만 그래도 전체가 연결되지 않으니,
   `fetch_ticker(종목, venue="NXT")`로 먼저 확인하세요. 메리츠는 그날 거래가 없는 종목도 연결되고 조용할 수 있습니다.

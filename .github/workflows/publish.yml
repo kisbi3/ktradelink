@@ -2,7 +2,7 @@ name: Publish
 
 # Uploads tested wheels to PyPI through trusted publishing. No token is stored.
 # Runs only by hand, from main, with the exact version typed in. The "pypi"
-# environment must require a reviewer and allow main only, or nothing is built.
+# environment must require the owner's review and allow main only, or nothing is built.
 on:
   workflow_dispatch:
     inputs:
@@ -49,7 +49,7 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/environments/pypi" > environment.json
           gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies" > branches.json
-          python tools/check_publish_environment.py environment.json branches.json
+          python tools/check_publish_environment.py "$GITHUB_REPOSITORY_OWNER" environment.json branches.json
 
   wheels:
     name: Wheels
