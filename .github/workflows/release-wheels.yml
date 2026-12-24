@@ -11,6 +11,7 @@ on:
       - "bindings/python/**"
       - "crates/**"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "pyproject.toml"
 
 permissions:

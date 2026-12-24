@@ -180,7 +180,8 @@ static library strings (`reason`, `stage`, `delivery`, optional `detail`):
 ## 5. Architecture, evidence & collaboration docs
 
 - **Architecture Decision Records:** [`docs/decisions/`](../decisions/)
-  (ADR 0001–0034)
+  (ADR 0001–0055)
 - **Six-broker publisher evidence ledgers:** [`docs/brokers/README.md`](../brokers/README.md)
 - **Market-data specification draft:** [`docs/specifications/market-data-v0.1-draft.md`](../specifications/market-data-v0.1-draft.md)
+- **Releases:** [changelog](../../CHANGELOG.md) and [how to publish](../contributing/release.md)
 - **Contribution & safety rules:** [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md)

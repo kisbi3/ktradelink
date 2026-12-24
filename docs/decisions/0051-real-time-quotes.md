@@ -74,7 +74,8 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 7. **An unreadable message ends the stream** with an error. That includes a book with a missing rank, which is not an empty one. Unknown
    message kinds are counted and never shown as data.
 8. **An answer must fit its request.** Meritz's must have `tr_type` 1 and may name the share. Kiwoom's must have a `return_code`. Another
-   action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream. Each connection starts
+   action, another share, an answer to nothing, such as a removal, and quotes with a failure code end the stream. Meritz's `rsp_cd` counts at the root, in the
+   header and in the body, and Kiwoom's `return_code` at the root. A failure there wins over a success code elsewhere and over a message that calls itself a ping. Each connection starts
    with nothing confirmed. Quotes of a request without its answer wait for it and are dropped if it is refused. Meritz's
    three feeds for the trades of a US share are separate requests here. Quotes of something not
    requested yet on this connection end the stream.

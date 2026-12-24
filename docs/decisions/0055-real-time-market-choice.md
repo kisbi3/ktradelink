@@ -14,18 +14,22 @@ Proposed 2026-12-24 for [#17](https://github.com/kisbi3/ktradelink/issues/17). T
 | `venue` | Kiwoom `item`, trades and book | Meritz trades | Meritz book |
 | --- | --- | --- | --- |
 | `"KRX"` (default) | the code | `ohhts_stck_cntg` | `ohhts_stck_aspr` |
-| `"NXT"` | the code with `_NX` | `ohhts_nxt_cntg` | none published |
-| `"BROKER_COMPOSITE"` | the code with `_AL` | `ohhts_unt_cntg` | none published |
+| `"NXT"` | the code with `_NX` | `ohhts_nxt_cntg` | none published, none found |
+| `"BROKER_COMPOSITE"` | the code with `_AL` | `ohhts_unt_cntg` | none published, none found |
 
 ## Decision
 
 - **Only the name of the subscription changes.** Meritz's three trade feeds have the same fields, and the combined one adds `exch_code`.
 - **A channel that does not exist is refused** with `stream_channel_not_enabled` before anything is sent. This happens at Meritz for books of NXT and
-  of both markets, also with the default `channels`. A KRX book is never sent instead.
+  of both markets, also with the default `channels`. A KRX book is never sent instead. The maintainer asked for
+  [a search with likely names](../brokers/market-hours-2026-12-24.md#search-for-a-real-time-book-of-nxt-at-meritz). Meritz refused them, and it was decided
+  on 2026-12-24 to leave it at that. `fetch_order_book` reads both books, one request at a time.
+- **A refusal of Meritz without a header is a refusal.** That search showed the shape: `rsp_cd` and `rsp_msg` alone. It raises
+  `stream_refused_by_broker` with the code. Before, it was reported as an unreadable message. A success code without a header confirms nothing.
 - **`StreamTrade.executed_on` names the market of a Korean trade**, like `Trade.executed_on`. At Kiwoom it comes from `9081`. A trade of another
   market than the requested one, or an unknown value, ends the stream. At Meritz only the combined feed names a market. `1` and `2` are read as in
   its [trade lists](0053-trade-lists.md), where the publisher explains them. The feed's own page lists the field without a meaning,
-  so another value gives `None` and does not end the stream.
+  so another value gives `None` and does not end the stream. The KRX and NXT feeds have no such field. If one names the other market anyway, the stream ends.
 - **A combined Kiwoom book has the `scope_description`** `KRX and NXT combined by the broker`.
 - **`side`** is set for Kiwoom trades of every Korean market. The specification explains the sign for `0B` as a whole.
 - **`side` of a Korean Meritz trade follows the observed values, not the specification.** `1` is a sell and `2` a buy. The specification says the

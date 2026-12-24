@@ -48,7 +48,7 @@ python -m ruff check .
 ```
 
 These run the Python checks. Tests that need the Rust decoders are skipped until the
-[native module](docs/usage/guide.ko.md#2-설치) is built.
+[native module](docs/usage/guide.ko.md#소스에서-설치) is built.
 
 ## Current state
 

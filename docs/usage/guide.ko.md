@@ -50,8 +50,7 @@
 
 ## 2. 설치
 
-Python 3.11 이상, [rustup](https://rustup.rs/), C 빌드 도구가 필요합니다.
-저장소 폴더에서 실행하세요.
+Python 3.11 이상이 필요합니다. 먼저 가상환경을 만듭니다.
 
 Windows PowerShell:
 
@@ -68,6 +67,26 @@ source .venv/bin/activate
 ```
 
 그다음은 모든 환경에서 같습니다.
+
+```bash
+python -m pip install ktradelink
+```
+
+잘 설치됐는지 확인합니다. 증권사에는 아무것도 보내지 않습니다. 버전이 나오면 끝입니다.
+
+```bash
+python -c "import ktradelink, _ktradelink_native; print(ktradelink.__version__)"
+```
+
+- **됩니다:** 일반 Python(CPython) 3.11 이상. Windows x86-64, macOS(Intel, Apple), Linux x86-64와 ARM64(glibc 2.17 이상).
+- **안 됩니다:** Alpine 같은 musl Linux, Windows ARM용 Python, 32비트, PyPy, free-threaded Python(`3.13t`). `No matching distribution found`가 나오면 이런 환경이거나 Python이
+  3.11보다 낮은 것입니다. 아래처럼 소스에서 설치해 보세요. 이 환경들은 시험하지 않았습니다.
+- **시험 버전이라 사용법이 바뀔 수 있습니다.** 프로그램에 쓸 때는 `ktradelink==0.1.0a1`처럼 버전을 고정하고, 올리기 전에 [변경 기록](../../CHANGELOG.md)을 보세요.
+
+### 소스에서 설치
+
+아직 배포하지 않은 최신 코드를 쓰거나 개발할 때만 필요합니다. [rustup](https://rustup.rs/)과 C 빌드 도구도 있어야 합니다.
+저장소를 받은 폴더에서, 위처럼 가상환경을 만든 뒤 실행하세요.
 
 ```bash
 python -m pip install -e ".[dev]" "maturin==1.16.0"
@@ -92,7 +111,8 @@ App Key와 Secret을 받습니다. 실전용 키로는 모의 서버에 연결�
     계좌번호_secretkey.txt
 ```
 
-연결이 되는지 먼저 한 번만 확인하려면 점검 도구를 쓰세요. 확인 문구와
+[소스에서 설치](#소스에서-설치)했다면 점검 도구로 연결을 먼저 한 번 확인할 수 있습니다. `pip`로 설치했다면 이 도구가 없으니
+[5장의 현재가](#5-현재가)로 확인하세요. 확인 문구와
 계좌번호 끝자리를 묻는 것은 이 도구뿐입니다. 직접 만든 코드에서는 묻지 않습니다.
 
 ```powershell
@@ -1071,8 +1091,9 @@ with kt.open_broker("kiwoom", "paper", account="1234") as broker:
 | 키움 | 체결, 호가 | 체결, 호가 | 체결, 호가 |
 | 메리츠 | 체결, 호가 | **체결만** | **체결만** |
 
-- **메리츠 문서에는 NXT와 통합의 실시간 호가가 없습니다.** 메리츠에서는 `channels=("trades",)`를 꼭 넣으세요. 넣지 않으면
-  `stream_channel_not_enabled` 오류가 납니다. KRX 호가로 대신하지 않습니다.
+- **메리츠는 NXT와 통합의 실시간 호가를 제공하지 않습니다.** 공식 문서에 없고, 있을 만한 이름으로 요청해도 [서버가 거절했습니다](../brokers/market-hours-2026-12-24.md#search-for-a-real-time-book-of-nxt-at-meritz).
+  메리츠에서는 `channels=("trades",)`를 꼭 넣으세요. 넣지 않으면 `stream_channel_not_enabled` 오류가 납니다. KRX 호가로 대신하지 않습니다.
+- 메리츠에서 NXT나 통합 호가가 필요하면 `fetch_order_book(종목, venue="NXT")`를, 통합은 `venue="BROKER_COMPOSITE"`를 1~2초마다 조회하세요. 그 사이의 변화는 놓칠 수 있습니다.
 - 체결의 `executed_on`은 체결된 시장입니다. 통합에서 증권사가 알려 주지 않으면 `None`입니다.
 - NXT에서 거래되지 않는 종목은 처음 현재가를 확인할 때 오류가 나고 연결하지 않습니다. 여러 종목 중 하나만 그래도 전체가 연결되지 않으니,
   `fetch_ticker(종목, venue="NXT")`로 먼저 확인하세요. 메리츠는 그날 거래가 없는 종목도 연결되고 조용할 수 있습니다.

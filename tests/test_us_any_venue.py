@@ -7,6 +7,7 @@ import pytest
 import ktradelink as kt
 from ktradelink.engine import BrokerEngine
 from tests import test_us_equity as kiwoom
+from tests.test_kiwoom_bundle import wait_in_big_steps
 from tests.test_meritz_reads import answer, replies
 from tests.test_meritz_reads import client as meritz_client
 from tests.test_us_equity import https as https  # noqa: PLC0414
@@ -146,9 +147,9 @@ def test_a_paced_client_waits_inside_one_call_only(monkeypatch, https):
 
 
 def test_the_wait_respects_the_deadline(monkeypatch, https):
-    monkeypatch.setattr("ktradelink._pacing._policy", lambda *args: (args[2], 60_000))
+    wait_in_big_steps(monkeypatch, by_path=False)
     https.side_effect = [kiwoom.token(), lookup(("NVDA", "ND"))]
-    error = kiwoom.failure(kiwoom.client(rate_limit=True, deadline_ms=1_000).fetch_ticker, "NVDA", venue="US")
+    error = kiwoom.failure(kiwoom.client(rate_limit=True, deadline_ms=1_900).fetch_ticker, "NVDA", venue="US")
     assert (error.reason, error.delivery) == ("deadline_exceeded", kt.DeliveryState.NOT_SENT)
 
 
